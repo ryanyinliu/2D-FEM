@@ -449,6 +449,20 @@ def test_unstructured():
     check("DFG: inflow = outflow (rel.)", mb, mb < 1e-8)
     eb = abs(rep["energy_imbalance"]) / rep["energy_scale"]
     check("DFG: heat from cylinder = heat advected out (rel.)", eb, eb < 1e-9)
+    # GUI (FluidSim 2D) JSON -> fem2d: heated cavity as the GUI stores it (vector lid, signed arcs)
+    from fem2d.compat import from_gui
+    sq = [[0, 0], [1, 0], [1, 1], [0, 1]]
+    gui = dict(physics=dict(nu=0.71, kappa=1.0, beta=7100.0, gdir=[0, -1], solveFlow=True, solveHeat=True, h=0.02),
+               entities=[dict(id=i, kind="line", p0=sq[i], p1=sq[(i + 1) % 4],
+                              bc=dict(flow="wall", flowVal=[0, 0], heat={3: "temperature", 1: "temperature"}.get(i, "insulated"),
+                                      heatVal=[1.0 if i == 3 else 0.0, 0])) for i in range(4)])
+    sk_g, h_g, ph_g, _ = from_gui(gui)
+    _, _, rep_g = run(sk_g, h_g, ph_g, {"type": "steady"}, log=lambda *a: None)
+    Nu_g = [r for r in rep_g["edges"] if r["id"] == 3][0]["heat_in_conduction"]
+    check("GUI JSON heated cavity Ra=1e4 (via compat): Nu", Nu_g, abs(Nu_g - 2.243) / 2.243 < 0.01, f"(ref 2.243)")
+    arc_sk, _, _, _ = from_gui(dict(entities=[dict(id=0, kind="arc", c=[0, 0], r=1, a0=1.0, sweep=-2.0)]))
+    a_ok = abs(arc_sk["entities"][0]["a0"] + 1.0) < 1e-15 and abs(arc_sk["entities"][0]["a1"] - 1.0) < 1e-15
+    check("GUI clockwise arc -> CCW arc (a0, a1) = (-1, 1)", 0, a_ok)
     RESULTS["unstructured"] = dict(Nu_cavity=Nu, CD=CD, CL=2 * cyl["Fy"] / 0.004, inflow=inflow, mass=mb, energy=eb,
                                    nodes_cylinder=rep["nodes"])
 

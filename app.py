@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""FEM2D Studio: a browser GUI for sketching geometry, picking boundary conditions and
-running the fem2d solver.
+"""FluidSim 2D: a browser GUI (static/index.html) for sketching geometry, picking boundary
+conditions and running the fem2d solver.
 
     python3 app.py            # then open http://localhost:8765
     python3 app.py --port 9000 --host 0.0.0.0
@@ -23,7 +23,8 @@ import matplotlib
 matplotlib.use("Agg")
 
 from fem2d import presets
-from fem2d.case import run
+from fem2d.case import run, Cancelled
+from fem2d.compat import from_gui
 from fem2d.geometry import mesh_sketch, SketchError
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -59,11 +60,19 @@ class Job:
     def _run(self):
         try:
             r = self.req
+            if "gui" in r:                        # FluidSim-2D GUI document
+                sketch, h, physics, self.flags = from_gui(r["gui"])
+            else:
+                sketch, h, physics = r["sketch"], r["h"], r.get("physics", {})
+                self.flags = dict(flow=physics.get("solve_flow", True), heat=True)
             self.case, self.frames, self.report = run(
-                r["sketch"], r["h"], r.get("physics", {}), r.get("analysis", {"type": "steady"}),
+                sketch, h, physics, r.get("analysis", {"type": "steady"}),
                 log=self.log.append, progress=lambda f: setattr(self, "progress", f),
                 cancel=lambda: self.cancel)
             self.status, self.progress = "done", 1.0
+        except Cancelled:
+            self.error = dict(message="cancelled")
+            self.status = "error"
         except SketchError as e:
             self.error = dict(message=str(e), entities=e.entities, points=e.points)
             self.status = "error"
@@ -76,7 +85,7 @@ class Job:
         out = dict(id=self.id, status=self.status, progress=self.progress, log=self.log[-200:],
                    error=self.error)
         if self.status == "done":
-            out.update(report=self.report, nframes=len(self.frames),
+            out.update(report=self.report, nframes=len(self.frames), flags=self.flags,
                        times=[t for t, _ in self.frames], mesh=mesh_payload(self.case.mesh))
         return out
 
@@ -87,7 +96,7 @@ class Job:
         t, U = self.frames[k]
         case = self.case
         f = case.nodal_fields(U)
-        data = dict(t=t, fields={n: _round(f[n], 5) for n in FIELDS},
+        data = dict(t=t, fields={n: _round(f[n], 8) for n in FIELDS},
                     ranges={n: [float(np.min(f[n])), float(np.max(f[n]))] for n in FIELDS})
         if case.problem.solve_flow:
             data.update(flow_vectors(case, f, density, streamlines))
@@ -168,7 +177,7 @@ def vtk_text(job, k):
 
 # ------------------------------------------------------------------------- server
 class Handler(BaseHTTPRequestHandler):
-    server_version = "FEM2DStudio/1.0"
+    server_version = "FluidSim2D/1.0"
 
     def log_message(self, fmt, *args):     # quiet
         pass
@@ -229,7 +238,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "invalid JSON"})
         if path == "/api/mesh":
             try:
-                m = mesh_sketch(req["sketch"], req["h"])
+                if "gui" in req:
+                    sk, h, _, _ = from_gui(req["gui"])
+                    m = mesh_sketch(sk, h)
+                else:
+                    m = mesh_sketch(req["sketch"], req["h"])
                 return self._send(200, mesh_payload(m))
             except SketchError as e:
                 return self._send(422, dict(message=str(e), entities=e.entities, points=e.points))
@@ -258,7 +271,7 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     a = ap.parse_args()
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
-    print(f"FEM2D Studio running at http://{a.host}:{a.port}  (Ctrl+C to stop)")
+    print(f"FluidSim 2D running at http://{a.host}:{a.port}  (Ctrl+C to stop)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

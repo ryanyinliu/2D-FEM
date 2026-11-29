@@ -20,7 +20,7 @@
   [PASS] cos(pi x) mode amplitude vs discrete theory: 5.226e-15 
   [PASS] cos(pi x) mode amplitude vs exact exp(-alpha pi^2 t): 0.004201 
 5. Lid-driven cavity with heated lid (Pr=0.71), vs Ghia et al. 1982
-  Re=100: 7 Newton iterations, 13.7s
+  Re=100: 7 Newton iterations, 17.2s
   [PASS] Re=100: max |u - u_Ghia| on x=1/2: 0.00509 
   [PASS] Re=100: max |v - v_Ghia| on y=1/2: 0.008295 
   [PASS] Re=100: psi_min rel. error: 0.002072 (psi_min=-0.10321)
@@ -31,8 +31,8 @@
   [INFO] lid Re=100: kinetic-energy budget |P-Phi|/Phi: 0.07072 
   [INFO] lid Re=100: entropy balance |S_gen-S_out|/S_gen: 0.0002105 
   [INFO] lid Re=100: max-principle overshoot: 0.03635 
-  Re=400: 10 Newton iterations, 23.2s
-  Re=1000: 18 Newton iterations, 48.0s
+  Re=400: 10 Newton iterations, 25.9s
+  Re=1000: 18 Newton iterations, 55.2s
   [PASS] Re=1000: max |u - u_Ghia| on x=1/2: 0.007927 
   [PASS] Re=1000: max |v - v_Ghia| on y=1/2: 0.005164 
   [PASS] Re=1000: psi_min rel. error: 0.00428 (psi_min=-0.11742)
@@ -67,7 +67,7 @@
   [PASS] reg. lid Re=1000: kinetic-energy budget gap converges (48^2: 0.0837 -> 96^2: 0.0343), order: 1.289 
   [PASS] reg. lid Re=1000: max-principle overshoot converges (48^2: 0.158 -> 96^2: 0.0282), order: 2.486 
 6. Differentially heated cavity (Pr=0.71), vs de Vahl Davis 1983
-  Ra=1e+03: 6 Newton iterations, 15.5s
+  Ra=1e+03: 6 Newton iterations, 20.7s
   [PASS] Ra=1e+03: Nu_avg: 1.118 (ref 1.118, err 0.01%)
   [PASS] Ra=1e+03: u_max: 3.65 (ref 3.649, err 0.03%)
   [PASS] Ra=1e+03: v_max: 3.698 (ref 3.697, err 0.02%)
@@ -79,7 +79,7 @@
   [PASS] Ra=1e+03: entropy balance |S_gen-S_out|/S_gen: 4.38e-05 
   [PASS] Ra=1e+03: max-principle overshoot: 9.001e-30 
   [PASS] Ra=1e+03: heat flux through every vertical cut == Nu: 1.053e-14 
-  Ra=1e+04: 7 Newton iterations, 19.3s
+  Ra=1e+04: 7 Newton iterations, 25.3s
   [PASS] Ra=1e+04: Nu_avg: 2.246 (ref 2.243, err 0.13%)
   [PASS] Ra=1e+04: u_max: 16.19 (ref 16.178, err 0.10%)
   [PASS] Ra=1e+04: v_max: 19.61 (ref 19.617, err 0.03%)
@@ -91,7 +91,7 @@
   [PASS] Ra=1e+04: entropy balance |S_gen-S_out|/S_gen: 0.0005456 
   [PASS] Ra=1e+04: max-principle overshoot: 2.023e-27 
   [PASS] Ra=1e+04: heat flux through every vertical cut == Nu: 1.493e-13 
-  Ra=1e+05: 9 Newton iterations, 26.3s
+  Ra=1e+05: 9 Newton iterations, 33.3s
   [PASS] Ra=1e+05: Nu_avg: 4.529 (ref 4.519, err 0.22%)
   [PASS] Ra=1e+05: u_max: 34.83 (ref 34.73, err 0.30%)
   [PASS] Ra=1e+05: v_max: 68.51 (ref 68.59, err 0.11%)
@@ -103,7 +103,7 @@
   [PASS] Ra=1e+05: entropy balance |S_gen-S_out|/S_gen: 0.001759 
   [PASS] Ra=1e+05: max-principle overshoot: 7.204e-28 
   [PASS] Ra=1e+05: heat flux through every vertical cut == Nu: 3.414e-13 
-  Ra=1e+06: 15 Newton iterations, 41.4s
+  Ra=1e+06: 15 Newton iterations, 55.9s
   [PASS] Ra=1e+06: Nu_avg: 8.872 (ref 8.8, err 0.82%)
   [PASS] Ra=1e+06: u_max: 65.67 (ref 64.63, err 1.61%)
   [PASS] Ra=1e+06: v_max: 219.9 (ref 219.36, err 0.24%)
@@ -126,5 +126,7 @@
   [PASS] DFG inlet flow rate vs 2/3 U_max H: 0.08181 (exact 0.08200)
   [PASS] DFG: inflow = outflow (rel.): 8.481e-16 
   [PASS] DFG: heat from cylinder = heat advected out (rel.): 1.844e-15 
+  [PASS] GUI JSON heated cavity Ra=1e4 (via compat): Nu: 2.248 (ref 2.243)
+  [PASS] GUI clockwise arc -> CCW arc (a0, a1) = (-1, 1): 0 
 
-95/95 pass/fail checks passed (12 info) in 306s
+97/97 pass/fail checks passed (12 info) in 378s

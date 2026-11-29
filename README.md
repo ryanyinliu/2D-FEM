@@ -17,39 +17,37 @@ equation on rectangles (structured Q1) or on any sketched region (unstructured P
 | `fem2d/geometry.py` | sketch → closed loops → constrained-Delaunay P1 mesh (`TriMesh`) |
 | `fem2d/case.py` | per-edge BCs, edge integrals, steady/transient (BDF2) solves, per-edge report |
 | `fem2d/presets.py` | example studies (heated cavity, lid cavity, DFG cylinder, shedding, step, conduction) |
-| `app.py`, `static/` | FEM2D Studio browser GUI (stdlib HTTP server + vanilla JS) |
-| `tests/gui_e2e.js` | Playwright end-to-end test that drives the GUI |
+| `app.py`, `static/index.html`, `static/remote.js` | FluidSim 2D browser GUI and its client for the solver server |
+| `fem2d/compat.py` | translates GUI sketch JSON (signed arcs, `flowVal`/`heatVal`) into fem2d cases |
+| `tests/gui_e2e.js` | Playwright end-to-end test of the GUI (desktop + phone, steady + transient) |
+| `tests/shedding_benchmark.py` | DFG 2D-2 vortex-shedding benchmark (Strouhal number, lift/drag) |
 | `run_verification.py` | runs all cases and checks; writes `results/` |
 | `docs/fem2d_cells.pdf` | theory, cell diagrams and formulas, verification report |
 
-## FEM2D Studio (GUI)
+## FluidSim 2D (GUI)
 
 ```bash
 pip install numpy scipy matplotlib triangle
-python3 app.py            # open http://localhost:8765
+python3 app.py            # open http://localhost:8765  (works on phones and desktops)
 ```
 
-1. **Sketch.** Use lines, rectangles, circles, centrepoint arcs and 3-point arcs. Points snap to end points, mid points, centres, quadrants and the grid; lines also snap horizontal/vertical. While a tool is active, type exact input in the command bar:
-   - `x, y` places an absolute point;
-   - `@dx, dy` is relative to the last point;
-   - `@L<deg` is polar, relative to the last point;
-   - a single number is a radius, a length, or an arc sweep.
+The interface is a touch-first single page (`static/index.html`) with four tabs:
 
-   Contours inside other contours become holes. Open end points are shown in red.
-2. **Boundary conditions.** Click any edge (Shift+click to add more) and choose:
-   - **Flow:** wall, moving wall, inlet (uniform or parabolic), outlet, or slip.
-   - **Heat:** fixed T, heat flux, convection, or insulated.
-   - **Local mesh size** (optional), for refining near that edge.
-3. **Mesh.** Builds constrained-Delaunay triangles (minimum angle 30°) and shows mesh quality and the middle/wall/corner cell counts.
-4. **Solve & results.** Set the physics (ν, α, g·β, gravity, Q, T₀) and choose a steady or transient (BDF2) analysis. Results include:
-   - |u|, u, v, p, T and vorticity plots, with streamlines, arrows, isolines and a probe;
-   - animation of transient runs;
-   - a per-edge report of volume flow, heat flow and wall force, with the mass and energy balances;
-   - VTK export for ParaView.
+1. **Sketch.** Draw with Line (chains; tap the first point or *Close shape*), Rectangle, Circle, Center arc (CCW/CW toggle) and 3-pt arc.
+   - Press and drag to aim with the magnifier.
+   - Points snap to end, mid and centre points, the grid (auto or a fixed step) and horizontal/vertical alignment.
+   - **Type XY** places exact points: absolute, Δx/Δy, length & angle, or a circle radius.
+   - Red rings mark open ends. A contour inside another contour is a hole.
+2. **Boundary.** Tap an edge and set:
+   - **Flow:** wall, moving wall (Ux, Uy), inlet (uniform or parabolic), outlet, or slip.
+   - **Heat:** insulated, temperature, flux, or convection (h, T∞).
+   - Optionally a local element size, and exact geometry values. *Edge list* and *Multi-select* help with small or many edges.
+3. **Solve.** *Physics* sets ν, κ, g·β, gravity, Q, mesh size h, and **Steady / Transient (BDF2)** with Δt, end time and save interval. *Mesh* shades wall cells orange and corner cells red.
+4. **Results.** Switch between |u|, u, v, p, ω and T; toggle streamlines and the mesh; tap to probe. In transient runs, step or play through the frames. *Summary* shows the DOF count, timing, cell counts, net mass outflow, the energy balance and per-edge forces and heat flows.
 
-Keys: `S L R C A T` select tools · `F` zooms to fit · `1–4` switch steps · `Esc` ends the current operation · `Ctrl+Z/Y` undo/redo · middle-drag or Space+drag pans · the wheel zooms.
+The ☰ menu has examples, named saves (browser storage), JSON import/export and the help sheet.
 
-Studies can be saved and opened as `.json` files. The browser also keeps an autosave.
+The GUI's numerics run in the Python server. `static/remote.js` sends the sketch to `app.py`. `fem2d/compat.py` translates it, and fem2d meshes it with Triangle and solves the stabilised P1 FEM (`fem2d/case.py`).
 
 ## Verification
 

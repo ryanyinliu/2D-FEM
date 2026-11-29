@@ -464,19 +464,27 @@ circulation $\psi_{\max}-\psi_{\min}$.
 %=====================================================================
 \section{Freeform geometry: sketches, unstructured $P_1$ cells and edge boundary conditions}\label{sec:gui}
 %=====================================================================
-\code{app.py} serves \emph{FEM2D Studio}, a browser GUI in four steps (Fig.~\ref{fig:gui}):
+\code{app.py} serves \emph{FluidSim 2D} (\code{static/index.html}), a touch-first browser GUI
+that works on phones and desktops.  It has four tabs (Fig.~\ref{fig:gui}):
 \begin{enumerate}
-\item \textbf{Sketch.} Lines, rectangles, circles, centrepoint arcs and 3-point arcs are drawn with
-snapping to end points, mid points, centres, quadrants, the grid, and horizontal/vertical alignment.
-Exact coordinates can be typed: \code{x, y}, \code{@dx, dy}, \code{@L<angle}, or a single radius,
-length or sweep.
-\item \textbf{Boundary conditions.} Clicking any sketch edge assigns a flow BC (wall, moving wall,
-inlet, outlet, slip) and a thermal BC (fixed $T$, heat flux, convection, insulated), plus an optional
-local element size.
-\item \textbf{Mesh.} The region is meshed with constrained Delaunay triangles.
-\item \textbf{Solve \& results.} A steady or transient solve, followed by field plots, streamlines,
-isolines, per-edge flow, heat and force reports, and VTK export.
+\item \textbf{Sketch.}  Lines (chained), rectangles, circles, centre arcs and 3-point arcs.  A
+magnifier helps aim, and points snap to end, mid and centre points, the grid, and horizontal/vertical
+alignment.  \emph{Type XY} enters exact absolute or relative points, length and angle, or a radius.
+\item \textbf{Boundary.}  Tapping an edge opens a sheet that sets its flow BC (wall, moving wall
+$(U_x,U_y)$, inlet uniform/parabolic, outlet, slip) and thermal BC (insulated, temperature, flux,
+convection), plus an optional local element size and exact geometry values.
+\item \textbf{Solve.}  Physics ($\nu$, $\kappa$, $g\beta$, gravity, $Q$, $h$) and steady or
+transient (BDF2) analysis.  The mesh view shades \code{wall_cell} elements orange and
+\code{corner_cell} elements red.
+\item \textbf{Results.}  $|\vu|$, $u$, $v$, $p$, $\omega$ and $T$ plots with streamlines, probing,
+transient frame stepping, and a summary of forces, heat flows and the conservation checks.
 \end{enumerate}
+The GUI's client (\code{remote.js}) sends the sketch to the server.  \code{fem2d/compat.py}
+translates it: a clockwise arc (signed sweep) becomes a CCW arc, \code{flowVal} becomes a wall
+velocity vector or inlet speed and profile, and \code{heatVal} becomes $T_w$, $q$ or $(h,T_\infty)$.
+The mesher and solver below then run, and the $P_1$ fields come back to the browser.  They are
+shown on 6-node triangles whose mid-edge values are vertex averages, so the plotted and probed
+values are exactly the linear FE solution.
 
 \paragraph{From sketch to region.}  Entity end points are merged within a tolerance of $10^{-6}$ times
 the sketch size.  Every merged vertex must have degree~2; otherwise the open or branching end points
@@ -552,7 +560,7 @@ load vector $\mathsf f_L=\tfrac{L_e}{2}\binom11$; integrands of degree $\le3$ us
 \toprule
 BC & condition & discrete contribution on $\Gamma_e$\\ \midrule
 No-slip wall & $\vu=0$ & Dirichlet rows $u_i=v_i=0$\\
-Moving wall & $\vu=U\,\mathbf t$ & Dirichlet; $\mathbf t$ = line direction or CCW arc tangent ($\pm$)\\
+Moving wall & $\vu=U\,\mathbf t$ or $(U_x,U_y)$ & Dirichlet; $\mathbf t$ = line direction or CCW arc tangent ($\pm$); the GUI gives a constant vector\\
 Inlet & $\vu=-U f(s)\,\mathbf n$ & Dirichlet; $f=1$ or $4s(1-s)$; nodal normal = length-weighted mean of edge normals\\
 Outlet & $\hat\nu\partial_n\vu-p\mathbf n=0$ & natural (nothing added); fixes the pressure level, so no pin is used\\
 Slip / symmetry & $\vu\cdot\mathbf n=0$, zero shear & penalty $\gamma\,\mathbf n\mathbf n^{\!\top}\!\otimes\mathsf M_L$, $\gamma=10^5\max(\hat\nu,UL_e)/L_e$\\
@@ -583,11 +591,15 @@ by a chord--Newton iteration: one LU factorisation per step, refactorised only w
 stalls, starting from the predictor $2\mathbf U^n-\mathbf U^{n-1}$.
 
 \begin{figure}[h]\centering
-\includegraphics[width=0.49\textwidth]{figs/gui_bc.png}\hfill
-\includegraphics[width=0.49\textwidth]{figs/gui_result_T.png}
-\caption{FEM2D Studio.  Left: boundary conditions assigned by clicking edges of a sketch with
-a circle, a triangle (drawn with mouse clicks), a slot (line + centre arc) and a lens (3-point arc
-+ line).  Right: the steady temperature field with streamlines and isolines.}\label{fig:gui}
+\includegraphics[width=0.49\textwidth]{figs/fs_bc.png}\hfill
+\includegraphics[width=0.49\textwidth]{figs/fs_result_T.png}\\[4pt]
+\includegraphics[width=0.49\textwidth]{figs/fs_mesh.png}\hfill
+\includegraphics[width=0.49\textwidth]{figs/fs_summary.png}
+\caption{FluidSim 2D.  The sketch contains a circle, a triangle (tapped), a slot (line + centre
+arc) and a lens (3-point arc + line).  Top left: boundary conditions set by tapping edges.  Top
+right: the steady temperature with streamlines and a probe.  Bottom left: the mesh with
+\code{wall_cell}/\code{corner_cell} shading.  Bottom right: the results summary, with net mass
+outflow $\approx10^{-18}$ and energy balance error $\approx10^{-11}$.}\label{fig:gui}
 \end{figure}
 
 %=====================================================================

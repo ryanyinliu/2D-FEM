@@ -1,95 +1,94 @@
-// End-to-end GUI test: draws a geometry with the sketch tools (typed coordinates + mouse clicks
-// with snapping), assigns boundary conditions by clicking edges, meshes, solves and checks the
-// report.  Usage:  python3 app.py &  node tests/gui_e2e.js [outdir]
-const { chromium } = require('playwright');
+// End-to-end test of the FluidSim 2D GUI (static/index.html) against the fem2d server.
+// Sketches with taps and the Type-XY sheet, sets BCs by tapping edges, solves (steady and
+// transient) and checks the reported conservation.   python3 app.py &  node tests/gui_e2e.js [outdir]
+const { chromium, devices } = require('playwright');
 const out = process.argv[2] || '.';
+const fail = (m) => { console.error('FAIL:', m); process.exitCode = 1; };
+async function session(browser, opts, name, fn) {
+  const ctx = await browser.newContext(opts), page = await ctx.newPage(), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto('http://127.0.0.1:8765/');
+  await page.evaluate(() => localStorage.clear()); await page.reload(); await page.waitForTimeout(600);
+  if (await page.isVisible('#sheet #bOk')) await page.click('#sheet #bOk');          // first-run help
+  await fn(page);
+  console.log(`[${name}] JS errors:`, errors.length ? errors : 'none');
+  if (errors.length) fail(name + ' had JS errors');
+  await ctx.close();
+}
+const W = (page, x, y) => page.evaluate(([x, y]) => { const a = window.__app, r = document.getElementById('cv').getBoundingClientRect(); return [r.left + a.V.sx(x), r.top + a.V.sy(y)]; }, [x, y]);
+const tap = async (page, x, y) => { const [a, b] = await W(page, x, y); await page.mouse.click(a, b); await page.waitForTimeout(60); };
+const act = (page, a) => page.click(`#toolbar [data-act="${a}"]`);
+const tab = (page, t) => page.click(`#tabs [data-tab="${t}"]`);
+async function typeXY(page, x, y) { await act(page, 'xy'); await page.fill('#ax', String(x)); await page.fill('#ay', String(y)); await page.click('#bAbs'); await page.waitForTimeout(80); }
+async function waitSolved(page) {
+  await page.waitForFunction(() => window.__app.st.solver && window.__app.st.tab === 'results', null, { timeout: 600000 });
+  await page.waitForTimeout(700);
+}
+
 (async () => {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
-  const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://127.0.0.1:8765/');
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
-  await page.waitForTimeout(400);
-  const scr = async (x, y) => page.evaluate(([x, y]) => { const f = window.fem2d, r = f.svg.getBoundingClientRect(); return [r.left + f.X(x), r.top + f.Y(y)]; }, [x, y]);
-  const click = async (x, y, opts) => { const [a, b] = await scr(x, y); await page.mouse.move(a, b); await page.mouse.click(a, b, opts); };
-  const typed = async pts => { for (const p of pts) { await page.keyboard.type(p); await page.keyboard.press('Enter'); } };
-  const ents = () => page.evaluate(() => fem2d.S.ents.map(e => e.type));
+  await session(browser, { viewport: { width: 1280, height: 800 } }, 'desktop', async (page) => {
+    await act(page, 'clear'); await page.click('#bYes');
+    await act(page, 'tool:rect'); await typeXY(page, 0, 0); await typeXY(page, 2, 1);
+    await act(page, 'tool:circle'); await typeXY(page, 0.6, 0.5);
+    await act(page, 'xy'); await page.fill('#rr', '0.15'); await page.click('#bRad');
+    await page.click('#btnFit');
+    // triangle hole by taps (grid snap), closed on its first point
+    await act(page, 'tool:line'); for (const [x, y] of [[0.2, 0.15], [0.4, 0.15], [0.3, 0.3], [0.2, 0.15]]) await tap(page, x, y);
+    // slot: line + centre arc; lens: 3-point arc + line
+    await act(page, 'tool:line'); await tap(page, 1.3, 0.3); await tap(page, 1.7, 0.3); await page.click('#btnChainDone');
+    await act(page, 'tool:carc'); await tap(page, 1.5, 0.3); await tap(page, 1.7, 0.3); await tap(page, 1.3, 0.3);
+    await act(page, 'tool:arc3'); await tap(page, 1.2, 0.7); await tap(page, 1.6, 0.7); await tap(page, 1.4, 0.85);
+    await act(page, 'tool:line'); await tap(page, 1.2, 0.7); await tap(page, 1.6, 0.7); await page.click('#btnChainDone');
+    const sk = await page.evaluate(() => { const s = window.__app.st.sk; return { kinds: s.entities.map((e) => e.kind), errors: s.loops().errors }; });
+    console.log('entities:', sk.kinds.join(','), '| loop errors:', sk.errors.length);
+    if (sk.errors.length) fail('sketch not closed: ' + sk.errors[0]);
+    await page.screenshot({ path: `${out}/fs_sketch.png` });
 
-  // outer rectangle by typed coordinates, then zoom to fit
-  await page.click('#svg'); await page.keyboard.press('r'); await typed(['0,0', '2,1']);
-  await page.keyboard.press('Escape'); await page.keyboard.press('f');
-  // circle hole: centre typed, radius typed
-  await page.keyboard.press('c'); await typed(['0.6,0.5', '0.15']);
-  // slot hole: line + centerpoint arc (sweep typed in degrees)
-  await page.keyboard.press('l'); await typed(['1.3,0.3', '@0.4,0']); await page.keyboard.press('Escape');
-  await page.keyboard.press('a'); await typed(['1.5,0.3', '1.7,0.3', '180']);
-  // triangle hole with mouse clicks (grid snap) closing on the first point
-  await page.keyboard.press('Escape'); await page.keyboard.press('l');
-  await click(0.2, 0.15); await click(0.4, 0.15); await click(0.3, 0.3); await click(0.2, 0.15);
-  // 3-point arc + line: a lens-shaped hole drawn with the mouse
-  await page.keyboard.press('Escape'); await page.keyboard.press('t');
-  await click(1.2, 0.7); await click(1.6, 0.7); await click(1.4, 0.85);
-  await page.keyboard.press('l'); await click(1.2, 0.7); await click(1.6, 0.7); await page.keyboard.press('Escape');
-  await page.keyboard.press('s');
-  const types = await ents();
-  const open = await page.evaluate(() => fem2d.openEndpoints().length);
-  console.log('entities:', types.join(','), '| open end points:', open);
-  await page.screenshot({ path: `${out}/gui_sketch.png` });
+    await tab(page, 'bc');
+    const edge = async (x, y, flow, heat, vals) => {
+      await tap(page, x, y); await page.waitForSelector('#sheet:not(.hidden)');
+      if (flow) { await page.click(`#sheet [data-flow="${flow}"]`); await page.waitForTimeout(60); }
+      if (flow === 'inlet') { await page.click('#sheet [data-prof="1"]'); await page.waitForTimeout(60); }
+      if (heat) { await page.click(`#sheet [data-heat="${heat}"]`); await page.waitForTimeout(60); }
+      for (const [id, v] of Object.entries(vals || {})) { await page.fill('#' + id, String(v)); await page.dispatchEvent('#' + id, 'change'); await page.waitForTimeout(60); }
+      await page.click('#bDone');
+    };
+    await edge(0, 0.5, 'inlet', 'temperature', { hv0: 0 });
+    await edge(2, 0.5, 'outlet');
+    await edge(0.6, 0.65, null, 'temperature', { hv0: 1 });
+    await edge(1, 1, 'slip'); await edge(1, 0, 'slip');
+    await page.screenshot({ path: `${out}/fs_bc.png` });
 
-  // boundary conditions by clicking edges
-  await page.keyboard.press('2');
-  const setSel = async (sel, val) => { await page.selectOption(sel, val); await page.waitForTimeout(50); };
-  await click(0, 0.5);                                            // left edge -> inlet, T = 0
-  await setSel('#bc-editor .card label:nth-of-type(1) select', 'inlet');
-  await setSel('#bc-editor select >> nth=1', 'parabolic');
-  await setSel('#bc-editor select >> nth=2', 'temperature');
-  await click(2, 0.5);                                            // right edge -> outlet
-  await setSel('#bc-editor select >> nth=0', 'outlet');
-  await click(0.6, 0.65);                                         // circle -> hot wall T = 1
-  await setSel('#bc-editor select >> nth=1', 'temperature');
-  await page.fill('#bc-editor input[type=number] >> nth=0', '1'); await page.keyboard.press('Enter');
-  await click(1, 0); console.log('sel after bottom click', await page.evaluate(() => [...fem2d.S.sel]));
-  await page.keyboard.down('Shift'); await click(1, 1); await page.keyboard.up('Shift');  // + top -> slip
-  console.log('sel after shift click', await page.evaluate(() => [...fem2d.S.sel]));
-  await setSel('#bc-editor select >> nth=0', 'slip');
-  const bcs = await page.evaluate(() => fem2d.S.ents.map(e => `${e.id}:${(e.flow || {}).type || 'wall'}/${(e.heat || {}).type || 'insulated'}`));
-  console.log('BCs:', bcs.join(' '));
-  await page.screenshot({ path: `${out}/gui_bc.png` });
+    await tab(page, 'solve'); await act(page, 'phys'); await page.check('#sh'); await page.check('#sf');
+    for (const [id, v] of [['nu', 0.01], ['ka', 0.01], ['h', 0.04]]) { await page.fill('#' + id, String(v)); await page.dispatchEvent('#' + id, 'change'); }
+    await page.click('#bClose'); await act(page, 'mesh'); await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${out}/fs_mesh.png` });
+    await act(page, 'solve'); await waitSolved(page);
+    const d = await page.evaluate(() => { const s = window.__app.st.solver; return Object.assign({ nt: s.m.nt }, s.diagnostics()); });
+    console.log('steady:', d.nt, 'elements | net outflow', d.netOutflow.toExponential(2), '| inflow', d.inflow.toFixed(4), '| energy rel', d.energyRel.toExponential(2));
+    if (!(Math.abs(d.netOutflow) < 1e-8 * d.inflow && d.energyRel < 1e-8)) fail('conservation');
+    await page.screenshot({ path: `${out}/fs_result_speed.png` });
+    await act(page, 'field:T'); await page.waitForTimeout(300);
+    const [px, py] = await W(page, 0.9, 0.5); await page.mouse.click(px, py); await page.waitForTimeout(200);
+    await page.screenshot({ path: `${out}/fs_result_T.png` });
+    await act(page, 'summary'); await page.waitForTimeout(300);
+    await page.screenshot({ path: `${out}/fs_summary.png` });
+  });
 
-  // mesh
-  await page.keyboard.press('3'); await page.fill('#mesh-h', '0.04'); await page.click('#btn-mesh');
-  await page.waitForSelector('#mesh-info .card', { timeout: 30000 });
-  console.log('mesh:', (await page.textContent('#mesh-info')).replace(/\s+/g, ' ').trim());
-  await page.screenshot({ path: `${out}/gui_mesh.png` });
-
-  // solve
-  await page.keyboard.press('4');
-  await page.fill('#ph-nu', '0.01'); await page.fill('#ph-alpha', '0.01');
-  await page.click('#btn-run');
-  await page.waitForSelector('#results:not([hidden])', { timeout: 300000 });
-  await page.waitForTimeout(800);
-  const rep = await page.evaluate(() => fem2d.S.result.report);
-  console.log('report: nodes', rep.nodes, 'Re', rep.Re.toFixed(1), 'mass imbalance', rep.mass_imbalance.toExponential(2),
-    'energy imbalance', rep.energy_imbalance.toExponential(2));
-  await page.screenshot({ path: `${out}/gui_result_speed.png` });
-  await page.selectOption('#r-field', 'T'); await page.selectOption('#r-cmap', 'inferno');
-  await page.check('#r-contours'); await page.waitForTimeout(300);
-  await page.screenshot({ path: `${out}/gui_result_T.png` });
-
-  // transient example from the preset list
-  await page.selectOption('#preset', 'shedding');
-  await page.click('#modes button[data-mode=solve]'); await page.fill('#an-tend', '0.4');
-  await page.click('#btn-run');
-  await page.waitForSelector('#results:not([hidden])', { timeout: 600000 });
-  const nfr = await page.evaluate(() => fem2d.S.result.nframes);
-  await page.selectOption('#r-field', 'vorticity'); await page.selectOption('#r-cmap', 'coolwarm');
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: `${out}/gui_transient.png` });
-  console.log('transient frames:', nfr);
-  console.log('JS errors:', errors.length ? errors : 'none');
+  await session(browser, { ...devices['iPhone 13'] }, 'phone', async (page) => {
+    await page.click('#btnMenu'); await page.click('#sheet [data-ex="2"]');          // cylinder in channel
+    await act(page, 'phys'); await page.click('#sheet [data-an="1"]');
+    for (const [id, v] of [['dt', 0.05], ['te', 0.5], ['ev', 2]]) { await page.fill('#' + id, String(v)); await page.dispatchEvent('#' + id, 'change'); }
+    await page.click('#bSolve'); await waitSolved(page);
+    const n = await page.evaluate(() => window.__app.st.solver.nframes);
+    await act(page, 'fprev'); await page.waitForTimeout(500);
+    const fr = await page.evaluate(() => [window.__app.st.solver.frame, window.__app.st.solver.t]);
+    console.log('transient frames:', n, '| stepped back to frame', fr[0], 't =', fr[1]);
+    if (!(n > 2 && fr[0] === n - 2)) fail('frame stepping');
+    await act(page, 'field:vort'); await page.waitForTimeout(400);
+    await page.screenshot({ path: `${out}/fs_phone_transient.png` });
+  });
   await browser.close();
-  process.exit(errors.length || open ? 1 : 0);
 })();

@@ -943,6 +943,18 @@
    "value": 1.843988979913334e-15,
    "passed": true,
    "detail": ""
+  },
+  {
+   "name": "GUI JSON heated cavity Ra=1e4 (via compat): Nu",
+   "value": 2.24823706371697,
+   "passed": true,
+   "detail": "(ref 2.243)"
+  },
+  {
+   "name": "GUI clockwise arc -> CCW arc (a0, a1) = (-1, 1)",
+   "value": 0.0,
+   "passed": true,
+   "detail": ""
   }
  ]
 }

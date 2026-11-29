@@ -35,6 +35,10 @@ from .solver import Problem, Solver, U_, V_, P_, T_
 
 DEFAULT_FLOW = {"type": "wall", "speed": 1.0, "profile": "uniform", "reverse": False}
 DEFAULT_HEAT = {"type": "insulated", "T": 0.0, "q": 0.0, "h": 1.0, "Tinf": 0.0}
+class Cancelled(Exception):
+    """Raised when the user cancels a running solve."""
+
+
 GAUSS2 = (np.array([0.5 - 0.5 / np.sqrt(3), 0.5 + 0.5 / np.sqrt(3)]), np.array([0.5, 0.5]))
 
 
@@ -130,7 +134,11 @@ class Case:
             nodes = m.walls[e["id"]]
             if f["type"] == "wall":
                 self.velocity_bc.append((e["id"], (0.0, 0.0)))
-            elif f["type"] == "moving":
+            elif f["type"] == "moving" and f.get("U") is not None:   # constant wall velocity vector
+                Ux, Uy = map(float, f["U"])
+                speeds.append(float(np.hypot(Ux, Uy)))
+                self.velocity_bc.append((e["id"], (Ux, Uy)))
+            elif f["type"] == "moving":                               # tangential speed along the edge
                 U = float(f["speed"]) * (-1 if f["reverse"] else 1)
                 speeds.append(abs(U))
                 self.velocity_bc.append((e["id"], self._moving(e, U)))
@@ -230,11 +238,20 @@ class Case:
         U[T_ * self.solver.N:][free_T] = float(self.ph["T0"])
         return U
 
-    def solve_steady(self, log=print):
+    def solve_steady(self, log=print, cancel=None):
         s = self.solver
         U0 = self.initial_state()
+
+        def cb(it, rn, du):
+            log(f"Newton {it}: |R|={rn:.2e}, |dU|/|U|={du:.2e}")
+            if cancel and cancel():
+                raise Cancelled("cancelled")
+
+        def check_cancel(*_):
+            if cancel and cancel():
+                raise Cancelled("cancelled")
         try:
-            U = s.solve_steady(U0, maxit=30, callback=lambda it, rn, du: log(f"Newton {it}: |R|={rn:.2e}, |dU|/|U|={du:.2e}"))
+            U = s.solve_steady(U0, maxit=30, callback=cb)
             return U
         except RuntimeError as err:
             log(f"Direct Newton failed ({err}); continuation in viscosity ...")
@@ -242,7 +259,7 @@ class Case:
         try:
             for fac in (64, 16, 4, 2, 1):
                 self.problem.nu = nu0 * fac
-                U = s.solve_steady(U, maxit=30)
+                U = s.solve_steady(U, maxit=30, callback=check_cancel)
                 log(f"  continuation nu x {fac}: converged in {s.iterations} iterations")
             return U
         except RuntimeError:
@@ -324,11 +341,15 @@ class Case:
                              heat_in_conduction=cond, heat_in_advection=adv, Fx=Fx, Fy=Fy,
                              mean_T=float((Tg[k] * w).sum(1) @ L[k] / L[k].sum())))
         area = float(m.area.sum())
+        g = s.geo
+        grad = lambda f: (np.einsum("ea,ega->eg", f[m.conn], g.dNdx), np.einsum("ea,ega->eg", f[m.conn], g.dNdy))
+        (ux, uy), (vx, vy) = grad(u), grad(v)
+        div_rel = float(np.sqrt(np.sum(g.wd * (ux + vy) ** 2) / max(np.sum(g.wd * (ux ** 2 + uy ** 2 + vx ** 2 + vy ** 2)), 1e-300)))
         src = float(self.ph["Q"]) * area
         speed = np.hypot(u, v).max()
         Lref = float(np.ptp(m.xy, 0).max())
         nu, al = self.problem.nu, self.problem.alpha
-        out = dict(edges=rows, area=area, heat_source=src,
+        out = dict(edges=rows, area=area, heat_source=src, div_rel=div_rel,
                    mass_imbalance=float(sum(r["volume_out"] for r in rows)),
                    mass_scale=float(np.abs(q_vol).sum() / 2 + 1e-30),
                    energy_imbalance=tot_cond + tot_adv + src,
@@ -349,7 +370,7 @@ def run(sketch, h, physics, analysis, log=print, progress=None, cancel=None):
     case = Case(sketch, h, physics)
     log(f"Mesh: {case.mesh.nn} nodes, {case.mesh.ne} triangles, min quality {case.mesh.quality()['min']:.2f}")
     if analysis.get("type", "steady") == "steady":
-        U = case.solve_steady(log=log)
+        U = case.solve_steady(log=log, cancel=cancel)
         frames = [(None, U)]
         rep = case.report(U, steady=True)
     else:
