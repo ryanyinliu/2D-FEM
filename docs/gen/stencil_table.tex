@@ -1,0 +1,19 @@
+stiffness $K$ & \texttt{middle\_cell} & $1$ & $(-1,-1)\!:\!-\tfrac{1}{3}$, $(-1,0)\!:\!-\tfrac{1}{3}$, $(-1,1)\!:\!-\tfrac{1}{3}$, $(0,-1)\!:\!-\tfrac{1}{3}$, $(0,0)\!:\!\tfrac{8}{3}$, $(0,1)\!:\!-\tfrac{1}{3}$, $(1,-1)\!:\!-\tfrac{1}{3}$, $(1,0)\!:\!-\tfrac{1}{3}$, $(1,1)\!:\!-\tfrac{1}{3}$\\
+stiffness $K$ & \texttt{wall\_cell} & $1$ & $(-1,0)\!:\!-\tfrac{1}{6}$, $(-1,1)\!:\!-\tfrac{1}{3}$, $(0,0)\!:\!\tfrac{4}{3}$, $(0,1)\!:\!-\tfrac{1}{3}$, $(1,0)\!:\!-\tfrac{1}{6}$, $(1,1)\!:\!-\tfrac{1}{3}$\\
+stiffness $K$ & \texttt{corner\_cell} & $1$ & $(0,0)\!:\!\tfrac{2}{3}$, $(0,1)\!:\!-\tfrac{1}{6}$, $(1,0)\!:\!-\tfrac{1}{6}$, $(1,1)\!:\!-\tfrac{1}{3}$\\
+mass $M$ & \texttt{middle\_cell} & $h^2\times$ & $(-1,-1)\!:\!\tfrac{1}{36}$, $(-1,0)\!:\!\tfrac{1}{9}$, $(-1,1)\!:\!\tfrac{1}{36}$, $(0,-1)\!:\!\tfrac{1}{9}$, $(0,0)\!:\!\tfrac{4}{9}$, $(0,1)\!:\!\tfrac{1}{9}$, $(1,-1)\!:\!\tfrac{1}{36}$, $(1,0)\!:\!\tfrac{1}{9}$, $(1,1)\!:\!\tfrac{1}{36}$\\
+mass $M$ & \texttt{wall\_cell} & $h^2\times$ & $(-1,0)\!:\!\tfrac{1}{18}$, $(-1,1)\!:\!\tfrac{1}{36}$, $(0,0)\!:\!\tfrac{2}{9}$, $(0,1)\!:\!\tfrac{1}{9}$, $(1,0)\!:\!\tfrac{1}{18}$, $(1,1)\!:\!\tfrac{1}{36}$\\
+mass $M$ & \texttt{corner\_cell} & $h^2\times$ & $(0,0)\!:\!\tfrac{1}{9}$, $(0,1)\!:\!\tfrac{1}{18}$, $(1,0)\!:\!\tfrac{1}{18}$, $(1,1)\!:\!\tfrac{1}{36}$\\
+advection $Cx$ & \texttt{middle\_cell} & $h\times$ & $(-1,-1)\!:\!-\tfrac{1}{12}$, $(-1,0)\!:\!-\tfrac{1}{3}$, $(-1,1)\!:\!-\tfrac{1}{12}$, $(1,-1)\!:\!\tfrac{1}{12}$, $(1,0)\!:\!\tfrac{1}{3}$, $(1,1)\!:\!\tfrac{1}{12}$\\
+advection $Cx$ & \texttt{wall\_cell} & $h\times$ & $(-1,0)\!:\!-\tfrac{1}{6}$, $(-1,1)\!:\!-\tfrac{1}{12}$, $(1,0)\!:\!\tfrac{1}{6}$, $(1,1)\!:\!\tfrac{1}{12}$\\
+advection $Cx$ & \texttt{corner\_cell} & $h\times$ & $(0,0)\!:\!-\tfrac{1}{6}$, $(0,1)\!:\!-\tfrac{1}{12}$, $(1,0)\!:\!\tfrac{1}{6}$, $(1,1)\!:\!\tfrac{1}{12}$\\
+advection $Cy$ & \texttt{middle\_cell} & $h\times$ & $(-1,-1)\!:\!-\tfrac{1}{12}$, $(-1,1)\!:\!\tfrac{1}{12}$, $(0,-1)\!:\!-\tfrac{1}{3}$, $(0,1)\!:\!\tfrac{1}{3}$, $(1,-1)\!:\!-\tfrac{1}{12}$, $(1,1)\!:\!\tfrac{1}{12}$\\
+advection $Cy$ & \texttt{wall\_cell} & $h\times$ & $(-1,0)\!:\!-\tfrac{1}{12}$, $(-1,1)\!:\!\tfrac{1}{12}$, $(0,0)\!:\!-\tfrac{1}{3}$, $(0,1)\!:\!\tfrac{1}{3}$, $(1,0)\!:\!-\tfrac{1}{12}$, $(1,1)\!:\!\tfrac{1}{12}$\\
+advection $Cy$ & \texttt{corner\_cell} & $h\times$ & $(0,0)\!:\!-\tfrac{1}{6}$, $(0,1)\!:\!\tfrac{1}{6}$, $(1,0)\!:\!-\tfrac{1}{12}$, $(1,1)\!:\!\tfrac{1}{12}$\\
+gradient $Gx$ & \texttt{middle\_cell} & $h\times$ & $(-1,-1)\!:\!\tfrac{1}{12}$, $(-1,0)\!:\!\tfrac{1}{3}$, $(-1,1)\!:\!\tfrac{1}{12}$, $(1,-1)\!:\!-\tfrac{1}{12}$, $(1,0)\!:\!-\tfrac{1}{3}$, $(1,1)\!:\!-\tfrac{1}{12}$\\
+gradient $Gx$ & \texttt{wall\_cell} & $h\times$ & $(-1,0)\!:\!\tfrac{1}{6}$, $(-1,1)\!:\!\tfrac{1}{12}$, $(1,0)\!:\!-\tfrac{1}{6}$, $(1,1)\!:\!-\tfrac{1}{12}$\\
+gradient $Gx$ & \texttt{corner\_cell} & $h\times$ & $(0,0)\!:\!-\tfrac{1}{6}$, $(0,1)\!:\!-\tfrac{1}{12}$, $(1,0)\!:\!-\tfrac{1}{6}$, $(1,1)\!:\!-\tfrac{1}{12}$\\
+gradient $Gy$ & \texttt{middle\_cell} & $h\times$ & $(-1,-1)\!:\!\tfrac{1}{12}$, $(-1,1)\!:\!-\tfrac{1}{12}$, $(0,-1)\!:\!\tfrac{1}{3}$, $(0,1)\!:\!-\tfrac{1}{3}$, $(1,-1)\!:\!\tfrac{1}{12}$, $(1,1)\!:\!-\tfrac{1}{12}$\\
+gradient $Gy$ & \texttt{wall\_cell} & $h\times$ & $(-1,0)\!:\!-\tfrac{1}{12}$, $(-1,1)\!:\!-\tfrac{1}{12}$, $(0,0)\!:\!-\tfrac{1}{3}$, $(0,1)\!:\!-\tfrac{1}{3}$, $(1,0)\!:\!-\tfrac{1}{12}$, $(1,1)\!:\!-\tfrac{1}{12}$\\
+gradient $Gy$ & \texttt{corner\_cell} & $h\times$ & $(0,0)\!:\!-\tfrac{1}{6}$, $(0,1)\!:\!-\tfrac{1}{6}$, $(1,0)\!:\!-\tfrac{1}{12}$, $(1,1)\!:\!-\tfrac{1}{12}$\\
+\bottomrule

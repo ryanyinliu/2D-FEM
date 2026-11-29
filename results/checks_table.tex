@@ -1,0 +1,101 @@
+\begin{longtable}{p{0.62\textwidth}rc}
+\toprule Check & Value & Result\\ \midrule\endhead
+element K\^{}e vs closed form  & 1.11e-16 & PASS\\
+element M\^{}e vs closed form  & 1.73e-18 & PASS\\
+assembled rows = cell stencils (6 operators x 3 cells)  & 4.44e-16 & PASS\\
+mass row sums (middle,wall,corner)=(1,1/2,1/4) h\^{}2  & 0 & PASS\\
+cell counts (n-1)\^{}2, 4(n-1), 4 {'middle\_cell': 49, 'wall\_cell': 28, 'corner\_cell': 4} & 0 & PASS\\
+max $|$T\_h - (1-x)$|$  & 5.55e-16 & PASS\\
+Nu (conduction) - 1  & 4.44e-16 & PASS\\
+$|$u$|$ for Ra=0 (no spurious flow)  & 0 & PASS\\
+energy eq. L2 order  & 2.01 & PASS\\
+energy eq. H1 order  & 1 & PASS\\
+Navier-Stokes velocity L2 order  & 2 & PASS\\
+Navier-Stokes velocity H1 order  & 1.01 & PASS\\
+Navier-Stokes pressure L2 order  & 1.33 & PASS\\
+total thermal energy drift (insulated box)  & 8.88e-16 & PASS\\
+0.5$|$$|$T-Tmean$|$$|$\^{}2 non-increasing (2nd law, Lyapunov)  & -0.000252 & PASS\\
+cos(pi x) mode amplitude vs discrete theory  & 5.23e-15 & PASS\\
+cos(pi x) mode amplitude vs exact exp(-alpha pi\^{}2 t)  & 0.0042 & PASS\\
+Re=100: max $|$u - u\_Ghia$|$ on x=1/2  & 0.00509 & PASS\\
+Re=100: max $|$v - v\_Ghia$|$ on y=1/2  & 0.0083 & PASS\\
+Re=100: psi\_min rel. error (psi\_min=-0.10321) & 0.00207 & PASS\\
+lid Re=100: first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 1.81e-15 & PASS\\
+lid Re=100: heat flows hot$\to$cold (Q\_hot$>$0)  & 0.0287 & PASS\\
+lid Re=100: max net line mass flux / circulation  & 0.0181 & \emph{info}\\
+lid Re=100: $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.173 & \emph{info}\\
+lid Re=100: kinetic-energy budget $|$P-Phi$|$/Phi  & 0.0707 & \emph{info}\\
+lid Re=100: entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 0.00021 & \emph{info}\\
+lid Re=100: max-principle overshoot  & 0.0363 & \emph{info}\\
+Re=1000: max $|$u - u\_Ghia$|$ on x=1/2  & 0.00793 & PASS\\
+Re=1000: max $|$v - v\_Ghia$|$ on y=1/2  & 0.00516 & PASS\\
+Re=1000: psi\_min rel. error (psi\_min=-0.11742) & 0.00428 & PASS\\
+lid Re=1000: first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 1.21e-14 & PASS\\
+lid Re=1000: heat flows hot$\to$cold (Q\_hot$>$0)  & 0.00889 & PASS\\
+lid Re=1000: max net line mass flux / circulation  & 0.0161 & \emph{info}\\
+lid Re=1000: $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.134 & \emph{info}\\
+lid Re=1000: kinetic-energy budget $|$P-Phi$|$/Phi  & 0.099 & \emph{info}\\
+lid Re=1000: entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 0.0299 & \emph{info}\\
+lid Re=1000: max-principle overshoot  & 0.341 & \emph{info}\\
+reg. lid Re=100 (96\^{}2): first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 1.65e-14 & PASS\\
+reg. lid Re=100 (96\^{}2): heat flows hot$\to$cold (Q\_hot$>$0)  & 0.026 & PASS\\
+reg. lid Re=100 (96\^{}2): max net line mass flux / circulation  & 0.00432 & PASS\\
+reg. lid Re=100 (96\^{}2): $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.00953 & PASS\\
+reg. lid Re=100 (96\^{}2): kinetic-energy budget $|$P-Phi$|$/Phi  & 0.00521 & PASS\\
+reg. lid Re=100 (96\^{}2): entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 0.000234 & PASS\\
+reg. lid Re=100 (96\^{}2): max-principle overshoot  & 0 & PASS\\
+reg. lid Re=1000 (96\^{}2): first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 3.92e-15 & PASS\\
+reg. lid Re=1000 (96\^{}2): heat flows hot$\to$cold (Q\_hot$>$0)  & 0.00773 & PASS\\
+reg. lid Re=1000 (96\^{}2): max net line mass flux / circulation  & 0.00557 & PASS\\
+reg. lid Re=1000 (96\^{}2): $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.0116 & PASS\\
+reg. lid Re=1000 (96\^{}2): kinetic-energy budget $|$P-Phi$|$/Phi  & 0.0343 & \emph{info}\\
+reg. lid Re=1000 (96\^{}2): entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 0.00271 & PASS\\
+reg. lid Re=1000 (96\^{}2): max-principle overshoot  & 0.0282 & \emph{info}\\
+reg. lid Re=1000: kinetic-energy budget gap converges (48\^{}2: 0.0837 $\to$ 96\^{}2: 0.0343), order  & 1.29 & PASS\\
+reg. lid Re=1000: max-principle overshoot converges (48\^{}2: 0.158 $\to$ 96\^{}2: 0.0282), order  & 2.49 & PASS\\
+Ra=1e+03: Nu\_avg (ref 1.118, err 0.01\%) & 1.12 & PASS\\
+Ra=1e+03: u\_max (ref 3.649, err 0.03\%) & 3.65 & PASS\\
+Ra=1e+03: v\_max (ref 3.697, err 0.02\%) & 3.7 & PASS\\
+Ra=1e+03: first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 4.17e-15 & PASS\\
+Ra=1e+03: heat flows hot$\to$cold (Q\_hot$>$0)  & 1.12 & PASS\\
+Ra=1e+03: max net line mass flux / circulation  & 0.000111 & PASS\\
+Ra=1e+03: $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.00825 & PASS\\
+Ra=1e+03: kinetic-energy budget $|$P-Phi$|$/Phi  & 0.000645 & PASS\\
+Ra=1e+03: entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 4.38e-05 & PASS\\
+Ra=1e+03: max-principle overshoot  & 1.05e-29 & PASS\\
+Ra=1e+03: heat flux through every vertical cut = Nu  & 2.52e-14 & PASS\\
+Ra=1e+04: Nu\_avg (ref 2.243, err 0.13\%) & 2.25 & PASS\\
+Ra=1e+04: u\_max (ref 16.178, err 0.10\%) & 16.2 & PASS\\
+Ra=1e+04: v\_max (ref 19.617, err 0.03\%) & 19.6 & PASS\\
+Ra=1e+04: first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 1.86e-14 & PASS\\
+Ra=1e+04: heat flows hot$\to$cold (Q\_hot$>$0)  & 2.25 & PASS\\
+Ra=1e+04: max net line mass flux / circulation  & 0.000499 & PASS\\
+Ra=1e+04: $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.0079 & PASS\\
+Ra=1e+04: kinetic-energy budget $|$P-Phi$|$/Phi  & 0.00085 & PASS\\
+Ra=1e+04: entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 0.000546 & PASS\\
+Ra=1e+04: max-principle overshoot  & 1.1e-27 & PASS\\
+Ra=1e+04: heat flux through every vertical cut = Nu  & 1.47e-13 & PASS\\
+Ra=1e+05: Nu\_avg (ref 4.519, err 0.22\%) & 4.53 & PASS\\
+Ra=1e+05: u\_max (ref 34.73, err 0.30\%) & 34.8 & PASS\\
+Ra=1e+05: v\_max (ref 68.59, err 0.11\%) & 68.5 & PASS\\
+Ra=1e+05: first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 7.45e-15 & PASS\\
+Ra=1e+05: heat flows hot$\to$cold (Q\_hot$>$0)  & 4.53 & PASS\\
+Ra=1e+05: max net line mass flux / circulation  & 0.00187 & PASS\\
+Ra=1e+05: $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.00824 & PASS\\
+Ra=1e+05: kinetic-energy budget $|$P-Phi$|$/Phi  & 0.00207 & PASS\\
+Ra=1e+05: entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 0.00176 & PASS\\
+Ra=1e+05: max-principle overshoot  & 3.17e-28 & PASS\\
+Ra=1e+05: heat flux through every vertical cut = Nu  & 3.47e-13 & PASS\\
+Ra=1e+06: Nu\_avg (ref 8.8, err 0.82\%) & 8.87 & PASS\\
+Ra=1e+06: u\_max (ref 64.63, err 1.61\%) & 65.7 & PASS\\
+Ra=1e+06: v\_max (ref 219.36, err 0.24\%) & 220 & PASS\\
+Ra=1e+06: first law $|$Q\_hot+Q\_cold$|$/Q\_hot  & 1.8e-15 & PASS\\
+Ra=1e+06: heat flows hot$\to$cold (Q\_hot$>$0)  & 8.87 & PASS\\
+Ra=1e+06: max net line mass flux / circulation  & 0.00593 & PASS\\
+Ra=1e+06: $|$$|$div u$|$$|$/$|$$|$grad u$|$$|$  & 0.0091 & PASS\\
+Ra=1e+06: kinetic-energy budget $|$P-Phi$|$/Phi  & 0.00559 & PASS\\
+Ra=1e+06: entropy balance $|$S\_gen-S\_out$|$/S\_gen  & 0.00507 & PASS\\
+Ra=1e+06: max-principle overshoot  & 3.09e-23 & PASS\\
+Ra=1e+06: heat flux through every vertical cut = Nu  & 1.78e-11 & PASS\\
+\bottomrule
+\end{longtable}

@@ -1,0 +1,525 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{tikz}
+\usetikzlibrary{patterns,arrows.meta,positioning,shapes.geometric,shapes.misc,calc}
+\usepackage{booktabs,longtable,array}
+\usepackage{graphicx}
+\usepackage{caption,subcaption}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\definecolor{midc}{RGB}{31,119,180}
+\definecolor{wallc}{RGB}{44,160,44}
+\definecolor{cornc}{RGB}{214,39,40}
+\input{../results/summary.tex}
+
+\newcommand{\vu}{\mathbf{u}}
+\newcommand{\vw}{\mathbf{w}}
+\newcommand{\vg}{\mathbf{g}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{\textbf{FEM2D}: a stabilised $Q_1$ finite-element solver for 2-D\\ fluid flow and heat transfer\\[4pt]
+\large Cell formulas (\code{middle_cell}, \code{wall_cell}, \code{corner_cell}), derivations and verification}
+\author{Generated with the \code{fem2d} code base}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent \code{fem2d} solves the steady or transient incompressible Navier--Stokes equations with
+the Boussinesq energy equation on rectangular domains.  It uses bilinear ($Q_1$) Galerkin finite
+elements for $u,v,p,T$, stabilised with SUPG, PSPG and LSIC terms, and Newton's method on the fully
+coupled system.  This document defines the $Q_1$ element and each nodal \emph{cell} type.  For each
+cell it gives the assembled stencil formulas, the boundary-condition rules and the conservation
+statements the cell satisfies.  It also reports the verification run in \code{run_verification.py}:
+\npass{} of \nchecks{} pass/fail checks passed (\ninfo{} further diagnostics are reported for
+information only).
+\end{abstract}
+
+\tableofcontents
+
+%=====================================================================
+\section{Governing equations}
+%=====================================================================
+In dimensional form (Boussinesq approximation, $\rho=\rho_0[1-\beta_T(T-T_0)]$, gravity $-g\,\hat{\mathbf y}$):
+\begin{align}
+\rho_0\Big(\frac{\partial \vu}{\partial t}+(\vu\cdot\nabla)\vu\Big) &= -\nabla p + \mu\nabla^2\vu
+      + \rho_0\beta_T g\,(T-T_0)\,\hat{\mathbf y}, \\
+\nabla\cdot\vu &= 0, \\
+\rho_0 c_p\Big(\frac{\partial T}{\partial t}+\nabla\cdot(\vu T)\Big) &= k\nabla^2T .
+\end{align}
+The code solves the generic non-dimensional system
+\begin{equation}
+\boxed{\;
+\partial_t\vu+(\vu\cdot\nabla)\vu=-\nabla p+\hat\nu\nabla^2\vu+\hat\beta\,T\,\vg+\mathbf f,\qquad
+\nabla\cdot\vu=0,\qquad
+\partial_tT+\nabla\cdot(\vu T)=\hat\alpha\nabla^2T+Q\;}
+\label{eq:pde}
+\end{equation}
+with the following parameter sets:
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Scaling & $\hat\nu$ & $\hat\alpha$ & $\hat\beta$ \\ \midrule
+Forced convection (lid-driven), $U_{\rm lid}$, $L$ & $1/Re$ & $1/(Re\,Pr)$ & $Ri$ (here $0$) \\
+Natural convection, velocity $\kappa/L$, $\theta=(T-T_c)/\Delta T$ & $Pr$ & $1$ & $Ra\,Pr$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Here $Re=U L/\nu$, $Pr=\nu/\kappa$ and $Ra=g\beta_T\Delta T L^3/(\nu\kappa)$.  Because
+$\nabla\cdot\vu=0$, the energy convection is written in the \emph{conservative} form $\nabla\cdot(\vu T)$.
+This choice makes the discrete heat balance exact (Section~\ref{sec:laws}).
+
+%=====================================================================
+\section{The bilinear $Q_1$ element}
+%=====================================================================
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.5,>=Stealth]
+ \draw[fill=black!5] (-1,-1) rectangle (1,1);
+ \draw[->] (-1.4,0)--(1.5,0) node[right]{$\xi$};
+ \draw[->] (0,-1.4)--(0,1.5) node[above]{$\eta$};
+ \foreach \x/\y/\n in {-1/-1/1,1/-1/2,1/1/3,-1/1/4}{\fill (\x,\y) circle(1.5pt); \node at ($(\x*1.18,\y*1.18)$){\small $\n$};}
+ \foreach \x/\y in {-0.7746/-0.7746,0/-0.7746,0.7746/-0.7746,-0.7746/0,0/0,0.7746/0,-0.7746/0.7746,0/0.7746,0.7746/0.7746}{\draw[red] (\x,\y) node[cross out,draw,inner sep=1.2pt]{};}
+ \node at (0,-1.75){reference element $\hat\Omega=[-1,1]^2$, $3\times3$ Gauss points ($\times$)};
+ \draw[->,thick] (1.8,0.2) to[bend left] node[above]{$\mathbf x(\xi,\eta)$} (3.1,0.2);
+ \begin{scope}[shift={(4.9,0)}]
+  \draw[fill=black!5] (-1.4,-0.8) rectangle (1.4,0.8);
+  \foreach \x/\y/\n in {-1.4/-0.8/1,1.4/-0.8/2,1.4/0.8/3,-1.4/0.8/4}{\fill (\x,\y) circle(1.5pt); \node at ($(\x*1.12,\y*1.22)$){\small $\n$};}
+  \draw[<->] (-1.4,-1.05)--node[below]{$\Delta x_e$}(1.4,-1.05);
+  \draw[<->] (1.65,-0.8)--node[right]{$\Delta y_e$}(1.65,0.8);
+  \fill (0,0) circle(1pt) node[above]{$(x_c,y_c)$};
+  \node at (0,-1.75){physical element $\Omega_e$};
+ \end{scope}
+\end{tikzpicture}
+\caption{The $Q_1$ element, its counter-clockwise local node numbering and the affine map.}
+\label{fig:element}
+\end{figure}
+
+\paragraph{Shape functions.} With $(\xi_a,\eta_a)\in\{(-1,-1),(1,-1),(1,1),(-1,1)\}$:
+\begin{equation}
+N_a(\xi,\eta)=\tfrac14(1+\xi_a\xi)(1+\eta_a\eta),\qquad \sum_{a=1}^4N_a\equiv1,\qquad N_a(\xi_b,\eta_b)=\delta_{ab}.
+\end{equation}
+\paragraph{Mapping.} Every element of the (possibly graded) mesh is an axis-aligned rectangle, so the map is affine:
+\begin{equation}
+x=x_c+\tfrac{\Delta x_e}{2}\xi,\quad y=y_c+\tfrac{\Delta y_e}{2}\eta,\qquad
+\mathbf J=\begin{pmatrix}\Delta x_e/2&0\\0&\Delta y_e/2\end{pmatrix},
+\end{equation}
+\begin{equation}
+\det\mathbf J=\frac{\Delta x_e\Delta y_e}{4},\qquad
+\frac{\partial N_a}{\partial x}=\frac{2}{\Delta x_e}\frac{\partial N_a}{\partial\xi}.
+\end{equation}
+One consequence: $\nabla^2 N_a\equiv0$ inside every element, so the viscous term drops out of the
+strong residual used for stabilisation, and the stabilised method stays fully consistent.
+
+\paragraph{Quadrature.} $\int_{\Omega_e}F\dd\Omega\approx\sum_{g=1}^{9}F(\xi_g,\eta_g)\,w_g\det\mathbf J$, with
+$\xi_g,\eta_g\in\{-\sqrt{3/5},0,\sqrt{3/5}\}$ and 1-D weights $\{5/9,8/9,5/9\}$.  This rule integrates the
+mass, stiffness and Galerkin convection matrices exactly.
+
+\paragraph{Closed-form element matrices.} These are verified to $10^{-12}$ against quadrature in check~1:
+\begin{equation}
+K^e=\frac{\Delta y_e}{6\Delta x_e}\begin{pmatrix}2&-2&-1&1\\-2&2&1&-1\\-1&1&2&-2\\1&-1&-2&2\end{pmatrix}
++\frac{\Delta x_e}{6\Delta y_e}\begin{pmatrix}2&1&-1&-2\\1&2&-2&-1\\-1&-2&2&1\\-2&-1&1&2\end{pmatrix},\qquad
+M^e=\frac{\Delta x_e\Delta y_e}{36}\begin{pmatrix}4&2&1&2\\2&4&2&1\\1&2&4&2\\2&1&2&4\end{pmatrix}.
+\end{equation}
+For a square element ($\Delta x_e=\Delta y_e=h$) these give
+$K^e=\tfrac16\left(\begin{smallmatrix}4&-1&-2&-1\\-1&4&-1&-2\\-2&-1&4&-1\\-1&-2&-1&4\end{smallmatrix}\right)$, independent of $h$.
+
+%=====================================================================
+\section{Stabilised weak form and Newton linearisation}
+%=====================================================================
+Find $(\vu_h,p_h,T_h)$ in the $Q_1$ space, satisfying the Dirichlet data, such that for all test
+functions $(\vw,q,s)$:
+\begin{align}
+&(\vw,\vu_h\!\cdot\!\nabla\vu_h)+\hat\nu(\nabla\vw,\nabla\vu_h)-(\nabla\!\cdot\!\vw,p_h)-(\vw,\hat\beta T_h\vg)
++(q,\nabla\!\cdot\!\vu_h) \nonumber\\
+&\quad+\sum_e\big(\tau_m(\vu_h\!\cdot\!\nabla\vw)+\tau_m\nabla q,\;\mathbf R_m\big)_{\Omega_e}
++\sum_e\tau_c(\nabla\!\cdot\!\vw,\nabla\!\cdot\!\vu_h)_{\Omega_e}=(\vw,\mathbf f), \label{eq:weakNS}\\[2pt]
+&-(\nabla s,\vu_hT_h)+\hat\alpha(\nabla s,\nabla T_h)+\sum_e\tau_T(\vu_h\!\cdot\!\nabla s,\;\vu_h\!\cdot\!\nabla T_h-Q)_{\Omega_e}
+=(s,Q)+\int_{\Gamma}s\,\hat\alpha\,\partial_nT_h\dd\Gamma , \label{eq:weakT}
+\end{align}
+with strong momentum residual $\mathbf R_m=\vu_h\cdot\nabla\vu_h+\nabla p_h-\hat\beta T_h\vg-\mathbf f$
+(and $+\partial_t\vu_h$ in transient runs).  The SUPG, PSPG and LSIC parameters are evaluated per element:
+\begin{equation}
+\tau_{m,T}=\Big[\big(\tfrac{2}{\Delta t}\big)^2+\big(\tfrac{2|\vu|}{h_u}\big)^2+\big(\tfrac{4\kappa}{h^2}\big)^2\Big]^{-1/2},\;
+\kappa\in\{\hat\nu,\hat\alpha\},\quad
+h_u=\Big[\max\Big(\tfrac{|\hat u_x|}{\Delta x_e},\tfrac{|\hat u_y|}{\Delta y_e}\Big)\Big]^{-1},\quad
+h^2=\Delta x_e\Delta y_e,
+\end{equation}
+\begin{equation}
+\tau_c=\tfrac12h_u|\vu|\min\!\big(1,\tfrac{Re_h}{3}\big),\qquad Re_h=\frac{|\vu|h_u}{2\hat\nu}.
+\end{equation}
+The time term is absent for steady problems.  The PSPG term gives the pressure block
+$\tau_m(\nabla q,\nabla p)$, which stabilises the equal-order $Q_1$--$Q_1$ pair.
+
+\paragraph{Element block matrix.} With $\mathcal E[\,\phi_a,\chi_b]=\sum_gw_g\det\mathbf J\,\phi_a\chi_b$,
+$a_b:=\vu^k\cdot\nabla N_b$, the element matrices are
+$M=\mathcal E[N_a,N_b]$, $K=\mathcal E[\nabla N_a\cdot\nabla N_b]$, $C=\mathcal E[N_a,a_b]$, $S=\mathcal E[a_a,a_b]$,
+$B_x=\mathcal E[\partial_xN_a,N_b]$, and $P_x=\mathcal E[\partial_xN_a,a_b]$.  The coupled element system
+(unknown ordering $u,v,p,T$, frozen convecting velocity $\vu^k$) is
+\begin{equation}
+\begin{pmatrix}
+C+\hat\nu K+\tau_mS+\tau_cP_{xx} & \tau_cP_{xy} & -B_x+\tau_mP_x^{\!\top} & -\hat\beta g_x(M+\tau_mC^{\!\top})\\
+\tau_cP_{yx} & C+\hat\nu K+\tau_mS+\tau_cP_{yy} & -B_y+\tau_mP_y^{\!\top} & -\hat\beta g_y(M+\tau_mC^{\!\top})\\
+B_x^{\!\top}+\tau_mP_x & B_y^{\!\top}+\tau_mP_y & \tau_mK & -\tau_m\hat\beta(g_xB_x+g_yB_y)\\
+0&0&0&-C^{\!\top}+\hat\alpha K+\tau_TS
+\end{pmatrix}.
+\end{equation}
+Here $P_{xy}=\mathcal E[\partial_xN_a,\partial_yN_b]$, and so on.  Transient runs add $M/\Delta t$ to the
+$u,v,T$ diagonal blocks.
+
+\paragraph{Newton's method.} Let $\mathbf R(\mathbf U)=\mathbf A(\mathbf U)\mathbf U-\mathbf b$ be the
+nonlinear residual.  The Jacobian adds the Galerkin derivative terms $(\vw,\delta\vu\cdot\nabla\vu^k)$ and
+$-(\nabla s,\delta\vu\,T^k)$.  Dirichlet rows are replaced by identity rows:
+\begin{equation}
+\mathbf J(\mathbf U^k)\,\delta\mathbf U=-\mathbf R(\mathbf U^k),\qquad \delta U_i=g_i-U_i^k\;(i\in\mathcal D),\qquad
+\mathbf U^{k+1}=\mathbf U^k+\delta\mathbf U,
+\end{equation}
+iterated until $\|\delta\mathbf U\|/\|\mathbf U\|<10^{-10}$.  High-$Re$ and high-$Ra$ solutions are reached
+by continuation ($Re=100\to400\to1000$, $Ra=10^3\to\dots\to10^6$).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=5mm and 7mm, box/.style={draw,rounded corners,fill=black!4,align=center,font=\small,minimum height=8mm}, >=Stealth]
+\node[box](m){Mesh + node\\classification};
+\node[box,right=of m](a){Element blocks\\(9 Gauss pts, $\tau$'s)};
+\node[box,right=of a](g){Scatter to\\sparse $\mathbf A,\mathbf J,\mathbf b$};
+\node[box,right=of g](d){Dirichlet rows\\(wall/corner cells)};
+\node[box,right=of d](s){Sparse LU\\$\mathbf J\delta\mathbf U=-\mathbf R$};
+\node[box,below=8mm of s](c){converged?};
+\node[box,left=of c](p){Reactions $\mathbf R(\mathbf U)$:\\fluxes, checks, plots};
+\draw[->](m)--(a); \draw[->](a)--(g); \draw[->](g)--(d); \draw[->](d)--(s); \draw[->](s)--(c);
+\draw[->](c.east)--++(0.5,0)|- node[pos=0.25,right,font=\scriptsize]{no} ($(a.north)+(0,0.35)$)--(a.north);
+\draw[->](c)--node[above,font=\scriptsize]{yes}(p);
+\end{tikzpicture}
+\caption{Solution algorithm (\code{Solver._newton}).}
+\end{figure}
+
+%=====================================================================
+\section{Nodal cells: \texttt{middle\_cell}, \texttt{wall\_cell}, \texttt{corner\_cell}}
+%=====================================================================
+In a nodal FEM, each node $i$ owns one equation per field: the row of the assembled system tested
+with $N_i$.  That row only involves the elements of the node's \emph{cell} (patch)
+$\omega_i=\bigcup\{\Omega_e: i\in e\}$, which is the support of $N_i$.  On a rectangle exactly three
+cell types occur (Fig.~\ref{fig:cells}).  \code{Mesh._classify} identifies them as follows.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.85]
+ \fill[midc!18] (2,2) rectangle (4,4);
+ \fill[wallc!18] (3,0) rectangle (5,1);
+ \fill[cornc!18] (5,5) rectangle (6,6);
+ \draw[gray] (0,0) grid (6,6);
+ \draw[very thick] (0,0) rectangle (6,6);
+ \foreach \i in {1,...,5}{\foreach \j in {1,...,5}{\fill[midc] (\i,\j) circle (2.2pt);}}
+ \foreach \i in {1,...,5}{\fill[wallc] (\i,0) circle (2.2pt);\fill[wallc] (\i,6) circle (2.2pt);\fill[wallc] (0,\i) circle (2.2pt);\fill[wallc] (6,\i) circle (2.2pt);}
+ \foreach \i/\j in {0/0,6/0,6/6,0/6}{\fill[cornc] (\i,\j) circle (2.8pt);}
+ \draw[midc,very thick] (3,3) circle (5pt); \draw[wallc,very thick] (4,0) circle (5pt); \draw[cornc,very thick] (6,6) circle (5pt);
+ \node[midc,font=\small,left] at (-0.5,4.6){\code{middle_cell}: 4 elements}; \draw[midc,->] (-0.5,4.6)--(2.85,3.15);
+ \node[wallc,font=\small,below] at (4,-0.15){\code{wall_cell}: 2 elements};
+ \node[cornc,font=\small,right] at (6.15,6.2){\code{corner_cell}: 1 element};
+ \node[font=\small,left] at (-0.1,3){left}; \node[font=\small,right] at (6.1,3){right};
+ \node[font=\small] at (1.5,6.35){top}; \node[font=\small] at (1.5,-0.35){bottom};
+\end{tikzpicture}
+\caption{Node classification on a $6\times6$ mesh.  The shaded areas are the cells (supports of $N_i$).
+An $n_x\times n_y$ mesh has $(n_x-1)(n_y-1)$ middle cells, $2(n_x-1)+2(n_y-1)$ wall cells and 4 corner cells.}
+\label{fig:cells}
+\end{figure}
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+Cell & definition ($i$,$j$ node indices) & elements in patch & $\int N_i\dd\Omega$ (uniform $h$) & stencil size\\ \midrule
+\code{middle_cell} & $0<i<n_x,\ 0<j<n_y$ & 4 & $h^2$ & $3\times3$\\
+\code{wall_cell} & on exactly one wall & 2 & $h^2/2$ & $3\times2$\\
+\code{corner_cell} & on two walls & 1 & $h^2/4$ & $2\times2$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{The tensor-product rule}
+Every $Q_1$ basis function is a product of 1-D hat functions, $N_{(I,J)}(x,y)=\phi_I(x)\,\psi_J(y)$.  Each
+2-D operator row is therefore a sum of products of 1-D rows:
+\begin{equation}
+K_{(I,J),(K,L)}=K^x_{IK}M^y_{JL}+M^x_{IK}K^y_{JL},\quad
+M_{(I,J),(K,L)}=M^x_{IK}M^y_{JL},\quad
+(C_x)=D^x\!\otimes M^y,\quad (G_x)=G^x\!\otimes M^y .
+\label{eq:tensor}
+\end{equation}
+The 1-D rows depend only on whether the node is an interior or an end node.  This gives the cell
+hierarchy
+\[
+\code{middle_cell}=\text{interior}\otimes\text{interior},\qquad
+\code{wall_cell}=\text{interior}\otimes\text{end},\qquad
+\code{corner_cell}=\text{end}\otimes\text{end}.
+\]
+The 1-D rows on a \emph{graded} mesh are listed below.  $h_W$ and $h_E$ are the spacings to the left and
+right neighbour, $\phi'_I$ is the derivative of the hat function, and the offsets are $(-1,0,+1)$:
+\begin{center}
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{lll}
+\toprule
+1-D operator & interior node $I$ & end node (left; mirror for right)\\ \midrule
+$K^x_{IK}=\int\phi_I'\phi_K'$ & $\big[-\tfrac1{h_W},\ \tfrac1{h_W}+\tfrac1{h_E},\ -\tfrac1{h_E}\big]$ & $\big[\tfrac1{h_E},\ -\tfrac1{h_E}\big]$\\
+$M^x_{IK}=\int\phi_I\phi_K$ & $\big[\tfrac{h_W}6,\ \tfrac{h_W+h_E}3,\ \tfrac{h_E}6\big]$ & $\big[\tfrac{h_E}3,\ \tfrac{h_E}6\big]$\\
+$D^x_{IK}=\int\phi_I\phi_K'$ & $\big[-\tfrac12,\ 0,\ \tfrac12\big]$ & $\big[-\tfrac12,\ \tfrac12\big]$\\
+$G^x_{IK}=\int\phi_I'\phi_K$ & $\big[\tfrac12,\ 0,\ -\tfrac12\big]$ & $\big[-\tfrac12,\ -\tfrac12\big]$\\
+\bottomrule
+\end{tabular}
+\end{center}
+These are the formulas implemented in \code{fem2d/cells.py}.  The diagrams below are generated
+directly from that file, and check~1 confirms that the assembled global matrices reproduce every
+coefficient to round-off.
+
+\subsection{Worked arithmetic: diagonal and row sums of $K$}
+Using \eqref{eq:tensor} with $h_W=h_E=h$, so that $K^x_0=2/h$, $M^x_0=4h/6$, and at an end node
+$K^x_0=1/h$, $M^x_0=2h/6$:
+\begin{align*}
+\code{middle_cell}:\quad K_{00}&=\frac{2}{h}\cdot\frac{4h}{6}+\frac{4h}{6}\cdot\frac{2}{h}=\frac{8}{6}+\frac{8}{6}=\frac{8}{3},&
+K_{0,E}&=\Big(-\frac1h\Big)\frac{4h}{6}+\frac{h}{6}\cdot\frac{2}{h}=-\frac{4}{6}+\frac{2}{6}=-\frac{1}{3},\\
+&& K_{0,NE}&=\Big(-\frac1h\Big)\frac{h}{6}+\frac{h}{6}\Big(-\frac1h\Big)=-\frac{1}{3},\\
+\code{wall_cell}:\quad K_{00}&=\frac{2}{h}\cdot\frac{2h}{6}+\frac{4h}{6}\cdot\frac{1}{h}=\frac{4}{6}+\frac{4}{6}=\frac{4}{3},&
+K_{0,E}&=\Big(-\frac1h\Big)\frac{2h}{6}+\frac{h}{6}\cdot\frac1h=-\frac{1}{6},\\
+\code{corner_cell}:\quad K_{00}&=\frac{1}{h}\cdot\frac{2h}{6}+\frac{2h}{6}\cdot\frac{1}{h}=\frac{2}{3},&
+K_{0,NE}&=\Big(-\frac1h\Big)\frac{h}{6}+\frac{h}{6}\Big(-\frac1h\Big)=-\frac{1}{3}.
+\end{align*}
+Consistency (a constant field produces no diffusive flux, $\sum_kK_{0k}=0$):
+\[
+\tfrac83-8\cdot\tfrac13=0,\qquad
+\tfrac43-3\cdot\tfrac13-2\cdot\tfrac16=0,\qquad
+\tfrac23-2\cdot\tfrac16-\tfrac13=0 .
+\]
+The mass rows sum to the cell area: $\tfrac{16+4\cdot4+4\cdot1}{36}h^2=h^2$, then $\tfrac{8+2\cdot2+4+2\cdot1}{36}h^2=\tfrac{h^2}{2}$
+(wall cell), and $\tfrac{4+2+2+1}{36}h^2=\tfrac{h^2}{4}$ (corner cell).
+
+%---------------------------------------------------------------------
+\subsection{\texttt{middle\_cell} (interior node, 4 elements)}
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_middle_cell_K.tex}\caption*{$K$ (diffusion)}\end{subfigure}
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_middle_cell_M.tex}\caption*{$M/h^2$ (mass)}\end{subfigure}
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_middle_cell_Cx.tex}\caption*{$C_x/h$ (convection, $u=1$)}\end{subfigure}
+\caption{\code{middle_cell} stencils on a uniform mesh.  The black dot is the cell node.}
+\end{figure}
+
+On a uniform mesh with frozen velocity $(a,b)$ and no stabilisation, the four nodal equations of a
+\code{middle_cell} are written out below.  $\Sigma_8$ is the sum over the 8 neighbours, $\Sigma_{\rm edge}$
+over N,S,E,W and $\Sigma_{\rm diag}$ over NE,NW,SE,SW:
+\begin{align}
+\text{diffusion:}\quad (K\phi)_0&=\tfrac13\big(8\phi_0-\Sigma_8\phi\big),\qquad
+(M\phi)_0=\tfrac{h^2}{36}\big(16\phi_0+4\Sigma_{\rm edge}\phi+\Sigma_{\rm diag}\phi\big),\\
+\text{convection:}\quad (C_x\phi)_0&=\tfrac{h}{12}\big[(\phi_{NE}-\phi_{NW})+4(\phi_E-\phi_W)+(\phi_{SE}-\phi_{SW})\big]
+\approx h^2\,\partial_x\phi,\\
+\text{$x$-momentum:}\quad &\sum_k\Big[\big(aC_x+bC_y+\hat\nu K\big)_{0k}u_k-(G_x)_{0k}\,p_k\Big]+\text{(stab.)}=0,\\
+\text{continuity:}\quad &\sum_k\big[(C_x)_{0k}u_k+(C_y)_{0k}v_k\big]+\tau_m(K p)_0+\text{(PSPG conv.)}=0,\\
+\text{energy:}\quad &\sum_k\big[\hat\alpha K_{0k}-a(G_x)_{0k}-b(G_y)_{0k}+\tau_TS_{0k}\big]T_k=(MQ)_0 .
+\end{align}
+Dividing by the cell area $h^2$ recovers, to $O(h^2)$, the classical second-order differences of
+$-\hat\alpha\nabla^2T+\vu\cdot\nabla T$.  At an interior node $D^x=-G^x$, so the conservative and
+advective forms of convection coincide there.  All four equations are retained (no boundary condition).
+
+%---------------------------------------------------------------------
+\subsection{\texttt{wall\_cell} (boundary node, 2 elements)}
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_wall_cell_K.tex}\caption*{$K$}\end{subfigure}
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_wall_cell_M.tex}\caption*{$M/h^2$}\end{subfigure}
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_wall_cell_Gx.tex}\caption*{$G_x/h$ (pressure term)}\end{subfigure}
+\caption{\code{wall_cell} stencils (bottom wall shown hatched; other walls by rotation).}
+\end{figure}
+
+The patch is the half of a middle cell that lies inside the domain.  How each equation is treated:
+\begin{itemize}
+\item \textbf{Velocity, no-slip or moving wall (Dirichlet).}  The $u,v$ rows are replaced by
+$u_i=u_\Gamma(x_i)$, $v_i=v_\Gamma(x_i)$.  The unreplaced residual is the \emph{reaction}: the force
+the wall exerts on the fluid over $N_i$'s footprint,
+\[R_{u,i}=\int_\Gamma N_i\,(\hat\nu\partial_nu-p\,n_x)\dd\Gamma .\]
+\item \textbf{Pressure.}  There is no boundary condition, and the continuity/PSPG row is kept.  Its
+half-patch is the discrete statement $\int_{\omega_i}N_i\nabla\!\cdot\!\vu_h+\tau_m\nabla N_i\cdot\mathbf R_m=0$.
+\item \textbf{Temperature, isothermal wall (Dirichlet).}  The row is replaced by $T_i=T_\Gamma$.  The
+reaction is the consistent nodal heat inflow
+\[ \boxed{\;R_{T,i}=\sum_k A_{ik}T_k-b_i=\int_\Gamma N_i\,\hat\alpha\,\partial_nT_h\dd\Gamma\;}\]
+The Nusselt number is obtained as $Nu=\frac{1}{\hat\alpha}\sum_{i\in\Gamma_{\rm hot}}R_{T,i}$.
+\item \textbf{Temperature, adiabatic wall (natural BC).}  The row is \emph{kept}.  With $\partial_nT=0$
+the boundary integral in \eqref{eq:weakT} vanishes.  The equation is then the uniform-mesh half stencil
+\[\hat\alpha\Big[\tfrac13(4T_0-T_N-T_{NE}-T_{NW})-\tfrac16(T_E+T_W)\Big]+\text{conv.}=(MQ)_0 .\]
+For a 1-D profile this reduces to $(T_0-T_N)/h=0+O(h)$, i.e.\ zero normal gradient.  No ghost nodes
+are needed.
+\end{itemize}
+
+%---------------------------------------------------------------------
+\subsection{\texttt{corner\_cell} (two walls, 1 element)}\label{sec:corner}
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_corner_cell_K.tex}\caption*{$K$}\end{subfigure}
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_corner_cell_M.tex}\caption*{$M/h^2$}\end{subfigure}
+\begin{subfigure}{0.32\textwidth}\centering\input{gen/stencil_corner_cell_Cx.tex}\caption*{$C_x/h$}\end{subfigure}
+\caption{\code{corner_cell} stencils (bottom-left corner; other corners by reflection).}
+\end{figure}
+
+A corner node belongs to two walls, so two sets of boundary data can compete.  The code resolves this
+with explicit rules:
+\begin{enumerate}
+\item \textbf{Dirichlet beats Neumann.}  In the heated cavity the corners take the isothermal value of
+the vertical wall ($T=1$ or $0$), while the adjacent adiabatic wall imposes nothing.  The corner
+reaction then correctly contains only the isothermal-wall flux, because the adiabatic part of $\Gamma$
+contributes $\partial_nT=0$.
+\item \textbf{Last listed wall wins} for competing Dirichlet data.  For the lid-driven cavity the lid is
+listed first and the side walls after, so the lid corners are no-slip ($u=0$, the ``non-leaky'' lid).
+\item \textbf{Pressure pin.}  In a closed cavity $p$ is defined only up to a constant.  The continuity
+row of corner $(0,0)$ is replaced by $p=0$.  This is admissible because the continuity rows are
+linearly dependent: $\sum_i\big[(N_i,\nabla\!\cdot\!\vu_h)+\tau_m(\nabla N_i,\mathbf R_m)\big]=(1,\nabla\!\cdot\!\vu_h)=\oint\vu_h\cdot\mathbf n\dd\Gamma=0$.
+\end{enumerate}
+The corner stencil is the quarter of a middle cell inside the domain:
+$(K\phi)_0=\tfrac23\phi_0-\tfrac16(\phi_E+\phi_N)-\tfrac13\phi_{NE}$, and
+$(M\phi)_0=\tfrac{h^2}{36}(4\phi_0+2\phi_E+2\phi_N+\phi_{NE})$.
+
+\paragraph{Corner singularity.}  At a lid corner the prescribed velocity jumps from 1 to 0.  In the
+single \code{corner_cell} element $\nabla\!\cdot\!\vu_h=O(1/h)$, and the exact viscous dissipation
+$\int\hat\nu|\nabla\vu|^2\sim\int r^{-2}\,r\dd r$ diverges logarithmically.  For the classic lid,
+local mass and kinetic-energy diagnostics are therefore reported for information only.  A
+\emph{regularised} lid $u=16x^2(1-x)^2$ is also solved, and there every balance law is enforced
+(Section~\ref{sec:results}).
+
+\subsection{Summary of all cell stencils (uniform mesh)}
+\begin{center}
+\small
+\begin{longtable}{lllp{0.56\textwidth}}
+\toprule
+Operator & cell & scale & non-zero coefficients $(d_i,d_j)\!:\!c$\\ \midrule\endhead
+\input{gen/stencil_table.tex}
+\end{longtable}
+\end{center}
+
+\subsection{Boundary conditions per test case}
+\begin{center}
+\begin{tabular}{lllll}
+\toprule
+Case & bottom & top & left & right \\ \midrule
+Lid-driven (classic) & $\vu=0$, $T=0$ & $u=1,v=0$, $T=1$ & $\vu=0$, $\partial_nT=0$ & $\vu=0$, $\partial_nT=0$ \\
+Lid-driven (regularised) & $\vu=0$, $T=0$ & $u=16x^2(1-x)^2$, $T=1$ & $\vu=0$, $\partial_nT=0$ & $\vu=0$, $\partial_nT=0$ \\
+Heated cavity & $\vu=0$, $\partial_nT=0$ & $\vu=0$, $\partial_nT=0$ & $\vu=0$, $T=1$ & $\vu=0$, $T=0$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Corners follow rules 1--3 above.  The pressure is pinned at $(0,0)$ in all cases.
+
+%=====================================================================
+\section{Physical laws satisfied by the discretisation}\label{sec:laws}
+%=====================================================================
+\paragraph{First law (exact).}  The basis is a partition of unity, $\sum_iN_i\equiv1$.  Summing the energy
+rows \eqref{eq:weakT} over all nodes is the same as testing with $s=1$.  Then $\nabla s=0$, so every
+convective, diffusive and SUPG term vanishes:
+\[
+\sum_iR_{T,i}=-(1,Q)\;\overset{Q=0}{=}\;0
+\quad\Longrightarrow\quad
+\underbrace{\sum_{i\in\Gamma_{\rm hot}}R_{T,i}}_{Q_{\rm hot}}+\underbrace{\sum_{i\in\Gamma_{\rm cold}}R_{T,i}}_{Q_{\rm cold}}=0,
+\]
+because every middle, adiabatic-wall and adiabatic-corner row is solved ($R_{T,i}=0$).  The same
+argument on any sub-domain $\{x<x_k\}$ shows that the consistent heat flux through \emph{every}
+vertical grid line equals $Q_{\rm hot}$.  This is checked to $\sim10^{-11}$.  The conservative form
+$-(\nabla s,\vu T)$ is essential: the advective form would leave an imbalance $(T_h,\nabla\!\cdot\!\vu_h)\ne0$.
+
+\paragraph{Transient first law and a Lyapunov (second-law) functional.}  For backward Euler in an
+insulated box, $M(T^{n+1}-T^n)/\Delta t+\hat\alpha KT^{n+1}=0$.  Because $K\mathbf 1=0$,
+$\mathbf1^{\!\top}MT^{n+1}=\mathbf1^{\!\top}MT^n$, so total energy is conserved exactly.  Testing with
+$e^{n+1}=T^{n+1}-\bar T$ gives
+\[
+\tfrac12\|e^{n+1}\|_M^2-\tfrac12\|e^{n}\|_M^2+\tfrac12\|e^{n+1}-e^n\|_M^2+\Delta t\,\hat\alpha\,|e^{n+1}|_K^2=0,
+\]
+so $\tfrac12\|T-\bar T\|^2$ decreases monotonically: the temperature relaxes irreversibly to
+equilibrium.  The nodal mode $\cos\pi x_i$ is an exact discrete eigenvector, with
+\[
+\lambda_h=\frac{6(1-\cos\pi h)}{h^2(2+\cos\pi h)}=\pi^2\Big(1+\frac{\pi^2h^2}{12}+O(h^4)\Big),\qquad
+\frac{a^n}{a^0}=(1+\hat\alpha\lambda_h\Delta t)^{-n}\;\xrightarrow{h,\Delta t\to0}\;e^{-\hat\alpha\pi^2t}.
+\]
+For $h=1/32$: $\lambda_h=\pi^2(1+0.00080)$, so the spatial error is below $0.1\%$, and the remaining
+deviation from $e^{-\pi^2t}$ is the $O(\Delta t)$ backward-Euler error.
+
+\paragraph{Kinetic-energy budget.}  Take $\vw=\vu_h$ in \eqref{eq:weakNS}.  Interior residuals vanish, so
+\[
+\underbrace{\sum_{i\in\Gamma}\vu_i\cdot\mathbf R_{\vu,i}}_{P_{\rm wall}}+\underbrace{\hat\beta(T_h,\vg\cdot\vu_h)}_{W_b}
+=\underbrace{\hat\nu\|\nabla\vu_h\|^2}_{\Phi}+\varepsilon_h,\qquad
+\varepsilon_h=(\vu_h,\vu_h\!\cdot\!\nabla\vu_h)-(\nabla\!\cdot\!\vu_h,p_h)+\text{stab.}\xrightarrow{h\to0}0 .
+\]
+Lid-driven cases check $P_{\rm lid}=\Phi$; heated cavities check $W_b=\Phi$.
+
+\paragraph{Second law (entropy balance).}  Use an absolute temperature $T_{\rm abs}=T+T_{\rm ref}$, with
+$T_{\rm ref}=10$ (so $\Delta T/T_0=0.1$).  Divide the steady energy equation by $T_{\rm abs}$ and integrate.
+The convective part gives $\oint(\vu\cdot\mathbf n)\ln T_{\rm abs}=0$, which leaves
+\[
+S_{\rm gen}=\int_\Omega\hat\alpha\frac{|\nabla T|^2}{T_{\rm abs}^2}\dd\Omega\;\ge0
+\quad=\quad S_{\rm out}=-\sum_{i\in\mathcal D_T}\frac{R_{T,i}}{T_{{\rm abs},i}} .
+\]
+Positive entropy production is equivalent to heat flowing from hot to cold ($Q_{\rm hot}>0$).
+Both sides are computed independently: $S_{\rm gen}$ from Gauss-point gradients, and $S_{\rm out}$ from
+the wall reactions.
+
+\paragraph{Mass.}  $\|\nabla\!\cdot\!\vu_h\|/\|\nabla\vu_h\|$ is reported, together with the net volume flux
+through every grid line ($\int u\dd y$, $\int v\dd x$, exact for $Q_1$), normalised by the
+circulation $\psi_{\max}-\psi_{\min}$.
+
+%=====================================================================
+\section{Verification results}\label{sec:results}
+%=====================================================================
+All numbers below come from \code{python3 run_verification.py}, using $96\times96$ meshes graded towards
+the walls (blend factor $0.5$ for the lid cases and $0.6$ for the heated cavity) and a $3\times3$ Gauss rule.
+
+\subsection{Order of accuracy (manufactured solutions)}
+The energy equation is tested with a prescribed rotating flow and
+$T=\sin\pi x\sin\pi y+xy$ at $\hat\alpha=0.1$.  The full Navier--Stokes system is tested with
+$\psi=\sin^2\pi x\sin^2\pi y$, $p=\cos\pi x\cos\pi y$ and $\hat\nu=0.05$.  The optimal $Q_1$ rates are
+obtained: $O(h^2)$ in $L^2$ and $O(h)$ in $H^1$.  The pressure converges faster than the
+$O(h)$ guaranteed by PSPG theory.
+\begin{figure}[h]\centering\includegraphics[width=0.85\textwidth]{../results/fig_convergence.png}\end{figure}
+
+\subsection{Transient conduction}
+\begin{figure}[h]\centering\includegraphics[width=0.95\textwidth]{../results/fig_transient.png}
+\caption{Insulated box, $T_0=\cos\pi x+\tfrac12\cos2\pi y+2$, $\Delta t=2.5\times10^{-3}$.  Energy drift is at
+round-off level, the $L^2$ functional decreases monotonically, and the mode decay matches theory.}\end{figure}
+
+\subsection{Lid-driven cavity with a heated lid}
+\begin{center}\input{../results/lid_table.tex}\end{center}
+\begin{figure}[h]\centering\includegraphics[width=0.8\textwidth]{../results/fig_ghia.png}
+\caption{Centreline velocities compared with Ghia, Ghia \& Shin (1982).}\end{figure}
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\textwidth]{../results/fig_lid_Re100.png}\hfill
+\includegraphics[width=0.49\textwidth]{../results/fig_lid_Re1000.png}
+\caption{Classic lid, $Re=100$ (left) and $Re=1000$ (right), $Pr=0.71$.  The temperature overshoot next to the right lid corner at $Re=1000$ is the corner-singularity artefact described in Section~\ref{sec:corner}; it falls from $0.34$ to $0.03$ for the regularised lid (Fig.~\ref{fig:reglid}).}\end{figure}
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\textwidth]{../results/fig_reglid_Re100.png}\hfill
+\includegraphics[width=0.49\textwidth]{../results/fig_reglid_Re1000.png}
+\caption{Regularised lid $u=16x^2(1-x)^2$, used for the balance-law checks.}\label{fig:reglid}\end{figure}
+
+\subsection{Differentially heated cavity (de Vahl Davis benchmark)}
+\begin{center}\input{../results/natural_table.tex}\end{center}
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\textwidth]{../results/fig_nat_Ra3.png}\hfill
+\includegraphics[width=0.49\textwidth]{../results/fig_nat_Ra4.png}\\
+\includegraphics[width=0.49\textwidth]{../results/fig_nat_Ra5.png}\hfill
+\includegraphics[width=0.49\textwidth]{../results/fig_nat_Ra6.png}
+\caption{Streamlines and isotherms for $Ra=10^3,10^4,10^5,10^6$ ($Pr=0.71$).}\end{figure}
+\begin{figure}[h]\centering\includegraphics[width=0.5\textwidth]{../results/fig_cutflux.png}
+\caption{Consistent heat flux through every vertical grid line, relative to the hot-wall heat input.}\end{figure}
+
+\clearpage
+\subsection{Complete check list}
+{\small\input{../results/checks_table.tex}}
+
+\paragraph{Reproducing.}  \code{pip install numpy scipy matplotlib}, then \code{python3 run_verification.py}
+(about 5 minutes; use \code{--quick} for coarse meshes).  Afterwards run \code{python3 docs/make_stencils.py}
+and \code{latexmk -pdf docs/fem2d_cells.tex}.
+
+\begin{thebibliography}{9}\small
+\bibitem{ghia} U.~Ghia, K.~N.~Ghia, C.~T.~Shin, High-Re solutions for incompressible flow using the
+Navier--Stokes equations and a multigrid method, \emph{J.\ Comput.\ Phys.} 48 (1982) 387--411.
+\bibitem{dvd} G.~de Vahl Davis, Natural convection of air in a square cavity: a bench mark numerical
+solution, \emph{Int.\ J.\ Numer.\ Meth.\ Fluids} 3 (1983) 249--264.
+\bibitem{hfb} T.~J.~R.~Hughes, L.~P.~Franca, M.~Balestra, A new finite element formulation for CFD V:
+circumventing the Babu\v{s}ka--Brezzi condition, \emph{CMAME} 59 (1986) 85--99.
+\bibitem{tez} T.~E.~Tezduyar, Stabilized finite element formulations for incompressible flow
+computations, \emph{Adv.\ Appl.\ Mech.} 28 (1992) 1--44.
+\end{thebibliography}
+\end{document}
