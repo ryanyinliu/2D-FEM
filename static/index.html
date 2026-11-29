@@ -1417,7 +1417,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   let sk0 = null;
   try { if (saved && saved.entities) sk0 = FS.Sketch.fromJSON(saved); } catch (e) { sk0 = null; }
   st.sk = sk0 || FS.EXAMPLES[0].make();
-  resize(); fit(); buildToolbar(); render();
+  buildToolbar(); resize(); fit(); render();      // toolbar first: it sets the stage height
+  // keep the canvas buffer equal to the stage size whenever the layout changes (toolbar, sheets, rotation)
+  if (window.ResizeObserver) new ResizeObserver(() => { if (Math.abs(stage.getBoundingClientRect().height - V.H) > 0.5 || Math.abs(stage.getBoundingClientRect().width - V.W) > 0.5) resize(); }).observe(stage);
   if (!LS.get("fsm.seenHelp", false)) { LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); }
   window.__app = { st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint };
 })();

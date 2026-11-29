@@ -1,0 +1,244 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{graphicx,xcolor,tikz,enumitem,booktabs,array,needspace}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{fancyvrb,tcolorbox,amssymb}
+\definecolor{hl}{RGB}{220,20,30}
+\definecolor{bar}{RGB}{18,48,71}
+\newcommand{\badge}[1]{\tikz[baseline=(b.base)]\node[circle,fill=hl,text=white,font=\scriptsize\bfseries,inner sep=1.2pt,minimum size=12pt](b){#1};}
+\newcommand{\ui}[1]{\textsf{\textbf{#1}}}
+\newcounter{stepno}
+% \step{title}{image}{instructions}
+\newcommand{\step}[3]{\Needspace{0.47\textheight}\refstepcounter{stepno}%
+  \noindent{\color{bar}\large\bfseries Step \thestepno\quad #1}\par\smallskip
+  \noindent #3\par\smallskip
+  \noindent\fcolorbox{gray!40}{white}{\includegraphics[width=0.96\linewidth]{annotated/#2.jpg}}\par\bigskip}
+\newtcolorbox{term}{colback=black!85,coltext=white,boxrule=0pt,arc=2mm,left=6pt,right=6pt,top=4pt,bottom=4pt,fontupper=\ttfamily\small}
+\newtcolorbox{tip}{colback=blue!4,colframe=blue!40,boxrule=0.6pt,arc=2mm,left=6pt,right=6pt,top=3pt,bottom=3pt}
+
+\title{\textbf{FluidSim 2D}\\[2pt]\large Step-by-step setup and first simulation}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.5cm}
+\begin{center}
+\includegraphics[width=0.8\linewidth]{annotated/30_probe.jpg}\\[2pt]
+{\small What you will build: water-like flow ($Pr\approx0.71$) past a heated cylinder in a channel,\\
+with the temperature field, streamlines and a probe readout.}
+\end{center}
+
+\noindent\textbf{How to read this guide.}  Each step has a short instruction and a screenshot.
+\textcolor{hl}{\textbf{Red boxes}} mark what to click, tap or fill in.  When a step has several
+targets, the numbered badges \badge{1}\,\badge{2}\,\badge{3} on the screenshot give the order, and
+the same numbers appear in the text.  The guide uses a desktop browser; on a phone or tablet, tap
+instead of click.
+
+\tableofcontents
+
+%======================================================================
+\section{Install and start}
+%======================================================================
+You need Python 3.10 or newer and a modern browser (Chrome, Edge, Firefox or Safari).
+
+\paragraph{1. Get the code.}  Clone the repository and switch to the project branch:
+\begin{term}
+git clone https://github.com/ryanyinliu/2D-FEM.git\\
+cd 2D-FEM\\
+git checkout claude/2d-fluid-thermodynamics-sim-1qygjp
+\end{term}
+
+\paragraph{2. Install the Python packages} (NumPy, SciPy, Matplotlib and the Triangle mesher):
+\begin{term}
+pip install numpy scipy matplotlib triangle
+\end{term}
+
+\paragraph{3. Start the solver server.}  Leave this terminal open while you use the app:
+\begin{term}
+python3 app.py\\
+\textcolor{green!70!white}{FluidSim 2D running at http://127.0.0.1:8765  (Ctrl+C to stop)}
+\end{term}
+
+\paragraph{4. Open the app} in your browser at \url{http://localhost:8765}.
+
+\begin{tip}
+\textbf{Phone or tablet on the same Wi-Fi:} start the server with
+\texttt{python3 app.py --host 0.0.0.0}.  Then open \texttt{http://<your-computer's-IP>:8765} on the
+device.  Your firewall may ask you to allow port 8765.
+\end{tip}
+
+\begin{center}\small
+\begin{tabular}{>{\raggedright}p{0.38\linewidth}p{0.55\linewidth}}
+\toprule
+Problem & Fix\\ \midrule
+\texttt{ModuleNotFoundError: triangle} & Run \texttt{pip install triangle} again (with the same \texttt{python3}).\\
+Browser shows \emph{connection refused} & The server is not running.  Start \texttt{python3 app.py} and keep the terminal open.\\
+Toast: \emph{solver server not reachable} & Same as above; reload the page after starting the server.\\
+\texttt{Address already in use} & Another copy is running.  Use \texttt{python3 app.py --port 9000} and open port 9000.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\newpage
+%======================================================================
+\section{Sketch the geometry}
+%======================================================================
+The flow domain is a $2\times1$ channel with a cylinder of radius $0.15$ centred at $(0.6,\,0.5)$.
+A closed contour inside another contour becomes a hole.
+
+\step{Close the welcome help}{01_help}{The first time you open the app, a help sheet appears.  Click
+\ui{Got it}.  You can reopen it later with the \ui{?} button at the top right.}
+
+\step{Clear the example sketch}{02_clear}{The app starts with an example (a square cavity).  In the
+bottom toolbar, click \ui{Clear all}.}
+
+\step{Confirm}{03_confirm}{Click the red \ui{Clear all} button to confirm.  If you change your mind
+later, the undo arrow at the top right brings the sketch back.}
+
+\step{Pick the Rectangle tool}{04_rect_tool}{Click \ui{Rectangle} in the bottom toolbar.  A
+rectangle is defined by two opposite corners.}
+
+\step{Open Type XY}{05_typexy}{Click \ui{Type XY} to enter exact coordinates.  You could also click
+on the grid, since points snap to it, but typed values are exact.}
+
+\step{First corner $(0,0)$}{06_corner1}{Type \badge{1} $x=0$ and \badge{2} $y=0$, then click
+\badge{3} \ui{Place point}.}
+
+\step{Opposite corner $(2,1)$}{07_corner2}{Click \ui{Type XY} again.  Type \badge{1} $x=2$ and
+\badge{2} $y=1$, then click \badge{3} \ui{Place point}.  The rectangle (four line edges) is created.}
+
+\step{Fit the view}{08_fit}{Click the \ui{Fit} button (four corners, top right of the drawing area)
+to zoom to the whole sketch.  You can also drag to pan and use the mouse wheel or two fingers to zoom.}
+
+\step{Pick the Circle tool, then Type XY}{09_circle_tool}{Click \badge{1} \ui{Circle}, then
+\badge{2} \ui{Type XY}.  A circle is defined by its centre and its radius.}
+
+\step{Circle centre $(0.6,\,0.5)$}{10_centre}{Type \badge{1} $x=0.6$ and \badge{2} $y=0.5$, then click
+\badge{3} \ui{Place point}.}
+
+\step{Circle radius $0.15$}{11_radius}{Click \ui{Type XY} once more.  Under \emph{Circle radius},
+type \badge{1} $r=0.15$ and click \badge{2} \ui{Create circle}.  Because the circle lies inside the
+rectangle, it becomes a hole in the flow domain.  Red rings would mark any open (unconnected) end
+points; there should be none.}
+
+\newpage
+%======================================================================
+\section{Set the boundary conditions}
+%======================================================================
+Every edge is a no-slip, insulated wall until you change it.  We will make the left edge an inlet
+at $T=0$, the right edge an outlet, the top and bottom edges slip walls, and the cylinder a hot wall
+at $T=1$.
+
+\step{Open the Boundary tab}{12_bc_tab}{Click tab \ui{2 Boundary}.  Edges are now coloured by flow
+condition and show labels.}
+
+\step{Tap the left edge}{13_tap_left}{Click on the left edge of the rectangle, inside the red
+circle.  Its settings sheet opens.  (If an edge is hard to hit, use \ui{Edge list} in the toolbar.)}
+
+\step{Make it a cold inlet}{14_inlet}{Under \emph{Flow boundary condition}, click \badge{1}
+\ui{Inlet} and keep \badge{2} speed $U=1$ (\emph{Uniform} profile).  Under \emph{Heat boundary
+condition}, click \badge{3} \ui{Temperature} and set \badge{4} $T=0$.}
+
+\step{Finish the inlet}{14_inletb}{Scroll down in the sheet and click \ui{Done}.  The edge is now
+labelled \emph{inlet 1 · T=0}.}
+
+\step{Tap the right edge}{15_tap_right}{Click on the right edge, inside the red circle.}
+
+\step{Make it an outlet}{16_outlet}{Click \ui{Outlet}.  Fluid leaves here freely, and this edge sets
+the pressure level.  Leave the heat condition as \emph{Insulated}, so heat simply flows out with the
+fluid.}
+
+\step{Finish the outlet}{16_outletb}{Scroll down and click \ui{Done}.}
+
+\step{Turn on Multi-select}{17_multi}{Click \ui{Multi-select} in the toolbar so that you can edit
+several edges at once.}
+
+\step{Select top and bottom, then edit}{18_top_bottom}{Click \badge{1} the top edge and \badge{2}
+the bottom edge (both turn orange).  Then click \badge{3} \ui{Edit (2)}.}
+
+\step{Make them slip walls}{19_slip}{Click \ui{Slip / symmetry} (no flow through the wall, no
+friction), then click \ui{Done}.  Afterwards, click \ui{Multi-select} again to switch it off.}
+
+\step{Tap the cylinder}{20_tap_circle}{Click on the circle's outline, inside the red circle.  The
+cylinder stays a no-slip \emph{Wall}.}
+
+\step{Make the cylinder hot and refine its mesh}{21_hot_cylinder}{Click \badge{1}
+\ui{Temperature} and set \badge{2} $T=1$.  Under \emph{Mesh}, set \badge{3} \emph{Edge element
+size} $=0.02$ so the thin boundary layer around the cylinder gets smaller elements.}
+
+\step{Finish the cylinder}{21_hot_cylinderb}{Scroll down and click \ui{Done}.}
+
+\step{Check the labels}{22_bc_done}{All edges should now read: \emph{inlet 1 · T=0} (left),
+\emph{outlet} (right), \emph{slip} (top and bottom), and \emph{T=1} on the cylinder.  To change one,
+just click it again.}
+
+\newpage
+%======================================================================
+\section{Physics, mesh and solve}
+%======================================================================
+\step{Open the Solve tab}{23_solve_tab}{Click tab \ui{3 Solve}.}
+
+\step{Open Physics}{24_physics}{Click \ui{Physics} in the toolbar.}
+
+\step{Enter the physical properties}{25_physics_values}{Make sure \badge{1} \emph{Solve flow} and
+\badge{2} \emph{Solve heat} are ticked.  Set \badge{3} viscosity $\nu=0.01$ (Reynolds number
+$Re=UD/\nu=30$ for $U=1$, $D=0.3$), \badge{4} diffusivity $\kappa=0.0141$ (Prandtl number
+$\nu/\kappa\approx0.71$), \badge{5} buoyancy $\beta=0$ (forced convection), and \badge{6} mesh size
+$h=0.05$.  Keep \badge{7} \ui{Steady}.  For a time-dependent run, choose \ui{Transient (BDF2)} and
+set $\Delta t$ and the end time.}
+
+\step{Close Physics}{25_physics_valuesb}{Scroll down and click \ui{Close}.  You could also click
+\ui{Solve \textrightarrow} here to mesh and solve in one go.}
+
+\step{Generate the mesh (optional preview)}{26_mesh}{Click \ui{Mesh} to see the triangle mesh before
+solving.  \ui{Solve} meshes automatically if you skip this.}
+
+\step{Inspect the mesh and solve}{27_mesh_view}{Wall cells are shaded orange and corner cells red.
+The mesh is finer around the cylinder because of its edge size.  Click the green \ui{Solve} button.}
+
+\step{Wait for the solver}{28_solving}{A progress dialog shows the number of unknowns and the
+Newton iterations.  This case takes about 1--3 seconds.  Click \ui{Cancel} only if you want to stop.
+When it finishes, a toast reports \emph{energy balance \checkmark\ · mass \checkmark}, and the
+Results tab opens.}
+
+\newpage
+%======================================================================
+\section{Results}
+%======================================================================
+\step{Choose what to display}{29_results}{The speed $|\mathbf u|$ is shown first.  Use the toolbar to
+switch fields: \badge{1} \ui{$|\mathbf u|$} speed, the velocity components and pressure, or \badge{2}
+\ui{T} temperature.  \badge{3} \ui{Streams} toggles the streamlines.  The colour bar at the bottom
+gives the scale.}
+
+\step{Probe values}{30_probe}{With \ui{T} selected, \badge{1} click anywhere in the flow.  \badge{2}
+A readout shows the coordinates, velocity $(u,v)$, speed, pressure $p$ and temperature $T$ at that
+point.  The hot wake behind the cylinder and its recirculation bubble are visible.}
+
+\step{Open the Summary}{31_summary_btn}{Click \ui{Summary} in the toolbar.}
+
+\step{Check the run}{32_summary}{The summary lists the unknowns, solve time and cell counts.
+\emph{Net mass outflow} and \emph{Energy balance error} should be green and tiny (about
+$10^{-15}$): mass in equals mass out, and the heat leaving the hot cylinder equals the heat carried
+out of the outlet.  Further down are the force of the fluid on each wall (drag $F_x$, lift $F_y$)
+and the heat flow through each edge.  Click \ui{Close} when you are done.}
+
+\newpage
+%======================================================================
+\section{Save your work}
+%======================================================================
+\step{Open the menu}{33_menu}{Click the \ui{\(\equiv\)} menu at the top left.}
+
+\step{Save under a name}{34_save}{Type \badge{1} a name (for example \emph{heated cylinder}) and click
+\badge{2} \ui{Save}.  Saved sketches appear in the list below and can be reopened at any time.  The
+menu also has ready-made \emph{Examples} and \emph{Import / export} (JSON) for sharing a case.}
+
+\begin{tip}
+\textbf{Next steps.}  Try a heated cavity with buoyancy: draw a unit square, set the left wall to
+$T=1$ and the right wall to $T=0$, and in Physics use $\nu=0.71$, $\kappa=1$ and $\beta=7100$
+($Ra=10^4$).  The Summary should report a heat flow of about $2.24$ through the hot wall, which is
+the published Nusselt number.  For unsteady flows, such as vortex shedding behind a cylinder,
+choose \ui{Transient (BDF2)} in Physics.  The Results toolbar then gets \ui{Back}, \ui{Play} and
+\ui{Step} buttons to animate the frames.
+\end{tip}
+\end{document}

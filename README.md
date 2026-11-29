@@ -22,6 +22,7 @@ equation on rectangles (structured Q1) or on any sketched region (unstructured P
 | `tests/gui_e2e.js` | Playwright end-to-end test of the GUI (desktop + phone, steady + transient) |
 | `tests/shedding_benchmark.py` | DFG 2D-2 vortex-shedding benchmark (Strouhal number, lift/drag) |
 | `run_verification.py` | runs all cases and checks; writes `results/` |
+| `docs/guide/fluidsim_setup_guide.pdf` | step-by-step setup guide with annotated screenshots (regenerate: `node docs/guide/capture.js && python3 docs/guide/annotate.py`, then `latexmk -pdf`) |
 | `docs/fem2d_cells.pdf` | theory, cell diagrams and formulas, verification report |
 
 ## FluidSim 2D (GUI)
