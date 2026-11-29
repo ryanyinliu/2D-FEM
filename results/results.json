@@ -32,32 +32,32 @@
    ],
    "flow": [
     [
-     0.15590658500664617,
-     3.3220485409256586,
-     0.258669340438327
+     0.1559065850066459,
+     3.322048540925659,
+     0.2586693404383259
     ],
     [
-     0.04108236637116264,
-     1.6139904929384414,
-     0.03569350564652854
+     0.04108236637116328,
+     1.6139904929384412,
+     0.035693505646530184
     ],
     [
-     0.010089629001648353,
-     0.7978780533420773,
-     0.013748102177934984
+     0.010089629001648278,
+     0.7978780533420774,
+     0.013748102177935227
     ],
     [
-     0.0025799113524801803,
-     0.397029553971366,
-     0.00564557575474351
+     0.002579911352479957,
+     0.3970295539713661,
+     0.005645575754745694
     ]
    ],
    "rates": {
     "T_L2": 2.00775310439766,
     "T_H1": 0.999946456027866,
-    "u_L2": 1.9965629423016535,
-    "u_H1": 1.0116568865919986,
-    "p_L2": 1.3302344892532973
+    "u_L2": 1.9965629423017277,
+    "u_H1": 1.0116568865919984,
+    "p_L2": 1.330234489253052
    }
   },
   "transient": {
@@ -68,106 +68,106 @@
   "lid": {
    "100": {
     "newton_its": 7,
-    "u_err": 0.005089566191076811,
+    "u_err": 0.005089566191076422,
     "v_err": 0.008295250431455875,
-    "psi_min": -0.10320868617431266,
-    "psi_err": 0.002072206624129503,
-    "Nu_top": 2.0392724296050493,
-    "Q_hot": 0.028722146895845766,
-    "Q_cold": -0.028722146895845818,
-    "imbalance": 1.8119016126482966e-15,
-    "mass_flux": 0.018072650155856743,
-    "div": 0.173295860233934,
-    "dissipation": 0.20322637698040236,
-    "power": 0.21759755463652727,
-    "ke_budget": 0.07071512010230231,
-    "S_gen": 0.0002611653887120824,
-    "S_out": 0.00026111042632587537,
+    "psi_min": -0.10320868617431259,
+    "psi_err": 0.002072206624130174,
+    "Nu_top": 2.039272429605031,
+    "Q_hot": 0.02872214689584551,
+    "Q_cold": -0.02872214689584575,
+    "imbalance": 8.33474741818224e-15,
+    "mass_flux": 0.018072650155856795,
+    "div": 0.17329586023393403,
+    "dissipation": 0.20322637698040233,
+    "power": 0.2175975546365273,
+    "ke_budget": 0.07071512010230259,
+    "S_gen": 0.00026116538871208194,
+    "S_out": 0.0002611104263258923,
     "Tmin": 0.0,
-    "Tmax": 1.0363494150789714
+    "Tmax": 1.0363494150789716
    },
    "1000": {
     "newton_its": 18,
-    "u_err": 0.007927371201852162,
-    "v_err": 0.005163827163741197,
-    "psi_min": -0.11742424740365863,
-    "psi_err": 0.004280139714076913,
-    "Nu_top": 6.312520942401073,
-    "Q_hot": 0.008890874566762075,
-    "Q_cold": -0.008890874566762182,
-    "imbalance": 1.2096993912459525e-14,
-    "mass_flux": 0.01607203110096695,
-    "div": 0.13418596741898317,
-    "dissipation": 0.0338513168733939,
+    "u_err": 0.007927371201852607,
+    "v_err": 0.005163827163740864,
+    "psi_min": -0.11742424740365862,
+    "psi_err": 0.004280139714077031,
+    "Nu_top": 6.312520942401102,
+    "Q_hot": 0.008890874566762116,
+    "Q_cold": -0.008890874566762148,
+    "imbalance": 3.5120304907140393e-15,
+    "mass_flux": 0.016072031100967374,
+    "div": 0.13418596741898314,
+    "dissipation": 0.03385131687339391,
     "power": 0.03720411711970675,
-    "ke_budget": 0.09904489857374067,
-    "S_gen": 8.332047141027152e-05,
-    "S_out": 8.082613242512055e-05,
+    "ke_budget": 0.09904489857374023,
+    "S_gen": 8.332047141027153e-05,
+    "S_out": 8.08261324251134e-05,
     "Tmin": 0.0,
-    "Tmax": 1.341302068155162
+    "Tmax": 1.3413020681551615
    }
   },
   "regularised_lid": {
    "100": {
-    "Q_hot": 0.025996182981828705,
-    "Q_cold": -0.025996182981829135,
-    "imbalance": 1.6549022690868322e-14,
-    "mass_flux": 0.004316958940057271,
-    "div": 0.009532983751290995,
+    "Q_hot": 0.025996182981829062,
+    "Q_cold": -0.025996182981829048,
+    "imbalance": 5.338394416409063e-16,
+    "mass_flux": 0.004316958940057227,
+    "div": 0.009532983751290998,
     "dissipation": 0.039975496616983235,
     "power": 0.04018393349417501,
     "ke_budget": 0.005214116016840785,
-    "S_gen": 0.0002363843541041608,
-    "S_out": 0.00023632893619848555,
+    "S_gen": 0.0002363843541041605,
+    "S_out": 0.00023632893619844478,
     "Tmin": 0.0,
     "Tmax": 1.0,
-    "psi_min": -0.08337964229810148
+    "psi_min": -0.08337964229810153
    },
    "1000": {
-    "Q_hot": 0.0077349034654833485,
-    "Q_cold": -0.007734903465483318,
-    "imbalance": 3.924762728463748e-15,
-    "mass_flux": 0.005572549509197796,
-    "div": 0.011575012497625612,
-    "dissipation": 0.009464975855421364,
-    "power": 0.009789249212948534,
-    "ke_budget": 0.03426034703949418,
-    "S_gen": 7.012706384952052e-05,
-    "S_out": 7.031730423166381e-05,
+    "Q_hot": 0.007734903465483266,
+    "Q_cold": -0.007734903465483342,
+    "imbalance": 9.867974860137528e-15,
+    "mass_flux": 0.005572549509197854,
+    "div": 0.011575012497625617,
+    "dissipation": 0.009464975855421366,
+    "power": 0.00978924921294854,
+    "ke_budget": 0.034260347039494723,
+    "S_gen": 7.012706384952063e-05,
+    "S_out": 7.031730423167357e-05,
     "Tmin": 0.0,
-    "Tmax": 1.0281805226688765,
+    "Tmax": 1.0281805226688772,
     "coarse": {
-     "Q_hot": 0.0076153455598363595,
-     "Q_cold": -0.007615345559836388,
-     "imbalance": 3.7585868072193394e-15,
-     "mass_flux": 0.014098803082033907,
+     "Q_hot": 0.007615345559836389,
+     "Q_cold": -0.00761534555983638,
+     "imbalance": 1.1389656991573712e-15,
+     "mass_flux": 0.014098803082034162,
      "div": 0.02353543450573878,
      "dissipation": 0.009184811439125579,
-     "power": 0.009953703900240293,
-     "ke_budget": 0.08371347264020862,
-     "S_gen": 6.93271294659891e-05,
-     "S_out": 6.92304141803334e-05,
+     "power": 0.009953703900240297,
+     "ke_budget": 0.083713472640209,
+     "S_gen": 6.932712946598915e-05,
+     "S_out": 6.923041418032983e-05,
      "Tmin": 0.0,
-     "Tmax": 1.1578378219257282
+     "Tmax": 1.1578378219257284
     },
-    "psi_min": -0.08602900935387829
+    "psi_min": -0.08602900935387839
    }
   },
   "natural": {
    "1e+03": {
     "newton_its": 6,
-    "Nu": 1.1179172856476185,
-    "Nu_cold": 1.1179172856476138,
-    "umax": 3.649975185020695,
+    "Nu": 1.1179172856476103,
+    "Nu_cold": 1.117917285647614,
+    "umax": 3.6499751850206885,
     "y_umax": 0.81225,
-    "vmax": 3.6976013618560772,
+    "vmax": 3.6976013618560724,
     "x_vmax": 0.177,
     "err": {
-     "u": 0.00026724719668269587,
-     "v": 0.0001626621195772724,
-     "Nu": 7.398421501038248e-05
+     "u": 0.0002672471966808704,
+     "v": 0.00016266211957595105,
+     "Nu": 7.398421501773101e-05
     },
-    "cut_dev": 2.5225180062532698e-14,
+    "cut_dev": 1.0527043648143644e-14,
     "ref": [
      3.649,
      0.813,
@@ -175,33 +175,33 @@
      0.178,
      1.118
     ],
-    "Q_hot": 1.1179172856476185,
-    "Q_cold": -1.1179172856476138,
-    "imbalance": 4.171092766245564e-15,
-    "mass_flux": 0.00011068013505448256,
-    "div": 0.008252232164148839,
-    "dissipation": 244.85194049825438,
-    "power": 245.00990081458136,
-    "ke_budget": 0.0006451258503630449,
-    "S_gen": 0.010162439286580834,
-    "S_out": 0.010162884414977896,
-    "Tmin": -1.0457916206841313e-29,
+    "Q_hot": 1.1179172856476103,
+    "Q_cold": -1.117917285647614,
+    "imbalance": 3.3765989060083385e-15,
+    "mass_flux": 0.00011068013505448271,
+    "div": 0.008252232164148832,
+    "dissipation": 244.8519404982538,
+    "power": 245.00990081458087,
+    "ke_budget": 0.0006451258503633947,
+    "S_gen": 0.010162439286580829,
+    "S_out": 0.010162884414978653,
+    "Tmin": -9.000517283375138e-30,
     "Tmax": 1.0
    },
    "1e+04": {
     "newton_its": 7,
-    "Nu": 2.245973214739883,
-    "Nu_cold": 2.2459732147398412,
-    "umax": 16.193695212588302,
+    "Nu": 2.245973214739872,
+    "Nu_cold": 2.2459732147398643,
+    "umax": 16.193695212588214,
     "y_umax": 0.82325,
-    "vmax": 19.61161496170212,
+    "vmax": 19.611614961702006,
     "x_vmax": 0.11625,
     "err": {
-     "u": 0.000970157781450219,
-     "v": 0.0002745087576021226,
-     "Nu": 0.0013255527150615699
+     "u": 0.0009701577814447289,
+     "v": 0.00027450875760791794,
+     "Nu": 0.00132555271505662
     },
-    "cut_dev": 1.473065035535669e-13,
+    "cut_dev": 1.4928377205764236e-13,
     "ref": [
      16.178,
      0.823,
@@ -209,33 +209,33 @@
      0.119,
      2.243
     ],
-    "Q_hot": 2.245973214739883,
-    "Q_cold": -2.2459732147398412,
-    "imbalance": 1.8586323938302402e-14,
-    "mass_flux": 0.0004994991728164365,
-    "div": 0.007895886389427178,
-    "dissipation": 7317.103818844497,
-    "power": 7323.3243989953235,
-    "ke_budget": 0.000850142393060722,
-    "S_gen": 0.020406804398224752,
-    "S_out": 0.020417938315812872,
-    "Tmin": -1.10196755716359e-27,
+    "Q_hot": 2.245973214739872,
+    "Q_cold": -2.2459732147398643,
+    "imbalance": 3.3613564569270465e-15,
+    "mass_flux": 0.0004994991728168171,
+    "div": 0.007895886389427188,
+    "dissipation": 7317.103818844468,
+    "power": 7323.324398995304,
+    "ke_budget": 0.0008501423930620927,
+    "S_gen": 0.020406804398224843,
+    "S_out": 0.02041793831581623,
+    "Tmin": -2.0228379350366487e-27,
     "Tmax": 1.0
    },
    "1e+05": {
     "newton_its": 9,
-    "Nu": 4.528942319959639,
-    "Nu_cold": 4.528942319959673,
-    "umax": 34.83342088104846,
+    "Nu": 4.528942319959641,
+    "Nu_cold": 4.528942319959643,
+    "umax": 34.83342088104891,
     "y_umax": 0.85475,
     "vmax": 68.51121530411257,
     "x_vmax": 0.065,
     "err": {
-     "u": 0.00297785433482477,
+     "u": 0.002977854334837659,
      "v": 0.001148632393751792,
-     "Nu": 0.0022001150607742644
+     "Nu": 0.0022001150607746573
     },
-    "cut_dev": 3.465293123062136e-13,
+    "cut_dev": 3.4143040901251705e-13,
     "ref": [
      34.73,
      0.855,
@@ -243,33 +243,33 @@
      0.066,
      4.519
     ],
-    "Q_hot": 4.528942319959639,
-    "Q_cold": -4.528942319959673,
-    "imbalance": 7.452243275402442e-15,
-    "mass_flux": 0.0018686061846206767,
-    "div": 0.008238041580434629,
-    "dissipation": 132545.71230498733,
-    "power": 132820.72242593786,
-    "ke_budget": 0.002074832268566525,
-    "S_gen": 0.041099896857128504,
-    "S_out": 0.041172202908727334,
-    "Tmin": -3.166591475146355e-28,
+    "Q_hot": 4.528942319959641,
+    "Q_cold": -4.528942319959643,
+    "imbalance": 3.9222333028433893e-16,
+    "mass_flux": 0.0018686061846191265,
+    "div": 0.008238041580434651,
+    "dissipation": 132545.71230498757,
+    "power": 132820.72242593733,
+    "ke_budget": 0.0020748322685608125,
+    "S_gen": 0.04109989685712835,
+    "S_out": 0.04117220290872406,
+    "Tmin": -7.204393786855573e-28,
     "Tmax": 1.0
    },
    "1e+06": {
     "newton_its": 15,
-    "Nu": 8.87230780332378,
-    "Nu_cold": 8.872307803323764,
-    "umax": 65.6708008718733,
+    "Nu": 8.872307803323636,
+    "Nu_cold": 8.872307803323599,
+    "umax": 65.67080087187702,
     "y_umax": 0.85475,
     "vmax": 219.87679181708754,
     "x_vmax": 0.037,
     "err": {
-     "u": 0.01610398997173606,
+     "u": 0.01610398997179367,
      "v": 0.002355907262434001,
-     "Nu": 0.008216795832247659
+     "Nu": 0.008216795832231307
     },
-    "cut_dev": 1.7828421982701768e-11,
+    "cut_dev": 1.7827220700998054e-11,
     "ref": [
      64.63,
      0.85,
@@ -277,19 +277,28 @@
      0.0379,
      8.8
     ],
-    "Q_hot": 8.87230780332378,
-    "Q_cold": -8.872307803323764,
-    "imbalance": 1.8019225560020654e-15,
-    "mass_flux": 0.00592559279298571,
-    "div": 0.00909945341586969,
-    "dissipation": 2394406.1730030477,
-    "power": 2407795.633617123,
-    "ke_budget": 0.005591975482289393,
-    "S_gen": 0.0802504859760125,
-    "S_out": 0.0806573436665784,
-    "Tmin": -3.0939919076367814e-23,
+    "Q_hot": 8.872307803323636,
+    "Q_cold": -8.872307803323599,
+    "imbalance": 4.204485964004887e-15,
+    "mass_flux": 0.005925592792975193,
+    "div": 0.009099453415869943,
+    "dissipation": 2394406.173003057,
+    "power": 2407795.6336170468,
+    "ke_budget": 0.005591975482253588,
+    "S_gen": 0.08025048597601156,
+    "S_out": 0.08065734366657495,
+    "Tmin": -3.465367048426569e-23,
     "Tmax": 1.0
    }
+  },
+  "unstructured": {
+   "Nu_cavity": 2.2482370637169717,
+   "CD": 5.65705763444591,
+   "CL": 0.004167644608182359,
+   "inflow": 0.0818140589569161,
+   "mass": 8.481297704055119e-16,
+   "energy": 1.843988979913334e-15,
+   "nodes_cylinder": 4524
   }
  },
  "checks": [
@@ -355,19 +364,19 @@
   },
   {
    "name": "Navier-Stokes velocity L2 order",
-   "value": 1.9965629423016535,
+   "value": 1.9965629423017277,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Navier-Stokes velocity H1 order",
-   "value": 1.0116568865919986,
+   "value": 1.0116568865919984,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Navier-Stokes pressure L2 order",
-   "value": 1.3302344892532973,
+   "value": 1.330234489253052,
    "passed": true,
    "detail": ""
   },
@@ -397,7 +406,7 @@
   },
   {
    "name": "Re=100: max |u - u_Ghia| on x=1/2",
-   "value": 0.005089566191076811,
+   "value": 0.005089566191076422,
    "passed": true,
    "detail": ""
   },
@@ -409,133 +418,133 @@
   },
   {
    "name": "Re=100: psi_min rel. error",
-   "value": 0.002072206624129503,
+   "value": 0.002072206624130174,
    "passed": true,
    "detail": "(psi_min=-0.10321)"
   },
   {
    "name": "lid Re=100: first law |Q_hot+Q_cold|/Q_hot",
-   "value": 1.8119016126482966e-15,
+   "value": 8.33474741818224e-15,
    "passed": true,
    "detail": ""
   },
   {
    "name": "lid Re=100: heat flows hot->cold (Q_hot>0)",
-   "value": 0.028722146895845766,
+   "value": 0.02872214689584551,
    "passed": true,
    "detail": ""
   },
   {
    "name": "lid Re=100: max net line mass flux / circulation",
-   "value": 0.018072650155856743,
+   "value": 0.018072650155856795,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=100: ||div u||/||grad u||",
-   "value": 0.173295860233934,
+   "value": 0.17329586023393403,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=100: kinetic-energy budget |P-Phi|/Phi",
-   "value": 0.07071512010230231,
+   "value": 0.07071512010230259,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=100: entropy balance |S_gen-S_out|/S_gen",
-   "value": 0.00021045049835296948,
+   "value": 0.0002104504982865474,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=100: max-principle overshoot",
-   "value": 0.03634941507897138,
+   "value": 0.0363494150789716,
    "passed": null,
    "detail": ""
   },
   {
    "name": "Re=1000: max |u - u_Ghia| on x=1/2",
-   "value": 0.007927371201852162,
+   "value": 0.007927371201852607,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Re=1000: max |v - v_Ghia| on y=1/2",
-   "value": 0.005163827163741197,
+   "value": 0.005163827163740864,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Re=1000: psi_min rel. error",
-   "value": 0.004280139714076913,
+   "value": 0.004280139714077031,
    "passed": true,
    "detail": "(psi_min=-0.11742)"
   },
   {
    "name": "lid Re=1000: first law |Q_hot+Q_cold|/Q_hot",
-   "value": 1.2096993912459525e-14,
+   "value": 3.5120304907140393e-15,
    "passed": true,
    "detail": ""
   },
   {
    "name": "lid Re=1000: heat flows hot->cold (Q_hot>0)",
-   "value": 0.008890874566762075,
+   "value": 0.008890874566762116,
    "passed": true,
    "detail": ""
   },
   {
    "name": "lid Re=1000: max net line mass flux / circulation",
-   "value": 0.01607203110096695,
+   "value": 0.016072031100967374,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=1000: ||div u||/||grad u||",
-   "value": 0.13418596741898317,
+   "value": 0.13418596741898314,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=1000: kinetic-energy budget |P-Phi|/Phi",
-   "value": 0.09904489857374067,
+   "value": 0.09904489857374023,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=1000: entropy balance |S_gen-S_out|/S_gen",
-   "value": 0.029936688342397797,
+   "value": 0.02993668834248384,
    "passed": null,
    "detail": ""
   },
   {
    "name": "lid Re=1000: max-principle overshoot",
-   "value": 0.34130206815516195,
+   "value": 0.3413020681551615,
    "passed": null,
    "detail": ""
   },
   {
    "name": "reg. lid Re=100 (96^2): first law |Q_hot+Q_cold|/Q_hot",
-   "value": 1.6549022690868322e-14,
+   "value": 5.338394416409063e-16,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=100 (96^2): heat flows hot->cold (Q_hot>0)",
-   "value": 0.025996182981828705,
+   "value": 0.025996182981829062,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=100 (96^2): max net line mass flux / circulation",
-   "value": 0.004316958940057271,
+   "value": 0.004316958940057227,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=100 (96^2): ||div u||/||grad u||",
-   "value": 0.009532983751290995,
+   "value": 0.009532983751290998,
    "passed": true,
    "detail": ""
   },
@@ -547,7 +556,7 @@
   },
   {
    "name": "reg. lid Re=100 (96^2): entropy balance |S_gen-S_out|/S_gen",
-   "value": 0.00023443982105025743,
+   "value": 0.00023443982122145284,
    "passed": true,
    "detail": ""
   },
@@ -559,199 +568,199 @@
   },
   {
    "name": "reg. lid Re=1000 (96^2): first law |Q_hot+Q_cold|/Q_hot",
-   "value": 3.924762728463748e-15,
+   "value": 9.867974860137528e-15,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000 (96^2): heat flows hot->cold (Q_hot>0)",
-   "value": 0.0077349034654833485,
+   "value": 0.007734903465483266,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000 (96^2): max net line mass flux / circulation",
-   "value": 0.005572549509197796,
+   "value": 0.005572549509197854,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000 (96^2): ||div u||/||grad u||",
-   "value": 0.011575012497625612,
+   "value": 0.011575012497625617,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000 (96^2): kinetic-energy budget |P-Phi|/Phi",
-   "value": 0.03426034703949418,
+   "value": 0.034260347039494723,
    "passed": null,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000 (96^2): entropy balance |S_gen-S_out|/S_gen",
-   "value": 0.002712795484372644,
+   "value": 0.0027127954845102384,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000 (96^2): max-principle overshoot",
-   "value": 0.028180522668876495,
+   "value": 0.02818052266887716,
    "passed": null,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000: kinetic-energy budget gap converges (48^2: 0.0837 -> 96^2: 0.0343), order",
-   "value": 1.2889200600033153,
+   "value": 1.2889200600032988,
    "passed": true,
    "detail": ""
   },
   {
    "name": "reg. lid Re=1000: max-principle overshoot converges (48^2: 0.158 -> 96^2: 0.0282), order",
-   "value": 2.485672678006223,
+   "value": 2.485672678006191,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: Nu_avg",
-   "value": 1.1179172856476185,
+   "value": 1.1179172856476103,
    "passed": true,
    "detail": "(ref 1.118, err 0.01%)"
   },
   {
    "name": "Ra=1e+03: u_max",
-   "value": 3.649975185020695,
+   "value": 3.6499751850206885,
    "passed": true,
    "detail": "(ref 3.649, err 0.03%)"
   },
   {
    "name": "Ra=1e+03: v_max",
-   "value": 3.6976013618560772,
+   "value": 3.6976013618560724,
    "passed": true,
    "detail": "(ref 3.697, err 0.02%)"
   },
   {
    "name": "Ra=1e+03: first law |Q_hot+Q_cold|/Q_hot",
-   "value": 4.171092766245564e-15,
+   "value": 3.3765989060083385e-15,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: heat flows hot->cold (Q_hot>0)",
-   "value": 1.1179172856476185,
+   "value": 1.1179172856476103,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: max net line mass flux / circulation",
-   "value": 0.00011068013505448256,
+   "value": 0.00011068013505448271,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: ||div u||/||grad u||",
-   "value": 0.008252232164148839,
+   "value": 0.008252232164148832,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: kinetic-energy budget |P-Phi|/Phi",
-   "value": 0.0006451258503630449,
+   "value": 0.0006451258503633947,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: entropy balance |S_gen-S_out|/S_gen",
-   "value": 4.380133396219315e-05,
+   "value": 4.3801334037130255e-05,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: max-principle overshoot",
-   "value": 1.0457916206841313e-29,
+   "value": 9.000517283375138e-30,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+03: heat flux through every vertical cut == Nu",
-   "value": 2.5225180062532698e-14,
+   "value": 1.0527043648143644e-14,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: Nu_avg",
-   "value": 2.245973214739883,
+   "value": 2.245973214739872,
    "passed": true,
    "detail": "(ref 2.243, err 0.13%)"
   },
   {
    "name": "Ra=1e+04: u_max",
-   "value": 16.193695212588302,
+   "value": 16.193695212588214,
    "passed": true,
    "detail": "(ref 16.178, err 0.10%)"
   },
   {
    "name": "Ra=1e+04: v_max",
-   "value": 19.61161496170212,
+   "value": 19.611614961702006,
    "passed": true,
    "detail": "(ref 19.617, err 0.03%)"
   },
   {
    "name": "Ra=1e+04: first law |Q_hot+Q_cold|/Q_hot",
-   "value": 1.8586323938302402e-14,
+   "value": 3.3613564569270465e-15,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: heat flows hot->cold (Q_hot>0)",
-   "value": 2.245973214739883,
+   "value": 2.245973214739872,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: max net line mass flux / circulation",
-   "value": 0.0004994991728164365,
+   "value": 0.0004994991728168171,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: ||div u||/||grad u||",
-   "value": 0.007895886389427178,
+   "value": 0.007895886389427188,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: kinetic-energy budget |P-Phi|/Phi",
-   "value": 0.000850142393060722,
+   "value": 0.0008501423930620927,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: entropy balance |S_gen-S_out|/S_gen",
-   "value": 0.0005455982902001363,
+   "value": 0.0005455982903602872,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: max-principle overshoot",
-   "value": 1.10196755716359e-27,
+   "value": 2.0228379350366487e-27,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+04: heat flux through every vertical cut == Nu",
-   "value": 1.473065035535669e-13,
+   "value": 1.4928377205764236e-13,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: Nu_avg",
-   "value": 4.528942319959639,
+   "value": 4.528942319959641,
    "passed": true,
    "detail": "(ref 4.519, err 0.22%)"
   },
   {
    "name": "Ra=1e+05: u_max",
-   "value": 34.83342088104846,
+   "value": 34.83342088104891,
    "passed": true,
    "detail": "(ref 34.73, err 0.30%)"
   },
@@ -763,61 +772,61 @@
   },
   {
    "name": "Ra=1e+05: first law |Q_hot+Q_cold|/Q_hot",
-   "value": 7.452243275402442e-15,
+   "value": 3.9222333028433893e-16,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: heat flows hot->cold (Q_hot>0)",
-   "value": 4.528942319959639,
+   "value": 4.528942319959641,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: max net line mass flux / circulation",
-   "value": 0.0018686061846206767,
+   "value": 0.0018686061846191265,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: ||div u||/||grad u||",
-   "value": 0.008238041580434629,
+   "value": 0.008238041580434651,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: kinetic-energy budget |P-Phi|/Phi",
-   "value": 0.002074832268566525,
+   "value": 0.0020748322685608125,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: entropy balance |S_gen-S_out|/S_gen",
-   "value": 0.0017592757434448285,
+   "value": 0.0017592757433688617,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: max-principle overshoot",
-   "value": 3.166591475146355e-28,
+   "value": 7.204393786855573e-28,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+05: heat flux through every vertical cut == Nu",
-   "value": 3.465293123062136e-13,
+   "value": 3.4143040901251705e-13,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: Nu_avg",
-   "value": 8.87230780332378,
+   "value": 8.872307803323636,
    "passed": true,
    "detail": "(ref 8.8, err 0.82%)"
   },
   {
    "name": "Ra=1e+06: u_max",
-   "value": 65.6708008718733,
+   "value": 65.67080087187702,
    "passed": true,
    "detail": "(ref 64.63, err 1.61%)"
   },
@@ -829,49 +838,109 @@
   },
   {
    "name": "Ra=1e+06: first law |Q_hot+Q_cold|/Q_hot",
-   "value": 1.8019225560020654e-15,
+   "value": 4.204485964004887e-15,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: heat flows hot->cold (Q_hot>0)",
-   "value": 8.87230780332378,
+   "value": 8.872307803323636,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: max net line mass flux / circulation",
-   "value": 0.00592559279298571,
+   "value": 0.005925592792975193,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: ||div u||/||grad u||",
-   "value": 0.00909945341586969,
+   "value": 0.009099453415869943,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: kinetic-energy budget |P-Phi|/Phi",
-   "value": 0.005591975482289393,
+   "value": 0.005591975482253588,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: entropy balance |S_gen-S_out|/S_gen",
-   "value": 0.005069847062203532,
+   "value": 0.005069847062172464,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: max-principle overshoot",
-   "value": 3.0939919076367814e-23,
+   "value": 3.465367048426569e-23,
    "passed": true,
    "detail": ""
   },
   {
    "name": "Ra=1e+06: heat flux through every vertical cut == Nu",
-   "value": 1.7828421982701768e-11,
+   "value": 1.7827220700998054e-11,
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "name": "P1 element K^e vs closed form (rel.)",
+   "value": 2.8751050877488454e-16,
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "name": "P1 element M^e vs closed form (rel.)",
+   "value": 3.0827993605311236e-16,
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "name": "P1 patch test: linear T reproduced on unstructured mesh",
+   "value": 1.9984014443252818e-15,
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "name": "conduction around a hole: energy balance (rel.)",
+   "value": 9.252324174473748e-15,
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "name": "P1 heated cavity Ra=1e4: Nu",
+   "value": 2.2482370637169717,
+   "passed": true,
+   "detail": "(ref 2.243, err 0.23%)"
+  },
+  {
+   "name": "P1 heated cavity: energy balance (rel.)",
+   "value": 1.6789858794893905e-15,
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "name": "DFG 2D-1 cylinder: drag coefficient C_D",
+   "value": 5.65705763444591,
+   "passed": true,
+   "detail": "(ref 5.5795, err 1.39%)"
+  },
+  {
+   "name": "DFG inlet flow rate vs 2/3 U_max H",
+   "value": 0.0818140589569161,
+   "passed": true,
+   "detail": "(exact 0.08200)"
+  },
+  {
+   "name": "DFG: inflow = outflow (rel.)",
+   "value": 8.481297704055119e-16,
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "name": "DFG: heat from cylinder = heat advected out (rel.)",
+   "value": 1.843988979913334e-15,
    "passed": true,
    "detail": ""
   }

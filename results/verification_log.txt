@@ -20,23 +20,23 @@
   [PASS] cos(pi x) mode amplitude vs discrete theory: 5.226e-15 
   [PASS] cos(pi x) mode amplitude vs exact exp(-alpha pi^2 t): 0.004201 
 5. Lid-driven cavity with heated lid (Pr=0.71), vs Ghia et al. 1982
-  Re=100: 7 Newton iterations, 13.3s
+  Re=100: 7 Newton iterations, 13.7s
   [PASS] Re=100: max |u - u_Ghia| on x=1/2: 0.00509 
   [PASS] Re=100: max |v - v_Ghia| on y=1/2: 0.008295 
   [PASS] Re=100: psi_min rel. error: 0.002072 (psi_min=-0.10321)
-  [PASS] lid Re=100: first law |Q_hot+Q_cold|/Q_hot: 1.812e-15 
+  [PASS] lid Re=100: first law |Q_hot+Q_cold|/Q_hot: 8.335e-15 
   [PASS] lid Re=100: heat flows hot->cold (Q_hot>0): 0.02872 
   [INFO] lid Re=100: max net line mass flux / circulation: 0.01807 
   [INFO] lid Re=100: ||div u||/||grad u||: 0.1733 
   [INFO] lid Re=100: kinetic-energy budget |P-Phi|/Phi: 0.07072 
   [INFO] lid Re=100: entropy balance |S_gen-S_out|/S_gen: 0.0002105 
   [INFO] lid Re=100: max-principle overshoot: 0.03635 
-  Re=400: 10 Newton iterations, 21.2s
-  Re=1000: 18 Newton iterations, 49.9s
+  Re=400: 10 Newton iterations, 23.2s
+  Re=1000: 18 Newton iterations, 48.0s
   [PASS] Re=1000: max |u - u_Ghia| on x=1/2: 0.007927 
   [PASS] Re=1000: max |v - v_Ghia| on y=1/2: 0.005164 
   [PASS] Re=1000: psi_min rel. error: 0.00428 (psi_min=-0.11742)
-  [PASS] lid Re=1000: first law |Q_hot+Q_cold|/Q_hot: 1.21e-14 
+  [PASS] lid Re=1000: first law |Q_hot+Q_cold|/Q_hot: 3.512e-15 
   [PASS] lid Re=1000: heat flows hot->cold (Q_hot>0): 0.008891 
   [INFO] lid Re=1000: max net line mass flux / circulation: 0.01607 
   [INFO] lid Re=1000: ||div u||/||grad u||: 0.1342 
@@ -50,14 +50,14 @@
   96x96 Re=100: 7 Newton iterations
   96x96 Re=400: 10 Newton iterations
   96x96 Re=1000: 15 Newton iterations
-  [PASS] reg. lid Re=100 (96^2): first law |Q_hot+Q_cold|/Q_hot: 1.655e-14 
+  [PASS] reg. lid Re=100 (96^2): first law |Q_hot+Q_cold|/Q_hot: 5.338e-16 
   [PASS] reg. lid Re=100 (96^2): heat flows hot->cold (Q_hot>0): 0.026 
   [PASS] reg. lid Re=100 (96^2): max net line mass flux / circulation: 0.004317 
   [PASS] reg. lid Re=100 (96^2): ||div u||/||grad u||: 0.009533 
   [PASS] reg. lid Re=100 (96^2): kinetic-energy budget |P-Phi|/Phi: 0.005214 
   [PASS] reg. lid Re=100 (96^2): entropy balance |S_gen-S_out|/S_gen: 0.0002344 
   [PASS] reg. lid Re=100 (96^2): max-principle overshoot: 0 
-  [PASS] reg. lid Re=1000 (96^2): first law |Q_hot+Q_cold|/Q_hot: 3.925e-15 
+  [PASS] reg. lid Re=1000 (96^2): first law |Q_hot+Q_cold|/Q_hot: 9.868e-15 
   [PASS] reg. lid Re=1000 (96^2): heat flows hot->cold (Q_hot>0): 0.007735 
   [PASS] reg. lid Re=1000 (96^2): max net line mass flux / circulation: 0.005573 
   [PASS] reg. lid Re=1000 (96^2): ||div u||/||grad u||: 0.01158 
@@ -67,53 +67,64 @@
   [PASS] reg. lid Re=1000: kinetic-energy budget gap converges (48^2: 0.0837 -> 96^2: 0.0343), order: 1.289 
   [PASS] reg. lid Re=1000: max-principle overshoot converges (48^2: 0.158 -> 96^2: 0.0282), order: 2.486 
 6. Differentially heated cavity (Pr=0.71), vs de Vahl Davis 1983
-  Ra=1e+03: 6 Newton iterations, 16.0s
+  Ra=1e+03: 6 Newton iterations, 15.5s
   [PASS] Ra=1e+03: Nu_avg: 1.118 (ref 1.118, err 0.01%)
   [PASS] Ra=1e+03: u_max: 3.65 (ref 3.649, err 0.03%)
   [PASS] Ra=1e+03: v_max: 3.698 (ref 3.697, err 0.02%)
-  [PASS] Ra=1e+03: first law |Q_hot+Q_cold|/Q_hot: 4.171e-15 
+  [PASS] Ra=1e+03: first law |Q_hot+Q_cold|/Q_hot: 3.377e-15 
   [PASS] Ra=1e+03: heat flows hot->cold (Q_hot>0): 1.118 
   [PASS] Ra=1e+03: max net line mass flux / circulation: 0.0001107 
   [PASS] Ra=1e+03: ||div u||/||grad u||: 0.008252 
   [PASS] Ra=1e+03: kinetic-energy budget |P-Phi|/Phi: 0.0006451 
   [PASS] Ra=1e+03: entropy balance |S_gen-S_out|/S_gen: 4.38e-05 
-  [PASS] Ra=1e+03: max-principle overshoot: 1.046e-29 
-  [PASS] Ra=1e+03: heat flux through every vertical cut == Nu: 2.523e-14 
-  Ra=1e+04: 7 Newton iterations, 20.5s
+  [PASS] Ra=1e+03: max-principle overshoot: 9.001e-30 
+  [PASS] Ra=1e+03: heat flux through every vertical cut == Nu: 1.053e-14 
+  Ra=1e+04: 7 Newton iterations, 19.3s
   [PASS] Ra=1e+04: Nu_avg: 2.246 (ref 2.243, err 0.13%)
   [PASS] Ra=1e+04: u_max: 16.19 (ref 16.178, err 0.10%)
   [PASS] Ra=1e+04: v_max: 19.61 (ref 19.617, err 0.03%)
-  [PASS] Ra=1e+04: first law |Q_hot+Q_cold|/Q_hot: 1.859e-14 
+  [PASS] Ra=1e+04: first law |Q_hot+Q_cold|/Q_hot: 3.361e-15 
   [PASS] Ra=1e+04: heat flows hot->cold (Q_hot>0): 2.246 
   [PASS] Ra=1e+04: max net line mass flux / circulation: 0.0004995 
   [PASS] Ra=1e+04: ||div u||/||grad u||: 0.007896 
   [PASS] Ra=1e+04: kinetic-energy budget |P-Phi|/Phi: 0.0008501 
   [PASS] Ra=1e+04: entropy balance |S_gen-S_out|/S_gen: 0.0005456 
-  [PASS] Ra=1e+04: max-principle overshoot: 1.102e-27 
-  [PASS] Ra=1e+04: heat flux through every vertical cut == Nu: 1.473e-13 
-  Ra=1e+05: 9 Newton iterations, 25.2s
+  [PASS] Ra=1e+04: max-principle overshoot: 2.023e-27 
+  [PASS] Ra=1e+04: heat flux through every vertical cut == Nu: 1.493e-13 
+  Ra=1e+05: 9 Newton iterations, 26.3s
   [PASS] Ra=1e+05: Nu_avg: 4.529 (ref 4.519, err 0.22%)
   [PASS] Ra=1e+05: u_max: 34.83 (ref 34.73, err 0.30%)
   [PASS] Ra=1e+05: v_max: 68.51 (ref 68.59, err 0.11%)
-  [PASS] Ra=1e+05: first law |Q_hot+Q_cold|/Q_hot: 7.452e-15 
+  [PASS] Ra=1e+05: first law |Q_hot+Q_cold|/Q_hot: 3.922e-16 
   [PASS] Ra=1e+05: heat flows hot->cold (Q_hot>0): 4.529 
   [PASS] Ra=1e+05: max net line mass flux / circulation: 0.001869 
   [PASS] Ra=1e+05: ||div u||/||grad u||: 0.008238 
   [PASS] Ra=1e+05: kinetic-energy budget |P-Phi|/Phi: 0.002075 
   [PASS] Ra=1e+05: entropy balance |S_gen-S_out|/S_gen: 0.001759 
-  [PASS] Ra=1e+05: max-principle overshoot: 3.167e-28 
-  [PASS] Ra=1e+05: heat flux through every vertical cut == Nu: 3.465e-13 
-  Ra=1e+06: 15 Newton iterations, 42.0s
+  [PASS] Ra=1e+05: max-principle overshoot: 7.204e-28 
+  [PASS] Ra=1e+05: heat flux through every vertical cut == Nu: 3.414e-13 
+  Ra=1e+06: 15 Newton iterations, 41.4s
   [PASS] Ra=1e+06: Nu_avg: 8.872 (ref 8.8, err 0.82%)
   [PASS] Ra=1e+06: u_max: 65.67 (ref 64.63, err 1.61%)
   [PASS] Ra=1e+06: v_max: 219.9 (ref 219.36, err 0.24%)
-  [PASS] Ra=1e+06: first law |Q_hot+Q_cold|/Q_hot: 1.802e-15 
+  [PASS] Ra=1e+06: first law |Q_hot+Q_cold|/Q_hot: 4.204e-15 
   [PASS] Ra=1e+06: heat flows hot->cold (Q_hot>0): 8.872 
   [PASS] Ra=1e+06: max net line mass flux / circulation: 0.005926 
   [PASS] Ra=1e+06: ||div u||/||grad u||: 0.009099 
   [PASS] Ra=1e+06: kinetic-energy budget |P-Phi|/Phi: 0.005592 
   [PASS] Ra=1e+06: entropy balance |S_gen-S_out|/S_gen: 0.00507 
-  [PASS] Ra=1e+06: max-principle overshoot: 3.094e-23 
+  [PASS] Ra=1e+06: max-principle overshoot: 3.465e-23 
   [PASS] Ra=1e+06: heat flux through every vertical cut == Nu: 1.783e-11 
+7. Unstructured P1 triangles from sketches (GUI pipeline)
+  [PASS] P1 element K^e vs closed form (rel.): 2.875e-16 
+  [PASS] P1 element M^e vs closed form (rel.): 3.083e-16 
+  [PASS] P1 patch test: linear T reproduced on unstructured mesh: 1.998e-15 
+  [PASS] conduction around a hole: energy balance (rel.): 9.252e-15 
+  [PASS] P1 heated cavity Ra=1e4: Nu: 2.248 (ref 2.243, err 0.23%)
+  [PASS] P1 heated cavity: energy balance (rel.): 1.679e-15 
+  [PASS] DFG 2D-1 cylinder: drag coefficient C_D: 5.657 (ref 5.5795, err 1.39%)
+  [PASS] DFG inlet flow rate vs 2/3 U_max H: 0.08181 (exact 0.08200)
+  [PASS] DFG: inflow = outflow (rel.): 8.481e-16 
+  [PASS] DFG: heat from cylinder = heat advected out (rel.): 1.844e-15 
 
-85/85 pass/fail checks passed (12 info) in 294s
+95/95 pass/fail checks passed (12 info) in 306s

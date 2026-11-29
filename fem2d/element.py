@@ -39,6 +39,10 @@ class Geometry:
         self.wd = w[None, :] * (dx * dy / 4.0)                   # (ne,ng) weight*detJ
         self.xg = mesh.xc[:, None] + 0.5 * dx * xi[None]
         self.yg = mesh.yc[:, None] + 0.5 * dy * eta[None]
+        _, dxi_c, deta_c = shape(0.0, 0.0)                       # derivatives at the centre
+        self.dNdx_c = (2.0 / dx) * dxi_c                          # (ne,4)
+        self.dNdy_c = (2.0 / dy) * deta_c
+        self.hsq = mesh.dx * mesh.dy                              # h^2 used in tau
 
 
 def stiffness_closed_form(dx, dy):

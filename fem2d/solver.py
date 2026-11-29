@@ -50,14 +50,19 @@ class Problem:
 
 
 class Solver:
-    def __init__(self, mesh, problem, ngauss=3):
+    def __init__(self, mesh, problem, ngauss=3, boundary=None):
+        """mesh: structured Q1 :class:`Mesh` or unstructured P1 :class:`TriMesh`.
+        boundary: optional object with ``assemble(solver, U) -> (A, J, b)`` adding boundary
+        integrals (Robin/flux/slip/outflow terms) as global sparse matrices and a vector."""
         self.mesh, self.pb = mesh, problem
-        self.geo = Geometry(mesh, ngauss)
+        self.geo = mesh.geometry(ngauss) if hasattr(mesh, "geometry") else Geometry(mesh, ngauss)
+        self.boundary = boundary
         self.N = mesh.nn
         self.ndof = 4 * self.N
         conn = mesh.conn
-        self._rows = conn[:, :, None].repeat(4, 2)
-        self._cols = conn[:, None, :].repeat(4, 1)
+        nen = conn.shape[1]
+        self._rows = conn[:, :, None].repeat(nen, 2)
+        self._cols = conn[:, None, :].repeat(nen, 1)
         self.dir_dofs, self.dir_vals = self._dirichlet()
         self.free_mask = np.ones(self.ndof)
         self.free_mask[self.dir_dofs] = 0.0
@@ -81,8 +86,9 @@ class Solver:
                 ub, vb = pb.velocity_bc_fn(m.xy[bnd, 0], m.xy[bnd, 1])
                 for n, a, b in zip(bnd, ub, vb):
                     vals[U_ * N + n], vals[V_ * N + n] = a, b
-            node, pval = pb.pressure_pin
-            vals[P_ * N + node] = pval
+            if pb.pressure_pin is not None:
+                node, pval = pb.pressure_pin
+                vals[P_ * N + node] = pval
         else:                                   # velocity and pressure fixed everywhere
             if pb.prescribed_velocity is not None:
                 ue, ve = pb.prescribed_velocity(m.xy[:, 0], m.xy[:, 1])
@@ -108,14 +114,15 @@ class Solver:
 
     # ------------------------------------------------------- stabilisation
     def _tau(self, ue, ve, diff, dt):
-        m = self.mesh
-        uc, vc = ue.mean(1), ve.mean(1)
+        g = self.geo
+        uc, vc = ue.mean(1), ve.mean(1)            # value at the element centre / centroid
         speed = np.hypot(uc, vc)
-        # directional element length h_UGN for an axis-aligned rectangle
+        # directional element length h_UGN = 2|u| / sum_a |u . grad N_a(centre)|
+        # (equals 1/max(|u|/dx, |v|/dy) * |u| for an axis-aligned rectangle)
+        s = np.abs(uc[:, None] * g.dNdx_c + vc[:, None] * g.dNdy_c).sum(1)
         with np.errstate(divide="ignore", invalid="ignore"):
-            hu = np.where(speed > 0,
-                          speed / np.maximum(np.abs(uc) / m.dx, np.abs(vc) / m.dy), m.dx)
-        h2 = m.dx * m.dy
+            hu = np.where(s > 0, 2 * speed / s, np.sqrt(g.hsq))
+        h2 = g.hsq
         inv2 = (2 * speed / hu) ** 2 + (4 * diff / h2) ** 2
         if dt:
             inv2 = inv2 + (2.0 / dt) ** 2
@@ -152,16 +159,20 @@ class Solver:
 
         A = {}
         Mdt = M / dt if dt else 0.0
+        # time derivative inside the stabilisation residuals (consistent SUPG/PSPG in time):
+        # SUPG  tau (u.grad w, du/dt) -> tau/dt C^T ;  PSPG  tau (grad q, du/dt) -> tau/dt B
+        Sdt_m = tm3 * tr(C) / dt if dt else 0.0
+        Sdt_T = tT3 * tr(C) / dt if dt else 0.0
         if pb.solve_flow:
-            mom = C + nu * K + tm3 * S + Mdt
+            mom = C + nu * K + tm3 * S + Mdt + Sdt_m
             A[(0, 0)] = mom + tc3 * E(dNdx, dNdx)
             A[(0, 1)] = tc3 * E(dNdx, dNdy)
             A[(1, 0)] = tc3 * E(dNdy, dNdx)
             A[(1, 1)] = mom + tc3 * E(dNdy, dNdy)
             A[(0, 2)] = -Bx + tm3 * tr(Px)
             A[(1, 2)] = -By + tm3 * tr(Py)
-            A[(2, 0)] = tr(Bx) + tm3 * Px
-            A[(2, 1)] = tr(By) + tm3 * Py
+            A[(2, 0)] = tr(Bx) + tm3 * Px + (tm3 * Bx / dt if dt else 0.0)
+            A[(2, 1)] = tr(By) + tm3 * Py + (tm3 * By / dt if dt else 0.0)
             A[(2, 2)] = tm3 * K
             if be != 0.0:
                 buoy = M + tm3 * tr(C)
@@ -170,7 +181,7 @@ class Solver:
                 if gy:
                     A[(1, 3)] = -be * gy * buoy
                 A[(2, 3)] = -tm3 * be * (gx * Bx + gy * By)
-        A[(3, 3)] = -tr(C) + al * K + tT3 * S + Mdt     # conservative advection -int grad s.(uT)
+        A[(3, 3)] = -tr(C) + al * K + tT3 * S + Mdt + Sdt_T   # conservative advection -int grad s.(uT)
 
         # Newton (Galerkin) linearisation terms
         Jn = {}
@@ -194,8 +205,15 @@ class Solver:
             Q = pb.heat_source(g.xg, g.yg)
             b[3] = np.einsum("eg,ga->ea", wd * Q, Nn) + tT[:, None] * np.einsum("eg,ega->ea", wd * Q, adv)
         if dt:
+            CT = tr(C)
             for f in ((0, 1, 3) if pb.solve_flow else (3,)):
-                b[f] = b.get(f, 0.0) + np.einsum("eab,eb->ea", M, U_old[f * N:][conn]) / dt
+                old = U_old[f * N:][conn]
+                tau = tT3 if f == 3 else tm3
+                b[f] = b.get(f, 0.0) + np.einsum("eab,eb->ea", M + tau * CT, old) / dt
+            if pb.solve_flow:
+                uo, vo = U_old[U_ * N:][conn], U_old[V_ * N:][conn]
+                b[2] = b.get(2, 0.0) + np.einsum("eab,eb->ea", tm3 * Bx, uo) / dt + \
+                    np.einsum("eab,eb->ea", tm3 * By, vo) / dt
         self._last = dict(M=M, K=K, tau_m=tm, tau_T=tT, tau_c=tc)
         return A, Jn, b
 
@@ -215,31 +233,61 @@ class Solver:
             np.add.at(out, f * self.N + self.mesh.conn, be)
         return out
 
+    def _assemble(self, U, dt=None, U_old=None, jacobian=True):
+        A, Jn, b = self.element_blocks(U, dt, U_old)
+        Ag, bg = self._global(A), self._global_vec(b)
+        J = Ag + self._global(Jn) if (jacobian and Jn) else Ag
+        if self.boundary is not None:
+            Ab, Jb, bb = self.boundary.assemble(self, U)
+            Ag, J, bg = Ag + Ab, J + Ab + Jb, bg + bb
+        return Ag, J, bg
+
     def residual(self, U, dt=None, U_old=None):
-        A, _, b = self.element_blocks(U, dt, U_old)
-        return self._global(A) @ U - self._global_vec(b)
+        A, _, b = self._assemble(U, dt, U_old, jacobian=False)
+        return A @ U - b
 
     # --------------------------------------------------------------- solve
-    def _newton(self, U, dt=None, U_old=None, tol=1e-10, maxit=40, verbose=False, relax=1.0):
+    def _newton(self, U, dt=None, U_old=None, tol=1e-10, maxit=40, verbose=False, relax=1.0,
+                newton=True, callback=None, chord=False):
+        """Newton iteration.  chord=True reuses the LU factorisation of the first Jacobian
+        (refactorising only when the update stops shrinking) - much cheaper per time step."""
         I_dir = sp.diags(1.0 - self.free_mask)
         D_free = sp.diags(self.free_mask)
+        lu, du_prev, dU_last = None, np.inf, np.full(1, np.inf)
         for it in range(maxit):
-            A, Jn, b = self.element_blocks(U, dt, U_old)
-            Ag = self._global(A)
-            R = Ag @ U - self._global_vec(b)
-            J = Ag + self._global(Jn) if Jn else Ag
-            J = (D_free @ J + I_dir).tocsc()
+            need_J = lu is None or not chord
+            Ag, J, bg = self._assemble(U, dt, U_old, jacobian=newton and need_J)
+            R = Ag @ U - bg
             rhs = -R * self.free_mask
             rhs[self.dir_dofs] = self.dir_vals - U[self.dir_dofs]
-            dU = spla.spsolve(J, rhs)
+            if need_J:
+                J = (D_free @ J + I_dir).tocsc()
+                if chord:
+                    lu = spla.splu(J)
+                    dU = lu.solve(rhs)
+                else:
+                    dU = spla.spsolve(J, rhs)
+            else:
+                dU = lu.solve(rhs)
+            if chord and not need_J and not (np.linalg.norm(dU) < np.linalg.norm(dU_last)):
+                lu = None                   # stale Jacobian made things worse: discard step, refactor
+                continue
+            dU_last = dU
             U = U + relax * dU
             rn = np.linalg.norm(R * self.free_mask)
             du = np.linalg.norm(dU) / max(np.linalg.norm(U), 1e-30)
             self.history.append((it, rn, du))
             if verbose:
                 print(f"    newton {it:2d}  |R|={rn:.3e}  |dU|/|U|={du:.3e}")
+            if callback:
+                callback(it, rn, du)
+            if not np.isfinite(du):
+                raise RuntimeError("nonlinear iteration diverged (NaN)")
             if du < tol:
                 return U, it + 1
+            if chord and du > 0.5 * du_prev:
+                lu = None                   # slow contraction: refresh the Jacobian
+            du_prev = du
         raise RuntimeError("Newton did not converge")
 
     def solve_steady(self, U0=None, **kw):

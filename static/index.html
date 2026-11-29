@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FEM2D Studio</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">FEM2D <span>Studio</span></div>
+  <nav id="modes" role="tablist">
+    <button data-mode="sketch" class="active" title="Draw the geometry (1)">1&nbsp;Sketch</button>
+    <button data-mode="bc" title="Click edges to assign boundary conditions (2)">2&nbsp;Boundary&nbsp;conditions</button>
+    <button data-mode="mesh" title="Generate the triangle mesh (3)">3&nbsp;Mesh</button>
+    <button data-mode="solve" title="Physics, solve and results (4)">4&nbsp;Solve&nbsp;&amp;&nbsp;results</button>
+  </nav>
+  <div class="filebar">
+    <select id="preset" title="Load an example"><option value="">Examples…</option></select>
+    <button id="btn-new" title="New empty sketch">New</button>
+    <button id="btn-open" title="Open a saved .json study">Open</button>
+    <button id="btn-save" title="Save sketch, BCs and settings as .json">Save</button>
+    <button id="btn-undo" title="Undo (Ctrl+Z)">↶</button>
+    <button id="btn-redo" title="Redo (Ctrl+Y)">↷</button>
+    <input type="file" id="file-open" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main>
+  <aside id="toolbar">
+    <div class="tools" id="sketch-tools">
+      <button data-tool="select" class="active" title="Select / drag points (S)"><svg viewBox="0 0 24 24"><path d="M5 3l13 8-6 1.5L9 19z"/></svg><span>Select</span></button>
+      <button data-tool="line" title="Line – chains until Esc / double-click (L)"><svg viewBox="0 0 24 24"><path d="M4 19L20 5"/><circle cx="4" cy="19" r="2"/><circle cx="20" cy="5" r="2"/></svg><span>Line</span></button>
+      <button data-tool="rect" title="Corner rectangle (R)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12"/></svg><span>Rectangle</span></button>
+      <button data-tool="circle" title="Circle: centre, then radius (C)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.3"/></svg><span>Circle</span></button>
+      <button data-tool="carc" title="Centerpoint arc: centre, start, end (A)"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 0 0-14 0"/><circle cx="12" cy="12" r="1.3"/></svg><span>Center arc</span></button>
+      <button data-tool="arc3" title="3-point arc: start, end, point on arc (T)"><svg viewBox="0 0 24 24"><path d="M4 17Q12 1 20 17"/><circle cx="4" cy="17" r="1.6"/><circle cx="20" cy="17" r="1.6"/><circle cx="12" cy="9" r="1.6"/></svg><span>3-pt arc</span></button>
+      <hr>
+      <button data-action="delete" title="Delete selection (Del)"><svg viewBox="0 0 24 24"><path d="M6 7h12M9 7V5h6v2M8 7l1 12h6l1-12"/></svg><span>Delete</span></button>
+      <button data-action="fit" title="Zoom to fit (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span>Fit</span></button>
+    </div>
+    <div class="snaps">
+      <label title="Snap to grid"><input type="checkbox" id="snap-grid" checked> Grid</label>
+      <label title="Snap to end/mid/centre points"><input type="checkbox" id="snap-obj" checked> Points</label>
+      <label title="Horizontal / vertical inference for lines"><input type="checkbox" id="snap-hv" checked> H/V</label>
+      <label class="gridsize">Grid <input type="number" id="grid-size" value="0.1" step="any" min="0"></label>
+    </div>
+  </aside>
+
+  <section id="viewport">
+    <canvas id="field"></canvas>
+    <svg id="svg" tabindex="0"></svg>
+    <div id="colorbar" hidden><div class="bar"></div><div class="lbl"><span id="cb-max"></span><span id="cb-name"></span><span id="cb-min"></span></div></div>
+    <div id="hud"><span id="coords">x 0, y 0</span><span id="snapinfo"></span><span id="probe"></span></div>
+    <div id="cmd">
+      <label for="cmd-input" id="cmd-prompt">Select a tool</label>
+      <input id="cmd-input" autocomplete="off" placeholder="x, y   |   @dx, dy   |   @L&lt;angle   |   radius / length">
+    </div>
+  </section>
+
+  <aside id="panel">
+    <!-- SKETCH -->
+    <div class="pane" data-pane="sketch">
+      <h2>Sketch</h2>
+      <p class="hint" id="sketch-status"></p>
+      <div id="props"></div>
+      <details class="help"><summary>How to sketch</summary>
+        <ul>
+          <li><b>Line</b>: click points; the line keeps chaining. Click the first point, double-click, press Esc or right-click to finish.</li>
+          <li><b>Rectangle</b>: two opposite corners. <b>Circle</b>: centre, then a point on the circle.</li>
+          <li><b>Center arc</b>: centre, start, then sweep the mouse to the end point (the direction follows the mouse).</li>
+          <li><b>3-point arc</b>: start, end, then a point on the arc.</li>
+          <li><b>Exact input</b>: while a tool is active, type in the command box (bottom): <code>0.5, 0.2</code> absolute, <code>@0.3, 0</code> relative, <code>@1&lt;30</code> length 1 at 30°, or a single number = radius / length along the cursor direction / arc sweep in degrees.</li>
+          <li>Snaps: end points, mid points, centres, quadrants, grid, and H/V alignment. Hold <kbd>Alt</kbd> to suspend snapping.</li>
+          <li>Pan: middle-drag or <kbd>Space</kbd>+drag; zoom: wheel. Region = inside an odd number of closed contours, so a contour inside another is a hole.</li>
+        </ul>
+      </details>
+    </div>
+
+    <!-- BOUNDARY CONDITIONS -->
+    <div class="pane" data-pane="bc" hidden>
+      <h2>Boundary conditions</h2>
+      <p class="hint">Click an edge (Shift+click to add more) to set its flow and thermal conditions. Unassigned edges are no-slip and insulated.</p>
+      <div id="bc-editor"></div>
+      <div class="legend" id="bc-legend"></div>
+    </div>
+
+    <!-- MESH -->
+    <div class="pane" data-pane="mesh" hidden>
+      <h2>Mesh</h2>
+      <label class="row">Element size h <input type="number" id="mesh-h" value="0.05" step="any" min="0"></label>
+      <p class="hint">Linear (P1) triangles, constrained Delaunay with min. angle 30°. Set a finer local size on individual edges in the Boundary-conditions tab.</p>
+      <button class="primary" id="btn-mesh">Generate mesh</button>
+      <div id="mesh-info"></div>
+    </div>
+
+    <!-- SOLVE -->
+    <div class="pane" data-pane="solve" hidden>
+      <h2>Physics</h2>
+      <label class="row"><span>Solve flow</span><input type="checkbox" id="ph-flow" checked></label>
+      <label class="row" title="Kinematic viscosity">ν viscosity <input type="number" id="ph-nu" value="0.01" step="any"></label>
+      <label class="row" title="Thermal diffusivity">α diffusivity <input type="number" id="ph-alpha" value="0.01" step="any"></label>
+      <label class="row" title="Buoyancy coefficient g·β (Boussinesq): force = g·β·T, opposite to gravity">g·β buoyancy <input type="number" id="ph-beta" value="0" step="any"></label>
+      <label class="row">Gravity
+        <select id="ph-grav"><option value="0,-1">−y (down)</option><option value="0,1">+y</option><option value="-1,0">−x</option><option value="1,0">+x</option></select></label>
+      <label class="row" title="Uniform volumetric heat source">Q heat source <input type="number" id="ph-Q" value="0" step="any"></label>
+      <label class="row" title="Initial temperature (transient) / reference level">T₀ initial <input type="number" id="ph-T0" value="0" step="any"></label>
+      <p class="hint" id="ph-derived"></p>
+      <h2>Analysis</h2>
+      <div class="seg" id="an-type"><button data-v="steady" class="active">Steady</button><button data-v="transient">Transient</button></div>
+      <div id="an-transient" hidden>
+        <label class="row">Δt <input type="number" id="an-dt" value="0.02" step="any"></label>
+        <label class="row">End time <input type="number" id="an-tend" value="2" step="any"></label>
+        <label class="row">Save every <input type="number" id="an-every" value="5" step="1" min="1"></label>
+      </div>
+      <label class="row">Mesh size h <input type="number" id="an-h" value="0.05" step="any"></label>
+      <div class="buttons"><button class="primary" id="btn-run">▶ Run</button><button id="btn-cancel" disabled>Cancel</button></div>
+      <progress id="run-progress" max="1" value="0" hidden></progress>
+      <pre id="run-log"></pre>
+
+      <div id="results" hidden>
+        <h2>Results</h2>
+        <label class="row">Field
+          <select id="r-field"><option value="speed">|u| speed</option><option value="u">u</option><option value="v">v</option><option value="p">p pressure</option><option value="T">T temperature</option><option value="vorticity">ω vorticity</option></select></label>
+        <label class="row">Colormap
+          <select id="r-cmap"><option>viridis</option><option>inferno</option><option>coolwarm</option><option>turbo</option><option>gray</option></select></label>
+        <div class="checks">
+          <label><input type="checkbox" id="r-stream" checked> Streamlines</label>
+          <label><input type="checkbox" id="r-arrows"> Arrows</label>
+          <label><input type="checkbox" id="r-mesh"> Mesh</label>
+          <label><input type="checkbox" id="r-contours"> Isolines</label>
+        </div>
+        <label class="row">Range <span class="rng"><input type="number" id="r-min" step="any" placeholder="auto"><input type="number" id="r-max" step="any" placeholder="auto"></span></label>
+        <div id="r-anim" hidden>
+          <div class="buttons"><button id="r-play">▶</button><input type="range" id="r-frame" min="0" max="0" value="0"><span id="r-time"></span></div>
+        </div>
+        <div class="buttons"><a id="r-vtk" class="btn" download>Download VTK</a><button id="r-csv">Report CSV</button></div>
+        <div id="report"></div>
+      </div>
+    </div>
+  </aside>
+</main>
+<footer id="status">Ready.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

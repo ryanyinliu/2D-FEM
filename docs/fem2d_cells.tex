@@ -462,6 +462,135 @@ through every grid line ($\int u\dd y$, $\int v\dd x$, exact for $Q_1$), normali
 circulation $\psi_{\max}-\psi_{\min}$.
 
 %=====================================================================
+\section{Freeform geometry: sketches, unstructured $P_1$ cells and edge boundary conditions}\label{sec:gui}
+%=====================================================================
+\code{app.py} serves \emph{FEM2D Studio}, a browser GUI in four steps (Fig.~\ref{fig:gui}):
+\begin{enumerate}
+\item \textbf{Sketch.} Lines, rectangles, circles, centrepoint arcs and 3-point arcs are drawn with
+snapping to end points, mid points, centres, quadrants, the grid, and horizontal/vertical alignment.
+Exact coordinates can be typed: \code{x, y}, \code{@dx, dy}, \code{@L<angle}, or a single radius,
+length or sweep.
+\item \textbf{Boundary conditions.} Clicking any sketch edge assigns a flow BC (wall, moving wall,
+inlet, outlet, slip) and a thermal BC (fixed $T$, heat flux, convection, insulated), plus an optional
+local element size.
+\item \textbf{Mesh.} The region is meshed with constrained Delaunay triangles.
+\item \textbf{Solve \& results.} A steady or transient solve, followed by field plots, streamlines,
+isolines, per-edge flow, heat and force reports, and VTK export.
+\end{enumerate}
+
+\paragraph{From sketch to region.}  Entity end points are merged within a tolerance of $10^{-6}$ times
+the sketch size.  Every merged vertex must have degree~2; otherwise the open or branching end points
+are reported and highlighted.  The entities are then chained into closed loops, and crossings between
+loops are rejected.  The flow region is the set of points inside an \emph{odd} number of loops, so
+nested loops become holes automatically.  Each entity is sampled with spacing
+$\le\min(h,h_{\rm local})$ and at most $10^\circ$ of arc per segment.  The resulting planar
+straight-line graph, with every segment tagged by its entity id, is meshed by Shewchuk's
+\emph{Triangle} with minimum angle $30^\circ$ and maximum area $\tfrac{\sqrt3}{4}h^2$.
+
+\subsection{The $P_1$ triangle element}
+For a triangle with vertices $(x_a,y_a)$ and area $A$, let
+$b_a=y_{a+1}-y_{a+2}$ and $c_a=x_{a+2}-x_{a+1}$ (indices cyclic).  Then
+\begin{equation}
+N_a=\lambda_a,\qquad \nabla N_a=\frac{1}{2A}\binom{b_a}{c_a},\qquad
+K^e_{ab}=\frac{b_ab_b+c_ac_b}{4A},\qquad M^e_{ab}=\frac{A}{12}(1+\delta_{ab}).
+\end{equation}
+Quadrature uses the 3-point rule $\lambda\in\{(\tfrac23,\tfrac16,\tfrac16),\dots\}$ with weights
+$A/3$, which is exact for all quadratic integrands of the Galerkin and SUPG terms.  For the
+stabilisation parameters, $h^2=4A/\sqrt3$ (the side of the equilateral triangle with the same area)
+and $h_u=2|\vu|/\sum_a|\vu\cdot\nabla N_a|$.  The same \code{Solver} class runs both $Q_1$ and
+$P_1$ meshes; only the element geometry object differs.  As for $Q_1$, $\nabla^2N_a\equiv0$, so the
+stabilisation is fully consistent.
+
+\subsection{Cells on an unstructured mesh}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.25]
+ \begin{scope}
+  \foreach \a in {0,60,...,300}{\fill[midc!18] (0,0)--(\a:1)--(\a+60:1)--cycle; \draw[gray] (0,0)--(\a:1)--(\a+60:1);}
+  \fill (0,0) circle (1.8pt); \node[below=6pt,font=\small] at (0,-1){\code{middle_cell}: $n_e$ triangles};
+ \end{scope}
+ \begin{scope}[shift={(3.4,-0.4)}]
+  \foreach \a in {0,60,120}{\fill[wallc!18] (0,0)--(\a:1)--(\a+60:1)--cycle; \draw[gray] (0,0)--(\a:1)--(\a+60:1);}
+  \fill[pattern=north east lines,pattern color=black!60] (-1.2,-0.15) rectangle (1.2,0); \draw[very thick] (-1.2,0)--(1.2,0);
+  \fill (0,0) circle (1.8pt); \node[below=6pt,font=\small] at (0,-0.6){\code{wall_cell}: one sketch entity};
+ \end{scope}
+ \begin{scope}[shift={(6.6,-0.4)}]
+  \foreach \a in {0,45}{\fill[cornc!18] (0,0)--(\a:1)--(\a+45:1)--cycle; \draw[gray] (0,0)--(\a:1)--(\a+45:1);}
+  \fill[pattern=north east lines,pattern color=black!60] (-0.15,-0.15) rectangle (1.2,0); \draw[very thick] (0,0)--(1.2,0);
+  \fill[pattern=north east lines,pattern color=black!60] (-0.15,0) rectangle (0,1.2); \draw[very thick] (0,0)--(0,1.2);
+  \fill (0,0) circle (1.8pt); \node[below=6pt,font=\small,align=center] at (0.5,-0.6){\code{corner_cell}: sketch vertex\\shared by two entities};
+ \end{scope}
+\end{tikzpicture}
+\caption{Cell types on a triangle mesh.  The patch size $n_e$ varies from node to node, but the
+classification rules are the same as for the structured mesh.}
+\end{figure}
+
+\noindent The row of node $0$ is assembled from its patch $\omega_0$:
+\begin{equation}
+(K\phi)_0=\sum_{e\ni0}\sum_{b\in e}\frac{b_0^eb_b^e+c_0^ec_b^e}{4A_e}\phi_b,\qquad
+\sum_bK_{0b}=0,\qquad \sum_bM_{0b}=\int N_0\dd\Omega=\tfrac13|\omega_0| .
+\end{equation}
+$\sum_bK_{0b}=0$ holds because $\sum_bb_b^e=\sum_bc_b^e=0$ in every triangle.  This is the
+consistency that makes the energy balance exact: a constant field produces no diffusive flux.  The
+\code{TriMesh} class classifies nodes as
+\begin{itemize}
+\item \code{middle_cell}: interior node;
+\item \code{wall_cell}: on exactly one sketch entity;
+\item \code{corner_cell}: on two or more entities, i.e.\ a sketch vertex.
+\end{itemize}
+Boundary-condition precedence at corner cells is the same as before: Dirichlet beats natural; among
+velocity Dirichlet data, no-slip walls are applied last (so they win), then moving walls, then inlets.
+
+\subsection{Edge boundary conditions}
+Every boundary edge $\Gamma_e=[a,b]$ has length $L_e$ and outward normal $\mathbf n_e$.  The mesh
+orients it so that the domain lies on its left.  Its contributions use the 1-D mass matrix
+$\mathsf M_L=\tfrac{L_e}{6}\left(\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right)$ and the
+load vector $\mathsf f_L=\tfrac{L_e}{2}\binom11$; integrands of degree $\le3$ use 2-point Gauss.
+\begin{center}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{p{2.6cm}p{5.2cm}p{7.2cm}}
+\toprule
+BC & condition & discrete contribution on $\Gamma_e$\\ \midrule
+No-slip wall & $\vu=0$ & Dirichlet rows $u_i=v_i=0$\\
+Moving wall & $\vu=U\,\mathbf t$ & Dirichlet; $\mathbf t$ = line direction or CCW arc tangent ($\pm$)\\
+Inlet & $\vu=-U f(s)\,\mathbf n$ & Dirichlet; $f=1$ or $4s(1-s)$; nodal normal = length-weighted mean of edge normals\\
+Outlet & $\hat\nu\partial_n\vu-p\mathbf n=0$ & natural (nothing added); fixes the pressure level, so no pin is used\\
+Slip / symmetry & $\vu\cdot\mathbf n=0$, zero shear & penalty $\gamma\,\mathbf n\mathbf n^{\!\top}\!\otimes\mathsf M_L$, $\gamma=10^5\max(\hat\nu,UL_e)/L_e$\\
+Fixed $T$ & $T=T_w$ & Dirichlet; reaction $R_{T,i}$ = conductive heat in\\
+Heat flux & $\hat\alpha\partial_nT=q$ & $\mathbf b_T\mathrel{+}=q\,\mathsf f_L$\\
+Convection & $\hat\alpha\partial_nT=h(T_\infty-T)$ & $\mathbf A_{TT}\mathrel{+}=h\mathsf M_L$, $\mathbf b_T\mathrel{+}=hT_\infty\mathsf f_L$\\
+Insulated & $\hat\alpha\partial_nT=0$ & natural (nothing added)\\
+all edges & conservative advection & $\mathbf A_{TT}\mathrel{+}=\int_{\Gamma_e}N_aN_b(\vu\cdot\mathbf n)$, Jacobian $\int N_aN_bT\,\mathbf n$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The last row completes $-(\nabla s,\vu T)$ into the full conservative weak form.  Testing with $s=1$
+then gives the exact discrete energy balance that is checked on every run:
+\[
+\underbrace{\sum_{i\in\mathcal D_T}R_{T,i}}_{\text{fixed }T}+\sum_{\text{flux}}qL+\sum_{\text{conv.}}\int h(T_\infty-T)
+-\oint T\,\vu\cdot\mathbf n\dd\Gamma+\int Q\dd\Omega=0 .
+\]
+The force of the fluid on an edge is $\mathbf F=-\sum_{i}\mathbf R_{\vu,i}$, summed over the
+velocity-Dirichlet nodes that the edge owns.
+
+\paragraph{Time integration.}  Transient runs use BDF2, started with one backward-Euler step:
+\[
+\frac{3\mathbf U^{n+1}-4\mathbf U^n+\mathbf U^{n-1}}{2\Delta t}+\dots
+\;\equiv\;\frac{\mathbf U^{n+1}-\tfrac13(4\mathbf U^n-\mathbf U^{n-1})}{\tfrac23\Delta t}+\dots
+\]
+This reuses the backward-Euler assembly with $\Delta t_{\rm eff}=\tfrac23\Delta t$.  Each step solves
+by a chord--Newton iteration: one LU factorisation per step, refactorised only when the contraction
+stalls, starting from the predictor $2\mathbf U^n-\mathbf U^{n-1}$.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\textwidth]{figs/gui_bc.png}\hfill
+\includegraphics[width=0.49\textwidth]{figs/gui_result_T.png}
+\caption{FEM2D Studio.  Left: boundary conditions assigned by clicking edges of a sketch with
+a circle, a triangle (drawn with mouse clicks), a slot (line + centre arc) and a lens (3-point arc
++ line).  Right: the steady temperature field with streamlines and isolines.}\label{fig:gui}
+\end{figure}
+
+%=====================================================================
 \section{Verification results}\label{sec:results}
 %=====================================================================
 All numbers below come from \code{python3 run_verification.py}, using $96\times96$ meshes graded towards
@@ -503,6 +632,10 @@ round-off level, the $L^2$ functional decreases monotonically, and the mode deca
 \caption{Streamlines and isotherms for $Ra=10^3,10^4,10^5,10^6$ ($Pr=0.71$).}\end{figure}
 \begin{figure}[h]\centering\includegraphics[width=0.5\textwidth]{../results/fig_cutflux.png}
 \caption{Consistent heat flux through every vertical grid line, relative to the hot-wall heat input.}\end{figure}
+
+\subsection{Unstructured $P_1$ solver (GUI pipeline)}
+\begin{center}\input{../results/unstructured_table.tex}\end{center}
+\IfFileExists{../results/shedding_table.tex}{\begin{center}\input{../results/shedding_table.tex}\end{center}}{}
 
 \clearpage
 \subsection{Complete check list}

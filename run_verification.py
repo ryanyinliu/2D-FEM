@@ -393,6 +393,66 @@ def test_natural_convection(n, ras):
     fig.tight_layout(); fig.savefig(f"{OUT}/fig_cutflux.png"); plt.close(fig)
 
 
+# ---------------------------------------------------- 7. unstructured P1 (GUI pipeline)
+def test_unstructured():
+    print("7. Unstructured P1 triangles from sketches (GUI pipeline)")
+    from fem2d import presets
+    from fem2d.case import run, Case
+    from fem2d.geometry import mesh_sketch, TriGeometry
+    # element matrices: K^e = (b b^T + c c^T)/(4A), M^e = A/12 (1 + I)
+    sk = presets.get("conduction")["sketch"]
+    m = mesh_sketch(sk, 0.1)
+    g = TriGeometry(m)
+    K = np.einsum("eg,ega,egb->eab", g.wd, g.dNdx, g.dNdx) + np.einsum("eg,ega,egb->eab", g.wd, g.dNdy, g.dNdy)
+    M = np.einsum("eg,ga,gb->eab", g.wd, g.N, g.N)
+    p = m.xy[m.conn]
+    b = np.stack([p[:, 1, 1] - p[:, 2, 1], p[:, 2, 1] - p[:, 0, 1], p[:, 0, 1] - p[:, 1, 1]], 1)
+    c = np.stack([p[:, 2, 0] - p[:, 1, 0], p[:, 0, 0] - p[:, 2, 0], p[:, 1, 0] - p[:, 0, 0]], 1)
+    Kc = (b[:, :, None] * b[:, None] + c[:, :, None] * c[:, None]) / (4 * m.area[:, None, None])
+    Mc = m.area[:, None, None] / 12 * (np.ones((3, 3)) + np.eye(3))
+    eK, eM = abs(K - Kc).max() / abs(Kc).max(), abs(M - Mc).max() / abs(Mc).max()
+    check("P1 element K^e vs closed form (rel.)", eK, eK < 1e-12)
+    check("P1 element M^e vs closed form (rel.)", eM, eM < 1e-12)
+    # patch test: linear temperature on a domain with a curved hole
+    ents = [dict(id=i, type="line", p1=a, p2=b2, heat={"type": "temperature", "T": t})
+            for i, (a, b2, t) in enumerate([([0, 0], [2, 0], None), ([2, 0], [2, 1], 0.0), ([2, 1], [0, 1], None), ([0, 1], [0, 0], 1.0)])]
+    for e in ents:
+        if e["heat"]["T"] is None:
+            e["heat"] = {"type": "insulated"}
+    ents.append(dict(id=4, type="circle", c=[1.0, 0.5], r=0.2))
+    case, fr, rep = run({"entities": ents}, 0.08, dict(solve_flow=False, alpha=1.0), {"type": "steady"}, log=lambda *a: None)
+    # with a hole the exact solution is not linear; use a hole-free domain for the patch test
+    ents2 = [e for e in ents if e["id"] < 4]
+    case2, fr2, _ = run({"entities": ents2}, 0.15, dict(solve_flow=False, alpha=1.0), {"type": "steady"}, log=lambda *a: None)
+    T = fr2[0][1][3 * case2.mesh.nn:]
+    err = abs(T - (1 - case2.mesh.xy[:, 0] / 2)).max()
+    check("P1 patch test: linear T reproduced on unstructured mesh", err, err < 1e-12)
+    check("conduction around a hole: energy balance (rel.)", abs(rep["energy_imbalance"]) / rep["energy_scale"],
+          abs(rep["energy_imbalance"]) / rep["energy_scale"] < 1e-10)
+    # heated cavity on triangles vs de Vahl Davis
+    P = presets.get("heated_cavity")
+    case, fr, rep = run(P["sketch"], 0.02, P["physics"], P["analysis"], log=lambda *a: None)
+    Nu = [r for r in rep["edges"] if r["heat"] == "temperature" and r["mean_T"] > 0.5][0]["heat_in_conduction"]
+    check("P1 heated cavity Ra=1e4: Nu", Nu, abs(Nu - 2.243) / 2.243 < 0.01, f"(ref 2.243, err {100 * abs(Nu - 2.243) / 2.243:.2f}%)")
+    check("P1 heated cavity: energy balance (rel.)", abs(rep["energy_imbalance"]) / rep["energy_scale"],
+          abs(rep["energy_imbalance"]) / rep["energy_scale"] < 1e-10)
+    # DFG 2D-1 cylinder: drag, inflow = outflow, energy balance with advection through the outlet
+    P = presets.get("cylinder")
+    case, fr, rep = run(P["sketch"], P["h"], P["physics"], P["analysis"], log=lambda *a: None)
+    cyl = [r for r in rep["edges"] if r["type"] == "circle"][0]
+    CD = 2 * cyl["Fx"] / (0.2 ** 2 * 0.1)
+    check("DFG 2D-1 cylinder: drag coefficient C_D", CD, abs(CD - 5.5795) / 5.5795 < 0.02, f"(ref 5.5795, err {100 * abs(CD - 5.5795) / 5.5795:.2f}%)")
+    inflow = -[r for r in rep["edges"] if r["flow"] == "inlet"][0]["volume_out"]
+    exact_in = 0.3 * 0.41 * 2 / 3
+    check("DFG inlet flow rate vs 2/3 U_max H", inflow, abs(inflow - exact_in) / exact_in < 0.01, f"(exact {exact_in:.5f})")
+    mb = abs(rep["mass_imbalance"]) / rep["mass_scale"]
+    check("DFG: inflow = outflow (rel.)", mb, mb < 1e-8)
+    eb = abs(rep["energy_imbalance"]) / rep["energy_scale"]
+    check("DFG: heat from cylinder = heat advected out (rel.)", eb, eb < 1e-9)
+    RESULTS["unstructured"] = dict(Nu_cavity=Nu, CD=CD, CL=2 * cyl["Fy"] / 0.004, inflow=inflow, mass=mb, energy=eb,
+                                   nodes_cylinder=rep["nodes"])
+
+
 def write_summary():
     with open(f"{OUT}/results.json", "w") as f:
         json.dump(dict(results=RESULTS, checks=CHECKS), f, indent=1, default=float)
@@ -424,6 +484,17 @@ def write_summary():
     L += [r"\bottomrule\end{tabular}"]
     with open(f"{OUT}/lid_table.tex", "w") as f:
         f.write("\n".join(L))
+    un = RESULTS.get("unstructured")
+    if un:
+        L = [r"\begin{tabular}{lrr}\toprule Quantity & FEM2D ($P_1$) & reference\\ \midrule",
+             f"Heated cavity $Ra=10^4$: $\\overline{{Nu}}$ & {un['Nu_cavity']:.4f} & 2.243\\\\",
+             f"DFG 2D-1 cylinder ($Re=20$): $C_D$ ({un['nodes_cylinder']} nodes) & {un['CD']:.4f} & 5.5795\\\\",
+             f"DFG 2D-1 inflow rate & {un['inflow']:.5f} & {0.3*0.41*2/3:.5f}\\\\",
+             f"Inflow $-$ outflow (relative) & {un['mass']:.1e} & 0\\\\",
+             f"Energy balance with outlet advection (relative) & {un['energy']:.1e} & 0\\\\",
+             r"\bottomrule\end{tabular}"]
+        with open(f"{OUT}/unstructured_table.tex", "w") as f:
+            f.write("\n".join(L))
     npass = sum(bool(c["passed"]) for c in CHECKS)
     nstrict = sum(c["passed"] is not None for c in CHECKS)
     with open(f"{OUT}/summary.tex", "w") as f:
@@ -445,6 +516,7 @@ if __name__ == "__main__":
     test_lid_driven(48 if a.quick else 96)
     test_regularised_lid(48 if a.quick else 96)
     test_natural_convection(48 if a.quick else 96, [1e3, 1e4, 1e5] if a.quick else [1e3, 1e4, 1e5, 1e6])
+    test_unstructured()
     npass, nstrict = write_summary()
     print(f"\n{npass}/{nstrict} pass/fail checks passed ({len(CHECKS) - nstrict} info) in {time.time() - t0:.0f}s")
     raise SystemExit(0 if npass == nstrict else 1)
