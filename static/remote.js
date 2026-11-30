@@ -31,7 +31,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.guiDoc = function (sk, h) {
     const physics = Object.assign({}, FS.DEFAULT_PHYSICS, sk.physics);
     if (h != null) physics.h = h;
-    return { physics, entities: sk.entities.map((e) => Object.assign({ id: e.id }, e.toJSON())) };
+    return { physics, mesh: sk.mesh || null, entities: sk.entities.map((e) => Object.assign({ id: e.id }, e.toJSON())) };
   };
   async function api(path, body) {
     let r;

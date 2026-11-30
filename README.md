@@ -55,6 +55,27 @@ The ☰ menu has examples, named saves (browser storage), JSON import/export and
 - **Arrows & Display:** velocity (or heat-flux −κ∇T) arrows whose length, thickness and opacity grow with magnitude. **Display** sets arrow density, size, length mode and colour, plus the colour map, bands, isolines and range. The whole domain stays drawn while you pan or zoom.
 - **Results:** **Probe XY** interpolates all fields at typed coordinates. **Line** samples a field along A→B, with a plot, statistics, the flow rate ∫u·n ds and a CSV copy.
 
+**Mesh refinement (Solve → Refine):**
+- global size and growth rate;
+- re-entrant corners refined automatically, with radial grading h = ratio·h + g·r;
+- circle and box refinement regions;
+- singularity points with radius-dependent size h0 + g·r;
+- per-edge sizes.
+
+The Python mesher (`fem2d/geometry.py`, `SizeField`) applies the same size field as the app. It grades the boundary sampling and refines Triangle's triangles until each one meets the local size.
+
+**Tablet mode:** on wide screens, sheets dock beside the drawing. Mouse:
+- hover highlight and coordinates;
+- wheel zoom;
+- middle-, right- or Space-drag pan;
+- window and crossing box select;
+- Shift + click to add to the selection;
+- right-click to cancel.
+
+Keyboard shortcuts cover every tool; press **?** in the app for the list.
+
+**Function verification:** `docs/FluidSim2D-Verification.pdf` (built in the fluidsim2d-android repository). It checks every GUI function with a figure each, on both the phone app and this web version (run against `app.py`).
+
 The GUI files (`static/js/{geometry,examples,render,app}.js`, `static/css/app.css`) are shared verbatim with the Android app (`fluidsim2d-android/www`). Run `python3 tools/sync_gui.py ../fluidsim2d-android` to update them. Only `static/remote.js` differs: it connects the GUI to this Python solver and adds transient analysis.
 
 The GUI's numerics run in the Python server. `static/remote.js` sends the sketch to `app.py`. `fem2d/compat.py` translates it, and fem2d meshes it with Triangle and solves the stabilised P1 FEM (`fem2d/case.py`).

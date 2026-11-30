@@ -15,7 +15,8 @@
       <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
     </button>
     <div id="title">FluidSim <span>2D</span></div>
-    <button class="iconbtn" id="btnUndo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="iconbtn" id="btnUndo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="iconbtn" id="btnRedo" aria-label="Redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     <button class="iconbtn" id="btnHelp" aria-label="Help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 4"/><circle cx="12" cy="17.6" r=".6" fill="currentColor"/></svg></button>
   </header>
   <nav id="tabs">
@@ -29,7 +30,7 @@
     <canvas id="loupe" width="10" height="10"></canvas>
     <div id="coord" class="pill hidden"></div>
     <div id="hint" class="hint"></div>
-    <button id="btnFit" class="fab" aria-label="Fit view"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button id="btnFit" class="fab" aria-label="Fit view" title="Fit view (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <div id="chainbar" class="chips floating hidden">
       <button id="btnChainClose" class="chip">Close shape</button>
       <button id="btnChainDone" class="chip primary">✓ Done</button>

@@ -28,11 +28,15 @@
     next: '<path d="M6 5l10 7-10 7z" fill="currentColor"/><path d="M18 5v14"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',
     arrows: '<path d="M3 7h11M11 4l3 3-3 3M3 17h15M15 14l3 3-3 3M3 12h6M7 10l2 2-2 2"/>',
+    refine: '<path d="M3 21 12 3l9 18z"/><path d="M7.5 12h9M12 21l-2.2-4.5M12 21l2.2-4.5M10 16.5h4"/><circle cx="12" cy="15" r="1.2"/>',
     camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
   const DRAW_TOOLS = ["line", "rect", "circle", "carc", "arc3"];
+  // keyboard shortcuts shown in tooltips and in the shortcuts sheet
+  const KEYHINT = { "tool:select": "S", "tool:line": "L", "tool:rect": "R", "tool:circle": "C", "tool:carc": "A", "tool:arc3": "T", xy: "X", snap: "G", clear: "Shift+Del",
+    edges: "E", multi: "Shift+click", phys: "P", refine: "M", mesh: "Shift+M", solve: "Enter", probexy: "X", lineprobe: "N", arrows: "W", display: "D", photo: "I", summary: "U", rmesh: "Shift+M" };
   const TOOL_NAMES = { select: "Select", line: "Line", rect: "Rectangle", circle: "Circle", carc: "Center arc", arc3: "3-pt arc" };
 
   const st = {
@@ -62,6 +66,12 @@
     st.solver = null; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = null;
     autosave(); render();
   }
+  function redo() {
+    if (!st.redo.length) return toast("Nothing to redo");
+    st.undo.push(JSON.stringify(st.sk.toJSON()));
+    st.sk = FS.Sketch.fromJSON(JSON.parse(st.redo.pop()));
+    st.sel = []; st.pts = []; st.chainStart = null; closeSheet(); changed(); toast("Redone");
+  }
   function undo() {
     if (!st.undo.length) return toast("Nothing to undo");
     st.redo.push(JSON.stringify(st.sk.toJSON()));
@@ -80,7 +90,25 @@
   // ------------------------------------------------------------- layout
   function resize() {
     const r = stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    // keep the top-left of the drawing fixed, so docking the side panel never shifts what is under the mouse
+    let wasVisible = false;
+    if (V.W > 1 && V.H > 1 && st.sk && st.sk.entities.length) {
+      const [lo, hi] = st.sk.bbox();
+      wasVisible = V.sx(lo[0]) >= -1 && V.sx(hi[0]) <= V.W + 1 && V.sy(hi[1]) >= -1 && V.sy(lo[1]) <= V.H + 1;
+    }
+    if (V.W > 1 && V.H > 1) { V.cx += (r.width - V.W) / (2 * V.s); V.cy -= (r.height - V.H) / (2 * V.s); }
     V.W = r.width; V.H = r.height; V.dpr = dpr;
+    // a docked panel must not hide what was just selected: bring the selection's midpoint back into view
+    if (st.sel && st.sel.length) {
+      const m = st.sel[st.sel.length - 1].point(0.5), X = V.sx(m[0]), Y = V.sy(m[1]), pad = 40;
+      if (X < pad || X > V.W - pad) V.cx = m[0];
+      if (Y < pad || Y > V.H - pad) V.cy = m[1];
+    }
+    // the whole drawing fitted before the layout changed but no longer does: fit it again
+    else if (wasVisible) {
+      const [lo, hi] = st.sk.bbox();
+      if (!(V.sx(lo[0]) >= -1 && V.sx(hi[0]) <= V.W + 1 && V.sy(hi[1]) >= -1 && V.sy(lo[1]) <= V.H + 1)) fit();
+    }
     cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
     loupe.width = Math.round(132 * dpr); loupe.height = Math.round(132 * dpr);
     st.raster = null; render();
@@ -108,8 +136,9 @@
     if (!res) FS.drawGrid(ctx, V, gridStep());
     if (res) drawResults();
     if ((st.tab === "solve" || (res && st.showMesh)) && st.mesh) FS.drawMesh(ctx, V, st.mesh, st.tab === "solve");
-    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, labels: st.tab === "bc" || st.tab === "solve", thin: !!res, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve", thin: !!res, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
     drawPreview();
+    if (st.tab === "solve") drawMeshControls();
     if (res && st.line) drawLineProbe();
     if (st.probe && res) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(V.sx(st.probe[0]), V.sy(st.probe[1]), 7, 0, 7); ctx.stroke(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke(); }
     updateOverlays();
@@ -296,7 +325,8 @@
       return step[Math.min(st.pts.length, step.length - 1)] + ". Hold & drag to aim with the magnifier.";
     }
     if (st.tab === "bc") return st.multi ? "Multi-select: tap edges to add/remove, then edit." : "Tap an edge to set its flow & heat boundary conditions.";
-    if (st.tab === "solve") return st.mesh ? `Mesh: ${st.mesh.nt} elements · ${cellText()}` : "Set Physics, then tap Solve (meshes automatically).";
+    if (st.tab === "solve" && st.meshPlace) return { circle: ["Tap the centre of the refinement circle", "Tap a point on its edge (radius)"], rect: ["Tap the first corner of the refinement rectangle", "Tap the opposite corner"], point: ["Tap the singular point (snaps to corners)"] }[st.meshPlace.kind][st.meshPlace.pts.length] + " · Esc / Cancel to stop";
+    if (st.tab === "solve") return st.mesh ? `Mesh: ${st.mesh.nt} elements · ${cellText()}` : "Set Physics and Refine, then tap Solve (meshes automatically).";
     if (st.tab === "results") return st.solver ? (st.solver.nframes > 1 ? `t = ${fmtN(st.solver.t)} (${st.solver.frame + 1}/${st.solver.nframes}) · ` : "") + "Tap to probe, or use Probe XY / Line." : "No results yet. Go to Solve.";
     return "";
   }
@@ -305,7 +335,7 @@
   // ---------------------------------------------------------- toolbar
   function buildToolbar() {
     const tb = $("toolbar"); let h = "";
-    const btn = (id, icon, label, on, cls) => `<button class="tool ${on ? "on" : ""} ${cls || ""}" data-act="${id}">${svg(icon)}<span>${label}</span></button>`;
+    const btn = (id, icon, label, on, cls) => `<button class="tool ${on ? "on" : ""} ${cls || ""}" data-act="${id}" title="${label}${KEYHINT[id] ? " (" + KEYHINT[id] + ")" : ""}">${svg(icon)}<span>${label}</span></button>`;
     if (st.tab === "sketch") {
       for (const t of ["select", "line", "rect", "circle", "carc", "arc3"]) h += btn("tool:" + t, t === "carc" ? "carc" : t, TOOL_NAMES[t], st.tool === t);
       h += '<div class="sep"></div>' + btn("xy", "xy", "Type XY") + btn("snap", "snap", "Snap") + btn("clear", "trash", "Clear all");
@@ -313,7 +343,8 @@
       h += btn("edges", "list", "Edge list") + btn("multi", "multi", "Multi-select", st.multi);
       if (st.sel.length) h += btn("editsel", "phys", `Edit (${st.sel.length})`) + btn("desel", "x", "Deselect");
     } else if (st.tab === "solve") {
-      h += btn("phys", "phys", "Physics") + btn("mesh", "mesh", "Mesh") + btn("solve", "play", "Solve", false, "big green");
+      if (st.meshPlace) h += btn("mcancel", "x", "Cancel");
+      else h += btn("phys", "phys", "Physics") + btn("refine", "refine", "Refine") + btn("mesh", "mesh", "Mesh") + btn("solve", "play", "Solve", false, "big green");
     } else {
       const s = st.solver;
       for (const [f, lab] of [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["T", "T"]]) {
@@ -349,7 +380,8 @@
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet, display: displaySheet, photo: photoSheet,
+      probexy: probeSheet, lineprobe: lineSheet, display: displaySheet, photo: photoSheet, refine: refineSheet,
+      mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
       arrows() { st.disp.overlay = st.disp.overlay === "none" ? (st.disp.lastOverlay || "arrows") : (st.disp.lastOverlay = st.disp.overlay, "none"); saveDisp(); buildToolbar(); render(); },
       fprev() { stopPlay(); showFrame(st.solver.frame - 1); }, fnext() { stopPlay(); showFrame(st.solver.frame + 1); },
       fplay() { if (st.playing) { stopPlay(); buildToolbar(); return; } st.playing = true; buildToolbar(); playLoop(); },
@@ -369,7 +401,7 @@
   }
 
   function setTab(t) {
-    st.tab = t; st.placing = null; st.probe = null; st.playing = false;
+    st.tab = t; st.placing = null; st.probe = null; st.playing = false; st.meshPlace = null;
     if (t !== "sketch") { st.pts = []; st.chainStart = null; }
     if (t !== "bc" && t !== "sketch") st.sel = [];
     closeSheet();
@@ -386,7 +418,7 @@
       let best = null, bd = 26;
       const cands = [];
       for (const e of st.sk.entities) cands.push(...e.snapPoints());
-      cands.push(...st.pts);
+      if (st.tool === "line" && st.chainStart) cands.push(st.chainStart);   // never snap back onto the point just placed (zero radius / size)
       for (const q of cands) { const d = Math.hypot(V.sx(q[0]) - px, V.sy(q[1]) - py); if (d < bd) { bd = d; best = q; } }
       if (best) return { p: [best[0], best[1]], kind: "point" };
     }
@@ -457,29 +489,47 @@
 
   // ---------------------------------------------------------- pointers
   const ptrs = new Map(); let G = null;
-  const isDraw = () => st.tab === "sketch" && DRAW_TOOLS.includes(st.tool);
+  const isDraw = () => (st.tab === "sketch" && DRAW_TOOLS.includes(st.tool)) || (st.tab === "solve" && !!st.meshPlace);
   function local(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  let spaceDown = false;
+  const boxMode = () => (st.tab === "sketch" && st.tool === "select") || st.tab === "bc";
   cv.addEventListener("pointerdown", (e) => {
     cv.setPointerCapture(e.pointerId);
     const [x, y] = local(e); ptrs.set(e.pointerId, [x, y]);
+    const mouse = e.pointerType === "mouse";
+    if (mouse && (e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown))) {   // pan with any mouse
+      G = { type: "pan", x0: x, y0: y, cx0: V.cx, cy0: V.cy, moved: false, button: e.button }; cv.style.cursor = "grabbing"; e.preventDefault(); return;
+    }
     if (ptrs.size === 2) {
       const [a, b] = Array.from(ptrs.values());
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
       G = { type: "pinch", d0: Math.hypot(a[0] - b[0], a[1] - b[1]), s0: V.s, wx: V.wx(cx), wy: V.wy(cy) };
       st.placing = null; render();
     } else if (ptrs.size === 1) {
-      G = { type: "single", x0: x, y0: y, moved: false, cx0: V.cx, cy0: V.cy };
+      G = { type: "single", x0: x, y0: y, moved: false, cx0: V.cx, cy0: V.cy, mouse, shift: e.shiftKey };
       if (isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y }; render(); }
     }
   });
   cv.addEventListener("pointermove", (e) => {
     const [x, y] = local(e);
-    if (!ptrs.has(e.pointerId)) {   // mouse hover preview (desktop)
-      if (e.pointerType === "mouse" && isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y, hover: true }; render(); loupe.style.display = "none"; }
+    if (!ptrs.has(e.pointerId)) {   // mouse hover (desktop / tablet with mouse)
+      if (e.pointerType === "mouse") {
+        if (isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y, hover: true }; render(); loupe.style.display = "none"; cv.style.cursor = "crosshair"; }
+        else {
+          const h = (boxMode() || (st.tab === "sketch")) ? pick(x, y) : null;
+          if (h !== st.hover) { st.hover = h; render(); }
+          cv.style.cursor = h ? "pointer" : st.tab === "results" && st.solver ? "crosshair" : "default";
+          if (st.tab === "results" || st.tab === "solve" || st.tab === "bc" || st.tab === "sketch") { const c = $("coord"); c.textContent = `x ${fmtN(V.wx(x))}  y ${fmtN(V.wy(y))}`; c.classList.remove("hidden"); $("hint").classList.add("hidden"); }
+        }
+      }
       return;
     }
     ptrs.set(e.pointerId, [x, y]);
     if (!G) return;
+    if (G.type === "pan") {
+      if (Math.hypot(x - G.x0, y - G.y0) > 3) G.moved = true;
+      V.cx = G.cx0 - (x - G.x0) / V.s; V.cy = G.cy0 + (y - G.y0) / V.s; render(); return;
+    }
     if (G.type === "pinch" && ptrs.size >= 2) {
       const [a, b] = Array.from(ptrs.values());
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, d = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -489,39 +539,81 @@
     } else if (G.type === "single") {
       if (Math.hypot(x - G.x0, y - G.y0) > 8) G.moved = true;
       if (isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y }; render(); }
+      else if (G.moved && G.mouse && boxMode()) { G.box = [G.x0, G.y0, x, y]; render(); drawBox(G.box); }    // mouse drag: box select
       else if (G.moved) { V.cx = G.cx0 - (x - G.x0) / V.s; V.cy = G.cy0 + (y - G.y0) / V.s; render(); }
     }
   });
+  // selection box: left->right = window (fully inside), right->left = crossing (touching), like CAD
+  function drawBox(b) {
+    const [x0, y0, x1, y1] = b, cross = x1 < x0;
+    ctx.save(); ctx.lineWidth = 1.5; ctx.setLineDash(cross ? [6, 4] : []);
+    ctx.strokeStyle = cross ? "#2e7d32" : "#1e88e5"; ctx.fillStyle = cross ? "rgba(46,125,50,.08)" : "rgba(30,136,229,.08)";
+    ctx.beginPath(); ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+  function boxSelect(b, add) {
+    const [x0, y0, x1, y1] = b, cross = x1 < x0, L = Math.min(x0, x1), R = Math.max(x0, x1), T = Math.min(y0, y1), B = Math.max(y0, y1);
+    const inBox = (p) => { const X = V.sx(p[0]), Y = V.sy(p[1]); return X >= L && X <= R && Y >= T && Y <= B; };
+    const hits = st.sk.entities.filter((e) => { const n = e.curved() ? 48 : 8, pts = []; for (let k = 0; k <= n; k++) pts.push(e.point(k / n)); return cross ? pts.some(inBox) : pts.every(inBox); });
+    st.sel = add ? Array.from(new Set(st.sel.concat(hits))) : hits;
+    if (st.tab === "bc" && st.sel.length > 1) st.multi = true;
+    buildToolbar(); render();
+    toast(`${st.sel.length} selected${st.sel.length ? (st.tab === "bc" ? " · E to edit" : " · Del to delete") : ""}`);
+  }
+  function escapeAction() {
+    if (!$("sheet").classList.contains("hidden")) { closeSheet(); return; }
+    if (st.meshPlace) { st.meshPlace = null; st.placing = null; buildToolbar(); render(); return; }
+    if (st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
+    if (st.sel.length) { st.sel = []; buildToolbar(); render(); return; }
+    if (st.tab === "sketch" && st.tool !== "select") { st.tool = "select"; buildToolbar(); render(); }
+  }
   function up(e, cancel) {
     if (!ptrs.has(e.pointerId)) return;
     const [x, y] = local(e);
     ptrs.delete(e.pointerId);
+    if (G && G.type === "pan") {
+      cv.style.cursor = "";
+      if (!G.moved && G.button === 2 && !cancel) escapeAction();        // right-click = cancel / back
+      G = null; render(); return;
+    }
     if (G && G.type === "single" && ptrs.size === 0 && !cancel) {
-      if (isDraw() && st.placing) { const p = st.placing.p; st.placing = null; addPoint(p); }
-      else if (!G.moved) tap(x, y);
+      if (isDraw() && st.placing) { const p = st.placing.p; st.placing = null; if (st.meshPlace) meshPlacePoint(p); else addPoint(p); }
+      else if (G.box) boxSelect(G.box, G.shift || e.shiftKey);
+      else if (!G.moved) tap(x, y, e.shiftKey && G.mouse);
     }
     if (ptrs.size === 0) { G = null; if (st.placing && !st.placing.hover) { st.placing = null; } render(); }
     else if (G && G.type === "pinch") G = { type: "none" };
   }
   cv.addEventListener("pointerup", (e) => up(e, false));
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  cv.addEventListener("dblclick", () => { if (st.tab === "sketch" && st.tool === "line" && st.pts.length) { st.pts = []; st.chainStart = null; render(); toast("Line finished"); } });
   // stop the browser's synthesized "ghost" click from landing on a sheet that a tap just opened
   cv.addEventListener("touchend", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   cv.addEventListener("touchstart", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   cv.addEventListener("pointercancel", (e) => up(e, true));
-  cv.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && st.placing && st.placing.hover) { st.placing = null; render(); } });
+  cv.addEventListener("pointerleave", (e) => {
+    if (e.pointerType !== "mouse") return;
+    if (st.placing && st.placing.hover) st.placing = null;
+    if (st.hover) st.hover = null;
+    $("coord").classList.add("hidden"); $("hint").classList.remove("hidden"); render();
+  });
   cv.addEventListener("wheel", (e) => {
     e.preventDefault(); const [x, y] = local(e), wx = V.wx(x), wy = V.wy(y);
-    V.s *= e.deltaY < 0 ? 1.15 : 1 / 1.15; V.cx = wx - (x - V.W / 2) / V.s; V.cy = wy + (y - V.H / 2) / V.s; render();
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? V.H : 1);       // lines / pages -> pixels
+    V.s *= Math.exp(-Math.max(-300, Math.min(300, dy)) * (e.ctrlKey ? 0.01 : 0.0018));  // any mouse wheel or trackpad
+    V.s = Math.max(1e-6, Math.min(1e9, V.s));
+    V.cx = wx - (x - V.W / 2) / V.s; V.cy = wy + (y - V.H / 2) / V.s; render();
   }, { passive: false });
 
-  function tap(x, y) {
+  function tap(x, y, add) {
     if (st.tab === "sketch" && st.tool === "select") {
-      const e = pick(x, y); st.sel = e ? [e] : []; render();
+      const e = pick(x, y);
+      if (add && e) { st.sel = st.sel.includes(e) ? st.sel.filter((q) => q !== e) : st.sel.concat([e]); buildToolbar(); render(); return; }
+      st.sel = e ? [e] : []; render();
       if (e) bcSheet(); else closeSheet();
     } else if (st.tab === "bc") {
       const e = pick(x, y);
-      if (!e) { if (!st.multi) { st.sel = []; closeSheet(); } }
-      else if (st.multi) { st.sel = st.sel.includes(e) ? st.sel.filter((q) => q !== e) : st.sel.concat([e]); }
+      if (!e) { if (!st.multi && !add) { st.sel = []; closeSheet(); } }
+      else if (st.multi || add) { if (add) st.multi = true; st.sel = st.sel.includes(e) ? st.sel.filter((q) => q !== e) : st.sel.concat([e]); }
       else { st.sel = [e]; bcSheet(); }
       buildToolbar(); render();
     } else if (st.tab === "results" && st.solver) {
@@ -558,6 +650,7 @@
   $("btnArcDir").onclick = () => { st.arcCCW = !st.arcCCW; render(); };
   $("btnFit").onclick = fit;
   $("btnUndo").onclick = undo;
+  $("btnRedo").onclick = redo;
 
   // ------------------------------------------------------------ sheets
   let sheetOpened = 0;
@@ -565,11 +658,12 @@
   function openSheet(html, mount) {
     if ($("sheet").classList.contains("hidden")) sheetOpened = performance.now();
     $("sheetBody").innerHTML = html; $("sheet").classList.remove("hidden"); $("scrim").classList.remove("hidden");
+    document.body.classList.add("side-open");           // wide screens: sheet docks as a side panel
     $("probe").classList.add("hidden");
     $("sheet").scrollTop = 0;
     if (mount) mount($("sheetBody"));
   }
-  function closeSheet() { $("sheet").classList.add("hidden"); $("scrim").classList.add("hidden"); }
+  function closeSheet() { $("sheet").classList.add("hidden"); $("scrim").classList.add("hidden"); document.body.classList.remove("side-open"); }
   $("scrim").onclick = () => { closeSheet(); };
   const num = (v) => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : null; };
   const fmtIn = (v) => (v === "" || v == null || !isFinite(+v)) ? "" : String(+(+v).toPrecision(8));
@@ -910,6 +1004,122 @@
     });
   }
 
+  // ---------------------------------------------------------- mesh controls (refinement)
+  const MC = () => (st.sk.mesh = Object.assign(FS.defaultMeshControls(), st.sk.mesh || {}));
+  function drawMeshControls() {
+    const mc = MC(), hg = st.sk.physics.h, col = "#ef6c00";
+    ctx.save(); ctx.lineWidth = 2; ctx.font = "600 12px system-ui"; ctx.textBaseline = "middle";
+    const label = (x, y, t) => { const w = ctx.measureText(t).width + 10; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.fillRect(x - 5, y - 9, w, 18); ctx.fillStyle = col; ctx.fillText(t, x, y); };
+    mc.zones.forEach((z, i) => {
+      ctx.strokeStyle = col; ctx.setLineDash([7, 5]); ctx.fillStyle = "rgba(239,108,0,.10)"; ctx.beginPath();
+      if (z.type === "circle") ctx.arc(V.sx(z.c[0]), V.sy(z.c[1]), z.r * V.s, 0, 7);
+      else ctx.rect(V.sx(Math.min(z.a[0], z.b[0])), V.sy(Math.max(z.a[1], z.b[1])), Math.abs(z.b[0] - z.a[0]) * V.s, Math.abs(z.b[1] - z.a[1]) * V.s);
+      ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+      const lx = z.type === "circle" ? V.sx(z.c[0]) + z.r * V.s * 0.72 : V.sx(Math.max(z.a[0], z.b[0])) + 4, ly = z.type === "circle" ? V.sy(z.c[1]) - z.r * V.s * 0.72 : V.sy(Math.max(z.a[1], z.b[1]));
+      label(lx, ly, `R${i + 1} h=${fmtN(z.h)}`);
+    });
+    const pt = (p, h0, g, tag) => {
+      const X = V.sx(p[0]), Y = V.sy(p[1]); ctx.strokeStyle = col; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(X - 7, Y - 7); ctx.lineTo(X + 7, Y + 7); ctx.moveTo(X + 7, Y - 7); ctx.lineTo(X - 7, Y + 7); ctx.stroke();
+      const rg = (hg - h0) / Math.max(g, 1e-6);                 // radius where the grading reaches the global size
+      if (rg > 0) { ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(X, Y, rg * V.s, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+      if (tag) label(X + 9, Y - 12, tag);
+    };
+    mc.points.forEach((q, i) => pt(q.p, +q.h0, +(q.g == null ? mc.growth : q.g), `P${i + 1} h0=${fmtN(q.h0)}`));
+    if (mc.autoCorners && st.sk.entities.length) {
+      try {
+        const cs = FS.singularCorners(st.sk, st.sk.loops().loops), h0 = hg * mc.cornerRatio;
+        cs.forEach((c) => pt(c, h0, mc.cornerGrowth, ""));
+      } catch (e) { /* open sketch: no corners */ }
+    }
+    // placement preview
+    const P = st.meshPlace, q = st.placing && st.placing.p;
+    if (P && P.pts.length && q) {
+      ctx.strokeStyle = col; ctx.setLineDash([6, 5]); ctx.beginPath();
+      const a = P.pts[0];
+      if (P.kind === "circle") ctx.arc(V.sx(a[0]), V.sy(a[1]), Math.hypot(q[0] - a[0], q[1] - a[1]) * V.s, 0, 7);
+      else ctx.rect(Math.min(V.sx(a[0]), V.sx(q[0])), Math.min(V.sy(a[1]), V.sy(q[1])), Math.abs(V.sx(q[0]) - V.sx(a[0])), Math.abs(V.sy(q[1]) - V.sy(a[1])));
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+  function startMeshPlace(kind) { st.meshPlace = { kind, pts: [] }; closeSheet(); buildToolbar(); render(); }
+  function meshPlacePoint(p) {
+    const P = st.meshPlace; if (!P) return;
+    P.pts.push(p);
+    const mc = MC(), hg = st.sk.physics.h;
+    let item = null;
+    if (P.kind === "point") item = ["points", { p: p.slice(), h0: +(hg / 8).toPrecision(3), g: 0.25, R: null }];
+    else if (P.kind === "circle" && P.pts.length === 2) { const r = Math.hypot(p[0] - P.pts[0][0], p[1] - P.pts[0][1]); if (r > 0) item = ["zones", { type: "circle", c: P.pts[0].slice(), r: +r.toPrecision(6), h: +(hg / 4).toPrecision(3) }]; }
+    else if (P.kind === "rect" && P.pts.length === 2) { const [a, b] = P.pts; if (a[0] !== b[0] && a[1] !== b[1]) item = ["zones", { type: "rect", a: [Math.min(a[0], b[0]), Math.min(a[1], b[1])], b: [Math.max(a[0], b[0]), Math.max(a[1], b[1])], h: +(hg / 4).toPrecision(3) }]; }
+    if (item || (P.kind !== "point" && P.pts.length >= 2)) {
+      st.meshPlace = null; buildToolbar();
+      if (item) { snapshot(); mc[item[0]].push(item[1]); changed(true); zoneSheet(item[0], mc[item[0]].length - 1); }
+    }
+    render();
+  }
+  function refineSheet() {
+    const mc = MC(), p = st.sk.physics, hg = p.h;
+    const chips = (grp, opts, cur) => `<div class="chips">${opts.map(([k, l]) => `<button class="chip ${String(k) === String(cur) ? "on" : ""}" data-${grp}="${k}">${l}</button>`).join("")}</div>`;
+    const rows = mc.zones.map((z, i) => `<button data-zone="${i}"><span class="swatch" style="background:#ef6c00"></span><span>R${i + 1} · ${z.type === "circle" ? "circle" : "rectangle"}</span><span class="meta">h = ${fmtN(z.h)}</span></button>`).join("") +
+      mc.points.map((q, i) => `<button data-pt="${i}"><span class="swatch" style="background:#ef6c00"></span><span>P${i + 1} · singularity point</span><span class="meta">h0 = ${fmtN(q.h0)}, g = ${fmtN(q.g == null ? mc.growth : q.g)}</span></button>`).join("");
+    const edges = st.sk.entities.filter((e) => e.h);
+    let corners = 0; try { corners = FS.singularCorners(st.sk, st.sk.loops().loops).length; } catch (e) { }
+    const est = (() => { try { const [lo, hi] = st.sk.bbox(); return Math.round(1.2 * (hi[0] - lo[0]) * (hi[1] - lo[1]) / (0.433 * hg * hg)); } catch (e) { return 0; } })();
+    openSheet(`<h2>Mesh refinement</h2><div class="sub">Element size everywhere is the smallest of the rules below; sizes grow smoothly at the growth rate.</div>
+      <h3>Global</h3><div class="row">${inp("mh", "Element size h", hg, "largest elements")}${inp("mg", "Growth rate", mc.growth, "size gain per unit distance")}</div>
+      ${chips("mgc", [[0.15, "Gentle 0.15"], [0.3, "Normal 0.3"], [0.5, "Fast 0.5"]], mc.growth)}
+      <h3>Singular corners (automatic)</h3>
+      <label class="switch">Refine re-entrant corners radially (${corners} found)<input type="checkbox" id="mac" ${mc.autoCorners ? "checked" : ""}></label>
+      <div class="sub">Size at the corner = ratio × h, growing as h0 + g·r with the distance r.</div>
+      ${chips("mcr", [[0.5, "½ h"], [0.25, "¼ h"], [0.125, "⅛ h"], [0.0625, "1⁄16 h"]], mc.cornerRatio)}
+      <div class="row">${inp("mcg", "Corner growth g", mc.cornerGrowth)}</div>
+      <h3>Refinement regions & points</h3>
+      <div class="btnrow" style="margin-top:4px"><button class="btn" id="addC">+ Circle</button><button class="btn" id="addR">+ Box</button><button class="btn" id="addP">+ Point</button></div>
+      <div class="sub">Tap the canvas to place it (snaps to corners and points), then set its size. A point grades the mesh with the radius: h(r) = h0 + g·r.</div>
+      <div class="list">${rows || '<p class="sub">None yet.</p>'}</div>
+      <h3>Edge sizes</h3><div class="sub">${edges.length ? edges.map((e) => `#${e.id} ${e.kind}: h = ${fmtN(e.h)}`).join(" · ") : "None. Set an edge size in the Boundary tab (tap an edge → Mesh)."}</div>
+      <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${st.mesh.minAngle.toFixed(1)}° · ${cellText()}` : "Not meshed yet."} Uniform h alone would give ≈ ${est.toLocaleString()} elements.</div>
+      <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bMesh">Mesh now</button></div>`, (root) => {
+      const set = (fn) => { snapshot(); fn(); changed(true); refineSheet(); };
+      root.querySelector("#mh").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { p.h = v; }); };
+      root.querySelector("#mg").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { mc.growth = Math.min(2, Math.max(0.05, v)); }); };
+      root.querySelectorAll("[data-mgc]").forEach((b) => b.onclick = () => set(() => { mc.growth = +b.dataset.mgc; }));
+      root.querySelector("#mac").onchange = (e) => set(() => { mc.autoCorners = e.target.checked; });
+      root.querySelectorAll("[data-mcr]").forEach((b) => b.onclick = () => set(() => { mc.cornerRatio = +b.dataset.mcr; }));
+      root.querySelector("#mcg").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { mc.cornerGrowth = v; }); };
+      root.querySelector("#addC").onclick = () => startMeshPlace("circle");
+      root.querySelector("#addR").onclick = () => startMeshPlace("rect");
+      root.querySelector("#addP").onclick = () => startMeshPlace("point");
+      root.querySelectorAll("[data-zone]").forEach((b) => b.onclick = () => zoneSheet("zones", +b.dataset.zone));
+      root.querySelectorAll("[data-pt]").forEach((b) => b.onclick = () => zoneSheet("points", +b.dataset.pt));
+      root.querySelector("#bClose").onclick = closeSheet;
+      root.querySelector("#bMesh").onclick = () => { closeSheet(); doMesh(true); };
+    });
+  }
+  function zoneSheet(kind, i) {
+    const mc = MC(), z = mc[kind][i]; if (!z) return refineSheet();
+    let body, fields;
+    if (kind === "points") { body = `<div class="row">${inp("zx", "x", z.p[0])}${inp("zy", "y", z.p[1])}</div><div class="row">${inp("zh0", "Size at point h0", z.h0)}${inp("zg", "Growth g", z.g == null ? mc.growth : z.g)}${inp("zR", "Radius R", z.R == null ? "" : z.R, "blank = unlimited")}</div>`; fields = ["zx", "zy", "zh0", "zg", "zR"]; }
+    else if (z.type === "circle") { body = `<div class="row">${inp("zx", "Centre x", z.c[0])}${inp("zy", "Centre y", z.c[1])}${inp("zr", "Radius", z.r)}</div><div class="row">${inp("zh", "Element size inside", z.h)}</div>`; fields = ["zx", "zy", "zr", "zh"]; }
+    else { body = `<div class="row">${inp("zx0", "x min", z.a[0])}${inp("zy0", "y min", z.a[1])}</div><div class="row">${inp("zx1", "x max", z.b[0])}${inp("zy1", "y max", z.b[1])}</div><div class="row">${inp("zh", "Element size inside", z.h)}</div>`; fields = ["zx0", "zy0", "zx1", "zy1", "zh"]; }
+    const title = kind === "points" ? `Singularity point P${i + 1}` : `Refinement region R${i + 1} (${z.type === "circle" ? "circle" : "rectangle"})`;
+    openSheet(`<h2>${title}</h2><div class="sub">${kind === "points" ? "Elements grow with the distance r from the point: h(r) = h0 + g·r, up to the global size; R limits the reach." : "Inside: the given size. Outside: the size grows at the global growth rate."}</div>${body}
+      <div class="btnrow"><button class="btn danger" id="bDel">Delete</button><button class="btn" id="bBack">Back</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      const g = (id) => num(root.querySelector("#" + id).value);
+      fields.forEach((id) => root.querySelector("#" + id).onchange = () => {
+        snapshot();
+        if (kind === "points") { z.p = [g("zx"), g("zy")]; if (g("zh0") > 0) z.h0 = g("zh0"); if (g("zg") > 0) z.g = g("zg"); const R = g("zR"); z.R = R > 0 ? R : null; }
+        else if (z.type === "circle") { z.c = [g("zx"), g("zy")]; if (g("zr") > 0) z.r = g("zr"); if (g("zh") > 0) z.h = g("zh"); }
+        else { const v = ["zx0", "zy0", "zx1", "zy1"].map(g); z.a = [Math.min(v[0], v[2]), Math.min(v[1], v[3])]; z.b = [Math.max(v[0], v[2]), Math.max(v[1], v[3])]; if (g("zh") > 0) z.h = g("zh"); }
+        changed(true);
+      });
+      root.querySelector("#bDel").onclick = () => { snapshot(); mc[kind].splice(i, 1); changed(true); refineSheet(); };
+      root.querySelector("#bBack").onclick = refineSheet;
+      root.querySelector("#bOk").onclick = closeSheet;
+    });
+  }
+
   function copyText(t) {
     const done = () => toast("Copied to clipboard");
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => fallback());
@@ -1054,12 +1264,93 @@
       <li><b>Boundary</b>: tap an edge and choose its flow BC (wall, moving wall, inlet, outlet, slip) and heat BC (insulated, temperature, flux, convection). Use <i>Edge list</i> if an edge is hard to tap.</li>
       <li><b>Solve</b>: set ν, κ, buoyancy and mesh size in <i>Physics</i>, then tap <i>Solve</i>. The mesh view colours wall cells orange and corner cells red.</li>
       <li><b>Results</b>: switch fields, toggle streamlines, tap to probe values. <i>Probe XY</i> interpolates at typed coordinates; <i>Line</i> plots a field along A→B with its flow rate. <i>Summary</i> shows forces, heat flows and conservation checks.</li></ol>
-      <p>Two fingers: pan &amp; zoom. ↶ undoes. ☰ has examples and saved sketches.</p>
-      <p><b>Start here:</b> the heat-sink example is loaded — tap the green <b>Solve ▶</b> button, then explore the Results tab.</p>
+      <p>Two fingers: pan &amp; zoom. ↶ undoes, ↷ redoes. ☰ has examples and saved sketches. With a keyboard and mouse, press <b>?</b> for all shortcuts.</p>
+      <p><b>Start here:</b> the electronics-cooling duct example is loaded — tap the green <b>Solve ▶</b> button, then explore the Results tab.</p>
       <div class="legend"><span><i class="swatch" style="background:#1a2330"></i>wall</span><span><i class="swatch" style="background:#2e7d32"></i>moving</span><span><i class="swatch" style="background:#1565c0"></i>inlet</span><span><i class="swatch" style="background:#c62828"></i>outlet</span><span><i class="swatch" style="background:#7b1fa2"></i>slip</span><span><i class="swatch" style="background:#ff7043;height:8px"></i>T fixed</span><span><i class="swatch" style="background:#fbc02d;height:8px"></i>flux</span><span><i class="swatch" style="background:#26c6da;height:8px"></i>convection</span></div>
-      <div class="btnrow"><button class="btn primary" id="bOk">Got it</button></div></div>`, (root) => { root.querySelector("#bOk").onclick = closeSheet; });
+      <div class="btnrow"><button class="btn" id="bKeys">Keyboard & mouse</button><button class="btn primary" id="bOk">Got it</button></div></div>`, (root) => { root.querySelector("#bOk").onclick = closeSheet; root.querySelector("#bKeys").onclick = shortcutsSheet; });
   }
   $("btnMenu").onclick = menuSheet;
+
+  // ---------------------------------------------------------- keyboard (tablet / desktop)
+  const SHORTCUTS = [
+    ["General", [["1 – 4", "Sketch / Boundary / Solve / Results tab"], ["Ctrl+Z / Ctrl+Y", "Undo / redo (also Ctrl+Shift+Z)"], ["Esc · right-click", "Cancel, close sheet, deselect"], ["Enter", "Confirm the open sheet · finish a line · Solve (Solve tab)"], ["F", "Fit view"], ["+ / −", "Zoom in / out"], ["Arrow keys", "Pan (Shift = faster)"], ["Space + drag · middle/right drag", "Pan with any mouse"], ["Wheel · pinch", "Zoom at the cursor"], ["Ctrl+S / Ctrl+O", "Save sketch / open menu"], ["? or F1", "This list"]]],
+    ["Sketch", [["S L R C A T", "Select, Line, Rectangle, Circle, Centre arc, 3-point arc"], ["X", "Type exact point"], ["G", "Snapping options"], ["Del / Backspace", "Delete selection"], ["Ctrl+A", "Select all"], ["Shift+click · drag box", "Add to selection · window (→) / crossing (←) select"], ["Double-click", "Finish a line chain"]]],
+    ["Boundary", [["Click edge", "Edit its conditions (Shift+click: several)"], ["E", "Edit selection / edge list"], ["Ctrl+A", "Select all edges"]]],
+    ["Solve", [["P", "Physics"], ["M", "Mesh refinement"], ["Shift+M", "Generate mesh"], ["Enter", "Solve"]]],
+    ["Results", [["[ / ]", "Previous / next field"], ["W", "Arrows on/off"], ["D", "Display settings"], ["I", "Save picture"], ["X / N", "Probe XY / Line probe"], ["U", "Summary"], ["Shift+M", "Mesh overlay"]]],
+  ];
+  function shortcutsSheet() {
+    openSheet(`<h2>Keyboard & mouse</h2><div class="sub">Works with any mouse, trackpad or pen; touch gestures keep working too.</div>` +
+      SHORTCUTS.map(([g, rows]) => `<h3>${g}</h3><div class="keys">${rows.map(([k, d]) => `<div class="kk">${k.split(/ · | \/ /).map((x) => `<kbd>${x}</kbd>`).join(" ")}</div><div class="kd">${d}</div>`).join("")}</div>`).join("") +
+      `<div class="btnrow"><button class="btn primary" id="bOk">Close</button></div>`, (root) => { root.querySelector("#bOk").onclick = closeSheet; });
+  }
+  const zoomBy = (k) => { V.s *= k; render(); };
+  const panBy = (dx, dy) => { V.cx += dx * V.W / V.s; V.cy += dy * V.H / V.s; render(); };
+  const FIELDS_ORDER = ["speed", "u", "v", "p", "vort", "T"];
+  document.addEventListener("keydown", (ev) => {
+    const t = ev.target, typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
+    const k = ev.key, sheetOpen = !$("sheet").classList.contains("hidden"), busyOn = !$("busy").classList.contains("hidden");
+    if (k === "Escape") { if (typing) t.blur(); if (busyOn) { if (current) current.cancel = true; } else escapeAction(); ev.preventDefault(); return; }
+    if (typing) { if (k === "Enter" && t.tagName === "INPUT") { t.blur(); ev.preventDefault(); } return; }
+    if (busyOn) return;
+    const ctrl = ev.ctrlKey || ev.metaKey;
+    if (ctrl) {
+      const kk = k.toLowerCase();
+      if (kk === "z" && !ev.shiftKey) { undo(); ev.preventDefault(); }
+      else if (kk === "y" || (kk === "z" && ev.shiftKey)) { redo(); ev.preventDefault(); }
+      else if (kk === "s") { menuSheet(); setTimeout(() => { const n = $("sname"); if (n) n.focus(); }, 50); ev.preventDefault(); }
+      else if (kk === "o") { menuSheet(); ev.preventDefault(); }
+      else if (kk === "a" && (st.tab === "sketch" || st.tab === "bc")) { st.sel = st.sk.entities.slice(); if (st.tab === "bc") st.multi = true; buildToolbar(); render(); toast(`${st.sel.length} selected`); ev.preventDefault(); }
+      return;
+    }
+    if (ev.altKey) return;
+    if (k === " ") { spaceDown = true; cv.style.cursor = "grab"; ev.preventDefault(); return; }
+    if (k === "?" || k === "F1") { shortcutsSheet(); ev.preventDefault(); return; }
+    if (k === "Enter") {
+      ev.preventDefault();
+      if (sheetOpen) { const b = $("sheetBody").querySelector(".btn.primary"); if (b) b.click(); return; }
+      if (st.tab === "sketch" && st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
+      if (st.tab === "solve") { doSolve(); return; }
+      return;
+    }
+    if (["1", "2", "3", "4"].includes(k)) { setTab(["sketch", "bc", "solve", "results"][+k - 1]); return; }
+    if (k === "f" || k === "F") { fit(); return; }
+    if (k === "+" || k === "=") { zoomBy(1.25); return; }
+    if (k === "-" || k === "_") { zoomBy(0.8); return; }
+    const pan = ev.shiftKey ? 0.4 : 0.1;
+    if (k === "ArrowLeft") { panBy(-pan, 0); ev.preventDefault(); return; }
+    if (k === "ArrowRight") { panBy(pan, 0); ev.preventDefault(); return; }
+    if (k === "ArrowUp") { panBy(0, pan); ev.preventDefault(); return; }
+    if (k === "ArrowDown") { panBy(0, -pan); ev.preventDefault(); return; }
+    const kl = k.toLowerCase(), run = (a) => { const b = $("toolbar").querySelector(`[data-act="${a}"]`); if (b) b.click(); };
+    if (st.tab === "sketch") {
+      const tools = { s: "select", l: "line", r: "rect", c: "circle", a: "carc", t: "arc3" };
+      if (tools[kl] && !ev.shiftKey) { run("tool:" + tools[kl]); return; }
+      if (kl === "x") { run("xy"); return; }
+      if (kl === "g") { run("snap"); return; }
+      if (k === "Delete" || k === "Backspace") {
+        ev.preventDefault();
+        if (ev.shiftKey) { run("clear"); return; }
+        if (st.sel.length) { snapshot(); for (const x of st.sel) st.sk.remove(x); toast(`Deleted ${st.sel.length}`); st.sel = []; closeSheet(); buildToolbar(); changed(true); }
+        return;
+      }
+    } else if (st.tab === "bc") {
+      if (kl === "e") { if (st.sel.length) bcSheet(); else run("edges"); return; }
+    } else if (st.tab === "solve") {
+      if (kl === "p") { run("phys"); return; }
+      if (k === "M") { run("mesh"); return; }
+      if (kl === "m") { run("refine"); return; }
+    } else if (st.tab === "results" && st.solver) {
+      if (k === "[" || k === "]") {
+        const s = st.solver, avail = FIELDS_ORDER.filter((f) => !((f === "T" && !s.heat) || (f !== "T" && !s.flow)));
+        const i = (avail.indexOf(st.field) + (k === "]" ? 1 : avail.length - 1)) % avail.length; run("field:" + avail[i]); return;
+      }
+      const map = { w: "arrows", d: "display", i: "photo", x: "probexy", n: "lineprobe", u: "summary" };
+      if (k === "M") { run("rmesh"); return; }
+      if (map[kl]) { run(map[kl]); return; }
+    }
+  });
+  document.addEventListener("keyup", (ev) => { if (ev.key === " ") { spaceDown = false; cv.style.cursor = ""; } });
   $("btnHelp").onclick = helpSheet;
 
   // ------------------------------------------------------- mesh / solve
@@ -1143,6 +1434,7 @@
     if (!$("busy").classList.contains("hidden")) { if (current) current.cancel = true; return; }
     if (!$("sheet").classList.contains("hidden")) { closeSheet(); return; }
     if (st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
+    if (st.meshPlace) { st.meshPlace = null; buildToolbar(); render(); return; }
     const order = ["sketch", "bc", "solve", "results"], i = order.indexOf(st.tab);
     if (i > 0) { setTab(order[i - 1]); return; }
     capApp.exitApp();

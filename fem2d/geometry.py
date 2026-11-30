@@ -70,6 +70,90 @@ def sample(e, h, reverse=False):
     return pts[::-1] if reverse else pts
 
 
+def entity_point(e, t):
+    """Point at parameter t in [0, 1] along an entity (line p1->p2, arc CCW a0->a1, circle)."""
+    t = np.asarray(t, float)
+    if e["type"] == "line":
+        p1, p2 = endpoints(e)
+        return p1 + t[..., None] * (p2 - p1)
+    c, r = np.asarray(e["c"], float), float(e["r"])
+    a0, sw = (e["a0"], _arc_sweep(e)) if e["type"] == "arc" else (0.0, 2 * np.pi)
+    a = a0 + t * sw
+    return c + r * np.stack([np.cos(a), np.sin(a)], -1)
+
+
+class SizeField:
+    """Target element size h(x) -- same formula as the app's JS mesher (FS.sizeField):
+    min(global h, zone h + growth*distance, h0 + g*r (r < R) at singularity points and at
+    automatically detected re-entrant corners)."""
+
+    def __init__(self, sketch, h, polys):
+        mc = {"growth": 0.3, "zones": [], "points": [], "autoCorners": True, "cornerRatio": 0.25, "cornerGrowth": 0.25}
+        mc.update(sketch.get("mesh") or {})
+        self.h = float(h)
+        self.G = min(2.0, max(0.05, float(mc.get("growth") or 0.3)))
+        self.zones = [z for z in mc.get("zones") or [] if float(z.get("h", 0)) > 0]
+        pts = [dict(p=np.asarray(p["p"], float), h0=float(p["h0"]), g=float(self.G if p.get("g") is None else p["g"]),
+                    R=float(p["R"]) if p.get("R") else np.inf) for p in mc.get("points") or [] if float(p.get("h0", 0)) > 0]
+        self.corners = singular_corners(sketch, polys) if mc.get("autoCorners", True) else []
+        ratio = min(1.0, max(0.02, float(mc.get("cornerRatio") or 0.25)))
+        pts += [dict(p=np.asarray(c, float), h0=self.h * ratio, g=float(mc.get("cornerGrowth") or 0.25), R=np.inf) for c in self.corners]
+        self.points = pts
+
+    def __call__(self, xy):
+        xy = np.atleast_2d(xy)
+        h = np.full(len(xy), self.h)
+        for z in self.zones:
+            if z.get("type") == "circle":
+                d = np.maximum(0, np.hypot(xy[:, 0] - z["c"][0], xy[:, 1] - z["c"][1]) - float(z["r"]))
+            else:
+                x0, x1 = sorted([z["a"][0], z["b"][0]]); y0, y1 = sorted([z["a"][1], z["b"][1]])
+                d = np.hypot(np.maximum.reduce([x0 - xy[:, 0], np.zeros(len(xy)), xy[:, 0] - x1]),
+                             np.maximum.reduce([y0 - xy[:, 1], np.zeros(len(xy)), xy[:, 1] - y1]))
+            h = np.minimum(h, float(z["h"]) + self.G * d)
+        for p in self.points:
+            r = np.hypot(xy[:, 0] - p["p"][0], xy[:, 1] - p["p"][1])
+            h = np.where(r <= p["R"], np.minimum(h, p["h0"] + p["g"] * r), h)
+        return np.maximum(h, 1e-9)
+
+
+def singular_corners(sketch, polys):
+    """Re-entrant corners (interior angle > ~198 deg) of the even-odd fluid region."""
+    ents = [e for e in sketch.get("entities", []) if not e.get("construction") and e["type"] != "circle"]
+    verts = []
+    for e in ents:
+        for p in endpoints(e):
+            if not any(np.hypot(*(p - v)) < 1e-9 for v in verts):
+                verts.append(p)
+    allp = np.vstack(polys)
+    scale = float(np.hypot(*np.ptp(allp, 0)))
+    out = []
+    a = (np.arange(144) + 0.5) * 2 * np.pi / 144
+    for v in verts:
+        r = min([0.05 * entity_length(e) for e in ents if any(np.hypot(*(q - v)) < 1e-6 * scale for q in endpoints(e))] + [5e-3 * scale])
+        ring = v + r * np.column_stack([np.cos(a), np.sin(a)])
+        if inside(polys, ring).mean() > 0.55:
+            out.append([float(v[0]), float(v[1])])
+    return out
+
+
+def sample_graded(e, h, field, reverse=False, K=96):
+    """Boundary points with spacing following the size field: equal steps of int ds / h(s)."""
+    he = min(h, float(e["h"])) if e.get("h") else h
+    n_min = len(sample(e, he)) - 1                      # uniform count (also enforces <= 10 deg of arc)
+    if field is None:
+        return sample(e, he, reverse)
+    t = np.linspace(0, 1, K + 1)
+    w = 1.0 / np.minimum(he, field(entity_point(e, t)))
+    cum = np.concatenate([[0], np.cumsum(0.5 * (w[1:] + w[:-1]) * entity_length(e) / K)])
+    n = max(n_min, int(np.ceil(cum[-1] - 1e-9)))
+    ts = np.interp(np.linspace(0, cum[-1], n + 1), cum, t)
+    pts = entity_point(e, ts)
+    if e["type"] == "circle":
+        pts[-1] = pts[0]
+    return pts[::-1] if reverse else pts
+
+
 def point_on_entity(e, xy):
     """Unit tangent (in the entity's own direction) and outward-from-centre normal helpers."""
     xy = np.atleast_2d(xy)
@@ -283,9 +367,10 @@ def mesh_sketch(sketch, h, quality=30.0):
             key[k] = len(verts)
             verts.append(p)
         return key[k]
+    field = SizeField(sketch, h, polys)
     for loop in loops:
         for e, rev in loop:
-            pts = sample(e, h, rev)
+            pts = sample_graded(e, h, field, rev)
             ids = [vid(p) for p in pts]
             for a, b in zip(ids[:-1], ids[1:]):
                 segs.append((a, b))
@@ -302,9 +387,20 @@ def mesh_sketch(sketch, h, quality=30.0):
         pslg["holes"] = cen[out]
     area = np.sqrt(3) / 4 * h * h
     res = triangle.triangulate(pslg, f"pq{quality:g}a{area:.12f}")   # no exponent: "e" is a switch
+    # local refinement: per-triangle area limits from the size field, refined until satisfied
+    for _ in range(8):
+        P, T = res["vertices"], res["triangles"]
+        u, v = P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]
+        a2 = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / 2
+        target = np.sqrt(3) / 4 * field(P[T].mean(1)) ** 2
+        if np.all(a2 <= 1.35 * target):
+            break
+        res["triangle_max_area"] = target[:, None]
+        res = triangle.triangulate(res, f"rpq{quality:g}a")
     bm = res["segment_markers"].ravel() - 1
     ents = [e for e, _ in sum(loops, [])]
     m = TriMesh(res["vertices"], res["triangles"], res["segments"], bm, ents)
     m.loops = loops
     m.polys = polys
+    m.size_field = field
     return m

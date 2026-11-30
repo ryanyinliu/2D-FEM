@@ -72,4 +72,4 @@ def from_gui(doc):
     if not heat_on:                                 # temperature still carried, but passive & hidden
         for e in ents:
             e["heat"] = {"type": "insulated"}
-    return {"entities": ents}, float(ph.get("h") or 0.05), physics, dict(flow=physics["solve_flow"], heat=heat_on)
+    return {"entities": ents, "mesh": doc.get("mesh") or {}}, float(ph.get("h") or 0.05), physics, dict(flow=physics["solve_flow"], heat=heat_on)

@@ -105,7 +105,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     ctx.strokeStyle = "#9fb0bf"; ctx.lineWidth = 1.2; ctx.beginPath();
     ctx.moveTo(v.sx(0), 0); ctx.lineTo(v.sx(0), v.H); ctx.moveTo(0, v.sy(0)); ctx.lineTo(v.W, v.sy(0)); ctx.stroke();
     ctx.fillStyle = "#8696a5"; ctx.font = "11px system-ui";
-    const lab = (x) => +x.toPrecision(6) + "";
+    const lab = (x) => (Math.abs(x) < major * 1e-6 ? 0 : +x.toPrecision(6)) + "";
     for (let x = Math.ceil(x0 / major) * major; x <= x1; x += major) ctx.fillText(lab(x), v.sx(x) + 3, v.H - 4);
     for (let y = Math.ceil(y0 / major) * major; y <= y1; y += major) ctx.fillText(lab(y), 3, v.sy(y) - 3);
   };
@@ -126,6 +126,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     for (const e of sk.entities) {
       if (sel.includes(e)) { ctx.strokeStyle = "#ff9800"; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke(); }
+      else if (opt.hover === e) { ctx.strokeStyle = "rgba(30,136,229,.45)"; ctx.lineWidth = 9; ctx.lineCap = "round"; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke(); }
       ctx.strokeStyle = opt.outline || FS.FLOW_COLOR[e.bc.flow]; ctx.lineWidth = (opt.thin ? 2 : 3) * (opt.px || 1); ctx.lineCap = "round";
       ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
     }

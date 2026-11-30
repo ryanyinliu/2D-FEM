@@ -3,7 +3,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.0.0";
+  FS.VERSION = "1.1.0";
   FS.CAPS = FS.CAPS || { transient: false };   // a server-backed numerics layer may add transient runs
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "inlet", "outlet", "slip"];
@@ -110,10 +110,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return e;
   };
 
+  /* mesh controls: growth = how fast elements grow away from fine regions (size gain per unit
+     distance); zones = refinement regions {type:"circle",c,r,h} / {type:"rect",a,b,h};
+     points = singularity refinement {p,h0,g,R}: h(r) = h0 + g r for r < R;
+     autoCorners = radial refinement at re-entrant (singular) corners, h0 = cornerRatio * h */
+  FS.defaultMeshControls = () => ({ growth: 0.3, zones: [], points: [], autoCorners: true, cornerRatio: 0.25, cornerGrowth: 0.25 });
   FS.DEFAULT_PHYSICS = { nu: 0.01, kappa: 0.01, beta: 0, gdir: [0, -1], Tref: 0, Q: 0, solveFlow: true, solveHeat: true, h: 0.05 };
 
   class Sketch {
-    constructor() { this.entities = []; this.physics = JSON.parse(JSON.stringify(FS.DEFAULT_PHYSICS)); this.nextId = 0; }
+    constructor() { this.entities = []; this.physics = JSON.parse(JSON.stringify(FS.DEFAULT_PHYSICS)); this.nextId = 0; this.mesh = FS.defaultMeshControls(); }
     add(e) { e.id = this.nextId++; this.entities.push(e); return e; }
     remove(e) { this.entities = this.entities.filter((x) => x !== e); }
     byId(i) { return this.entities.find((e) => e.id === i) || null; }
@@ -163,10 +168,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return { loops, errors, bad };
     }
-    toJSON() { return { physics: this.physics, entities: this.entities.map((e) => e.toJSON()) }; }
+    toJSON() { return { physics: this.physics, mesh: this.mesh, entities: this.entities.map((e) => e.toJSON()) }; }
     static fromJSON(d) {
       const s = new Sketch();
       Object.assign(s.physics, d.physics || {});
+      s.mesh = Object.assign(FS.defaultMeshControls(), d.mesh || {});
       for (const ed of d.entities || []) s.add(FS.entityFromJSON(ed));
       return s;
     }
