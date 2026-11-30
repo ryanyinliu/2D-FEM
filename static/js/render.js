@@ -2,8 +2,8 @@
 var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
-  FS.FLOW_COLOR = { wall: "#1a2330", moving: "#2e7d32", inlet: "#1565c0", outlet: "#c62828", slip: "#7b1fa2" };
-  FS.HEAT_COLOR = { insulated: null, temperature: "#ff7043", flux: "#fbc02d", convection: "#26c6da" };
+  FS.FLOW_COLOR = { wall: "#1a2330", moving: "#2e7d32", rotating: "#00897b", inlet: "#1565c0", flowrate: "#0277bd", pressure: "#ad1457", outlet: "#c62828", slip: "#7b1fa2", periodic: "#6d4c41" };
+  FS.HEAT_COLOR = { insulated: null, temperature: "#ff7043", flux: "#fbc02d", convection: "#26c6da", radiation: "#ab47bc", convrad: "#5c6bc0" };
 
   // ------------------------------------------------------- colour maps
   const CM = {
@@ -198,8 +198,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         let t = "";
         const U = FS.U, V3 = (x, q) => U.fmt(+x, q, 3);
         if (opt.internal && opt.internal.has(e.id)) continue;           // interfaces between areas carry no BC label
-        if (e.bc.flow !== "wall") t += e.bc.flow + (e.bc.flow === "inlet" ? " " + V3(e.bc.flowVal[0], "velocity") : e.bc.flow === "moving" ? " " + V3(Math.hypot(+e.bc.flowVal[0], +e.bc.flowVal[1]), "velocity") : "");
-        if (e.bc.heat !== "insulated") t += (t ? " · " : "") + ({ temperature: "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature") })[e.bc.heat];
+        const f = e.bc.flow, fv = e.bc.flowVal;
+        if (f !== "wall") t += ({ inlet: "inlet " + (+fv[1] === 2 ? "f(x,y,s)" : V3(fv[0], "velocity")), moving: "moving " + V3(Math.hypot(+fv[0], +fv[1]), "velocity"), rotating: "ω=" + V3(fv[0], "angvel"), flowrate: "Q=" + V3(fv[0], "flowline"), pressure: "p=" + V3(fv[0], "pressure"), periodic: "periodic" + (e.bc.per && +e.bc.per.dp ? " Δp=" + V3(e.bc.per.dp, "pressure") : ""), outlet: "outlet", slip: "symmetry" })[f] || f;
+        if (e.bc.heat !== "insulated") t += (t ? " · " : "") + ({ temperature: e.bc.texpr ? "T(x,y,s)" : "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature"), radiation: "ε=" + (+e.bc.heatVal[0]).toPrecision(2) + ", T_sur=" + V3(e.bc.heatVal[1], "temperature"), convrad: "h=" + V3(e.bc.heatVal[0], "htc") + ", ε=" + (+e.bc.heatVal[2]).toPrecision(2) })[e.bc.heat];
         if (!t) continue;
         const p = e.point(e.kind === "circle" ? 0.125 : 0.5), X = v.sx(p[0]) + 8, Y = v.sy(p[1]) - 12;
         const w = ctx.measureText(t).width + 10;

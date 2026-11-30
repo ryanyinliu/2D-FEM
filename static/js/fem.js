@@ -163,7 +163,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
 
   // -------------------------------------------------------------- solver
-  const PRIORITY = { wall: 3, moving: 2, inlet: 1 };
+  const PRIORITY = { wall: 3, moving: 2, rotating: 2, inlet: 1, flowrate: 1 };
+  const SIGMA = 5.670374419e-8;      // Stefan-Boltzmann constant, W/(m2 K4)
   class Solver {
     constructor(mesh, sk, log) {
       this.m = mesh; this.sk = sk; this.ph = Object.assign({}, FS.DEFAULT_PHYSICS, sk.physics);
@@ -197,7 +198,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const Tref = +this.ph.Tref || 0, g = this.ph.g == null ? 1 : +this.ph.g;
       this.legacy = !!(sk.units && sk.units.system === "nd");
       const cache = new Map();
-      const E = { rho: new Float64Array(nt), mu: new Float64Array(nt), k: new Float64Array(nt), rc: new Float64Array(nt), bg: new Float64Array(nt), q: new Float64Array(nt), fluid: new Uint8Array(nt) };
+      const E = { rho: new Float64Array(nt), mu: new Float64Array(nt), k: new Float64Array(nt), rc: new Float64Array(nt), bg: new Float64Array(nt), q: new Float64Array(nt), fluid: new Uint8Array(nt), kinv: new Float64Array(nt), fch: new Float64Array(nt) };
       let nF = 0;
       for (let e = 0; e < nt; e++) {
         const f = R.faces[m.reg[e]] || R.faces[0];
@@ -205,6 +206,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         E.rho[e] = pr.rho || 0; E.mu[e] = pr.mu || 0; E.k[e] = pr.k; E.rc[e] = pr.rho * pr.cp;
         E.bg[e] = (pr.rho || 0) * (pr.beta || 0) * g; E.q[e] = +f.q || 0;
         E.fluid[e] = pr.kind === "fluid" && this.ph.solveFlow ? 1 : 0; nF += E.fluid[e];
+        const por = f.assigned >= 0 && sk.regions[f.assigned] && sk.regions[f.assigned].porous;     // Darcy-Forchheimer zone
+        if (por && +por.K > 0) { E.kinv[e] = 1 / +por.K; E.fch[e] = (+por.CF || 0) * E.rho[e] / Math.sqrt(+por.K); }
         if (!(E.k[e] > 0) || !(E.rc[e] > 0) || (E.fluid[e] && !(E.mu[e] > 0 && E.rho[e] > 0))) throw new Error(`Material “${f.mat.name}” is missing a property (k, ρ, c_p${E.fluid[e] ? ", μ" : ""} must be > 0)`);
       }
       this.E = E; this.nFluid = nF; this.regions = R;
@@ -253,23 +256,38 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     bcs() {
       const m = this.m, sk = this.sk, dv = new Map(), E = this.E;
       this.warnings = (m.warnings || []).slice(); this.slip = []; this.flux = []; this.robin = []; this.hasOutlet = false; this.pinned = [];
+      this.pbc = []; this.rad = []; this.cons = []; const perEdges = [];
+      const cache = new Map();
+      const expr = (e, key) => { const src = e.bc[key]; if (!src) return null; const k = e.id + key; if (cache.has(k)) return cache.get(k); let f = null; try { f = FS.compileExpr(src); } catch (err) { this.warnings.push(`#${e.id}: ${err.message}`); } cache.set(k, f); return f; };
       if (this.flow) {
-        const vel = new Map(), outletZones = new Set();
+        const vel = new Map(), outletZones = new Set(), slipFix = [];
         for (let b = 0; b < m.nb; b++) {
           if (!E.fluid[m.bElem[b]]) continue;                       // outer edge of a solid: no flow condition
           const e = sk.byId(m.bTag[b]), f = e.bc.flow;
           if (f === "outlet") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); continue; }
-          if (f === "slip") { this.slip.push(b); continue; }
+          if (f === "pressure") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); this.pbc.push([b, +e.bc.flowVal[0] || 0]); continue; }
+          if (f === "periodic") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); perEdges.push(b); const per = e.bc.per || {}; if (!per.partner && +per.dp) this.pbc.push([b, +per.dp]); continue; }
+          if (f === "slip") {          // symmetry / slip: exact for axis-aligned straight edges, penalty otherwise
+            const nx = [0, 1, 2].map((g) => m.bnx[3 * b + g]), ny = [0, 1, 2].map((g) => m.bny[3 * b + g]);
+            if (nx.every((v) => Math.abs(v) < 1e-9)) for (let a = 0; a < 3; a++) slipFix.push(this.ov + m.bNodes[3 * b + a]);
+            else if (ny.every((v) => Math.abs(v) < 1e-9)) for (let a = 0; a < 3; a++) slipFix.push(this.ou + m.bNodes[3 * b + a]);
+            else this.slip.push(b);
+            continue;
+          }
           const pr = PRIORITY[f];
           for (let a = 0; a < 3; a++) {
             const n = m.bNodes[3 * b + a];
             let val;
             if (f === "wall") val = [0, 0];
             else if (f === "moving") val = [+e.bc.flowVal[0], +e.bc.flowVal[1]];
-            else {
-              const U = +e.bc.flowVal[0], prof = Math.round(+e.bc.flowVal[1] || 0);
-              const s = e.project([m.X[2 * n], m.X[2 * n + 1]]).t;
-              const fs = prof === 1 ? 4 * s * (1 - s) : 1;
+            else if (f === "rotating") {      // rigid rotation about the arc/circle centre (or a given centre for lines)
+              const w = +e.bc.flowVal[0] || 0, c = e.c || [+e.bc.flowVal[1] || 0, +e.bc.flowVal[2] || 0];
+              val = [-w * (m.X[2 * n + 1] - c[1]), w * (m.X[2 * n] - c[0])];
+            } else {
+              const prof = Math.round(+e.bc.flowVal[1] || 0), s = e.project([m.X[2 * n], m.X[2 * n + 1]]).t;
+              let U = +e.bc.flowVal[0], fs = prof === 1 ? 4 * s * (1 - s) : 1;
+              if (f === "flowrate") { const Ub = U / e.length(); U = prof === 1 ? 1.5 * Ub : Ub; }       // Q per unit depth -> speed
+              if (prof === 2) { const fx = expr(e, "expr"); const x = m.X[2 * n], y = m.X[2 * n + 1]; fs = fx ? fx({ x, y, s, r: Math.hypot(x, y), t: 0 }) / (U || 1) : 0; if (!U) U = 1; }
               const ang = e.bc.flowVal[2];             // optional inflow direction (deg); default: normal
               val = (ang !== undefined && ang !== null && ang !== "" && isFinite(+ang))
                 ? [U * fs * Math.cos(+ang * Math.PI / 180), U * fs * Math.sin(+ang * Math.PI / 180)]
@@ -279,6 +297,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             if (!old || pr > old[0]) vel.set(n, [pr, val[0], val[1]]);
           }
         }
+        this.perEdges = perEdges;
         // no-slip on solids and on thin walls between fluids; zero velocity inside solids
         const c = m.conn;
         for (let e = 0; e < m.nt; e++) if (!E.fluid[e]) for (let i = 0; i < 6; i++) vel.set(c[6 * e + i], [9, 0, 0]);
@@ -286,6 +305,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         let unset = 0; for (const ie of m.ifaceEdges) if (ie.role === "ff" && !ie.iface) unset++;
         if (unset) this.warnings.push("A fluid|fluid interface has no choice yet: treated as open (flow crosses it)");
         for (const [n, [, ux, uy]] of vel) { dv.set(this.ou + n, ux); dv.set(this.ov + n, uy); }
+        for (const d of slipFix) if (!dv.has(d)) dv.set(d, 0);
         // pressure level: pin one value in every zone without an outlet; pin the dummy
         for (let z = 0; z < this.nzone; z++) if (!outletZones.has(z)) {
           for (let e = 0; e < m.nt; e++) if (this.zone[e] === z) { dv.set(this.op + this.pmap[3 * e], 0); this.pinned.push(z); break; }
@@ -296,14 +316,25 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const acc = new Map();
         for (let b = 0; b < m.nb; b++) {
           const e = sk.byId(m.bTag[b]), h = e.bc.heat;
-          if (h === "temperature") for (let a = 0; a < 3; a++) { const n = m.bNodes[3 * b + a], o = acc.get(n) || [0, 0]; acc.set(n, [o[0] + +e.bc.heatVal[0], o[1] + 1]); }
+          if (h === "temperature") {
+            const fx = e.bc.texpr ? expr(e, "texpr") : null;
+            for (let a = 0; a < 3; a++) {
+              const n = m.bNodes[3 * b + a], o = acc.get(n) || [0, 0], x = m.X[2 * n], y = m.X[2 * n + 1];
+              const T = fx ? fx({ x, y, s: e.project([x, y]).t, r: Math.hypot(x, y), t: 0 }) : +e.bc.heatVal[0];
+              acc.set(n, [o[0] + T, o[1] + 1]);
+            }
+          }
           else if (h === "flux") this.flux.push([b, +e.bc.heatVal[0]]);
           else if (h === "convection") this.robin.push([b, +e.bc.heatVal[0], +e.bc.heatVal[1]]);
+          else if (h === "radiation") this.rad.push([b, +e.bc.heatVal[0], +e.bc.heatVal[1]]);
+          else if (h === "convrad") { this.robin.push([b, +e.bc.heatVal[0], +e.bc.heatVal[1]]); this.rad.push([b, +e.bc.heatVal[2], +e.bc.heatVal[1]]); }
         }
         for (const [n, [s, c]] of acc) dv.set(this.oT + n, s / c);
-        if (!acc.size && !this.robin.length) { dv.set(this.oT, this.legacy ? 0 : +this.ph.Tref || 0); this.warnings.push("No temperature/convection condition: T pinned at one node; steady state needs zero net heat input."); }
+        if (!acc.size && !this.robin.length && !this.rad.length) { dv.set(this.oT, this.legacy ? 0 : +this.ph.Tref || 0); this.warnings.push("No temperature/convection condition: T pinned at one node; steady state needs zero net heat input."); }
+        if (this.rad.length && this.legacy) this.warnings.push("Radiation uses absolute temperatures (K): it is meaningless in a non-dimensional model");
       }
       const idx = Array.from(dv.keys()).sort((a, b) => a - b);
+      this.periodic(dv);
       this.dirIdx = Int32Array.from(idx);
       this.dirVal = Float64Array.from(idx.map((i) => dv.get(i)));
       this.isDir = new Uint8Array(this.ndof);
@@ -312,16 +343,50 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let k = 0; k < idx.length; k++) this.gFull[idx[k]] = this.dirVal[k];
     }
 
+    /* periodic edge pairs: every node on edge A equals the field interpolated at the matching point of edge B
+       (translation by the offset between the edge midpoints); enforced by penalty, so meshes need not match */
+    periodic(dv) {
+      const m = this.m, sk = this.sk, E = this.E;
+      const done = new Set();
+      for (const ent of sk.entities) {
+        if (ent.bc.flow !== "periodic" || !ent.bc.per || ent.bc.per.partner || done.has(ent.id)) continue;
+        const B = sk.byId(+ent.bc.per.with); if (!B) { this.warnings.push(`Periodic edge #${ent.id}: partner edge not found`); continue; }
+        done.add(ent.id); done.add(B.id);
+        const bA = [], bB = [];
+        for (let b = 0; b < m.nb; b++) { if (m.bTag[b] === ent.id) bA.push(b); else if (m.bTag[b] === B.id) bB.push(b); }
+        if (!bA.length || !bB.length) continue;
+        const mid = (bs) => { let x = 0, y = 0, n = 0; for (const b of bs) for (let a = 0; a < 3; a++) { const k = m.bNodes[3 * b + a]; x += m.X[2 * k]; y += m.X[2 * k + 1]; n++; } return [x / n, y / n]; };
+        const cA = mid(bA), cB = mid(bB), d = [cB[0] - cA[0], cB[1] - cA[1]];
+        const nodes = new Set(); for (const b of bA) for (let a = 0; a < 3; a++) nodes.add(m.bNodes[3 * b + a]);
+        let gU = 0, gT = 0; for (let e = 0; e < m.nt; e++) { gU = Math.max(gU, E.mu[e]); gT = Math.max(gT, E.k[e]); }
+        for (const n of nodes) {
+          const P = [m.X[2 * n] + d[0], m.X[2 * n + 1] + d[1]];
+          let best = null, bd = Infinity;
+          for (const b of bB) {
+            const a = m.bNodes[3 * b], c = m.bNodes[3 * b + 2], ax = m.X[2 * a], ay = m.X[2 * a + 1], dx = m.X[2 * c] - ax, dy = m.X[2 * c + 1] - ay, L2 = dx * dx + dy * dy;
+            let xi = L2 ? ((P[0] - ax) * dx + (P[1] - ay) * dy) / L2 : 0; xi = Math.max(0, Math.min(1, xi));
+            const dist = Math.hypot(ax + xi * dx - P[0], ay + xi * dy - P[1]); if (dist < bd) { bd = dist; best = [b, xi]; }
+          }
+          const [b, xi] = best, w = [(1 - xi) * (1 - 2 * xi), 4 * xi * (1 - xi), xi * (2 * xi - 1)], nb = [m.bNodes[3 * b], m.bNodes[3 * b + 1], m.bNodes[3 * b + 2]];
+          const add = (off, gam) => { const dA = off + n; if (dv.has(dA)) return; const dofs = [dA], a = [1]; for (let k = 0; k < 3; k++) { if (nb[k] === n) { a[0] -= w[k]; continue; } dofs.push(off + nb[k]); a.push(-w[k]); } this.cons.push({ dofs, a, gam }); };
+          if (this.flow && E.fluid[m.bElem[bA[0]]]) { add(this.ou, 1e6 * gU); add(this.ov, 1e6 * gU); }
+          if (this.heat) add(this.oT, 1e6 * gT);
+        }
+      }
+    }
+
     pattern() {
       const m = this.m, nde = this.nde, nt = m.nt, n = this.ndof;
       const ed = new Int32Array(nde);
       const cnt = new Int32Array(n + 1);
       for (let e = 0; e < nt; e++) { this.edofs(e, ed); for (let j = 0; j < nde; j++) cnt[ed[j]] += nde; }
+      for (const c of this.cons) for (const j of c.dofs) cnt[j] += c.dofs.length;
       for (let i = 0; i < n; i++) cnt[i] += 1;   // diagonal
       const cp = new Int32Array(n + 1);
       for (let i = 0; i < n; i++) cp[i + 1] = cp[i] + cnt[i];
       const rows = new Int32Array(cp[n]), fill = cp.slice(0, n);
       for (let e = 0; e < nt; e++) { this.edofs(e, ed); for (let j = 0; j < nde; j++) { const c = ed[j]; for (let i = 0; i < nde; i++) rows[fill[c]++] = ed[i]; } }
+      for (const c of this.cons) for (const j of c.dofs) for (const i of c.dofs) rows[fill[j]++] = i;
       for (let i = 0; i < n; i++) rows[fill[i]++] = i;
       const Ap = new Int32Array(n + 1); let nnz = 0;
       const Ai = new Int32Array(cp[n]);
@@ -337,6 +402,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const pos = new Int32Array(nt * nde * nde);
       for (let e = 0; e < nt; e++) { this.edofs(e, ed); for (let i = 0; i < nde; i++) for (let j = 0; j < nde; j++) pos[(e * nde + i) * nde + j] = find(ed[i], ed[j]); }
       this.pos = pos;
+      for (const c of this.cons) c.pos = c.dofs.map((r) => c.dofs.map((cc) => find(r, cc)));
       this.diag = new Int32Array(n);
       for (let i = 0; i < n; i++) this.diag[i] = find(i, i);
       this.rowOf = this.A.i;
@@ -422,6 +488,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (fluid && heat && bg && Tr) { re[iu + i] -= bg * gx * Tr * m.Fe[e * 6 + i]; re[iv + i] -= bg * gy * Tr * m.Fe[e * 6 + i]; }
         if (heat && Q) re[iT + i] -= Q * m.Fe[e * 6 + i];
       }
+      if (fluid && E.kinv[e]) {       // Darcy-Forchheimer: + (mu/K) u + (C_F rho / sqrt K) |u| u
+        const dk = mu * E.kinv[e];
+        for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+          const mm = M[o36 + i * 6 + j]; re[iu + i] += dk * mm * ue[j]; re[iv + i] += dk * mm * ve[j];
+          if (jac) { put(iu + i, iu + j, dk * mm); put(iv + i, iv + j, dk * mm); }
+        }
+        const fb = E.fch[e] * s;
+        if (fb) for (let q = 0; q < NQ; q++) {
+          let uq = 0, vq = 0; for (let j = 0; j < 6; j++) { uq += N2[q][j] * ue[j]; vq += N2[q][j] * ve[j]; }
+          const sp = Math.hypot(uq, vq), w = m.wdet[e * NQ + q] * fb;
+          for (let i = 0; i < 6; i++) {
+            const wi = w * N2[q][i]; re[iu + i] += wi * sp * uq; re[iv + i] += wi * sp * vq;
+            if (jac && sp > 0) for (let j = 0; j < 6; j++) { const wij = wi * N2[q][j]; put(iu + i, iu + j, wij * (sp + uq * uq / sp)); put(iu + i, iv + j, wij * uq * vq / sp); put(iv + i, iu + j, wij * uq * vq / sp); put(iv + i, iv + j, wij * (sp + vq * vq / sp)); }
+          }
+        }
+      }
       if (fluid) for (let k = 0; k < 3; k++) for (let j = 0; j < 6; j++) {
         const bx = m.Bx[o18 + k * 6 + j], by = m.By[o18 + k * 6 + j];
         re[ip + k] += bx * ue[j] + by * ve[j];
@@ -460,6 +542,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             if (jac) Ax[edgePos(b, "T", a, "T", c)] += v;
           }
         }
+      }
+      if (this.flow) for (const [b, p0] of this.pbc) for (let g = 0; g < 3; g++) {     // traction -p0 n (pressure inlet/outlet)
+        const w = p0 * m.bw[3 * b + g];
+        for (let a = 0; a < 3; a++) { const na = m.bNodes[3 * b + a]; R[this.ou + na] += w * NE[g][a] * m.bnx[3 * b + g]; R[this.ov + na] += w * NE[g][a] * m.bny[3 * b + g]; }
+      }
+      if (this.heat) for (const [b, eps, Ts] of this.rad) for (let g = 0; g < 3; g++) {   // grey radiation to surroundings at Ts
+        let T = 0; for (let a = 0; a < 3; a++) T += NE[g][a] * U[this.oT + m.bNodes[3 * b + a]];
+        const w = m.bw[3 * b + g], qo = eps * SIGMA * (T ** 4 - Ts ** 4), dq = 4 * eps * SIGMA * T ** 3;
+        for (let a = 0; a < 3; a++) {
+          R[this.oT + m.bNodes[3 * b + a]] += w * NE[g][a] * qo;
+          if (jac) for (let c = 0; c < 3; c++) Ax[edgePos(b, "T", a, "T", c)] += w * NE[g][a] * NE[g][c] * dq;
+        }
+      }
+      for (const c of this.cons) {        // periodic penalty constraints
+        let r = 0; for (let k = 0; k < c.dofs.length; k++) r += c.a[k] * U[c.dofs[k]];
+        for (let k = 0; k < c.dofs.length; k++) { R[c.dofs[k]] += c.gam * c.a[k] * r; if (jac) for (let l = 0; l < c.dofs.length; l++) Ax[c.pos[k][l]] += c.gam * c.a[k] * c.a[l]; }
       }
       if (this.flow && this.slip.length) {
         for (const b of this.slip) {
@@ -543,7 +641,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const t0 = Date.now(), hist = [];
       let U = this.U.slice();
       this.log("  Stokes/conduction start (s = 0)");
-      let [ok, Us] = await this.newton(U, 0, tol, 3, hist);
+      let [ok, Us] = await this.newton(U, 0, tol, this.flow ? 3 : 40, hist);     // heat only: converge fully (radiation is nonlinear)
       U = Us;
       if (this.flow) {
         let sd = 0, ds = this.heat && this.E.bg.some((v) => v !== 0) && !this.legacy ? 0.5 : 1;   // mixed convection: start gently
@@ -660,9 +758,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let b = 0; b < m.nb; b++) {
         if (m.bTag[b] !== eid) continue;
         if (h === "flux") q += +e.bc.heatVal[0] * m.blen[b];
-        else if (h === "convection") for (let g = 0; g < 3; g++) {
+        else if (h === "convection" || h === "radiation" || h === "convrad") for (let g = 0; g < 3; g++) {
           let T = 0; for (let a = 0; a < 3; a++) T += NE[g][a] * this.U[this.oT + m.bNodes[3 * b + a]];
-          q -= +e.bc.heatVal[0] * (T - +e.bc.heatVal[1]) * m.bw[3 * b + g];
+          const Tinf = +e.bc.heatVal[1], w = m.bw[3 * b + g];
+          if (h !== "radiation") q -= +e.bc.heatVal[0] * (T - Tinf) * w;
+          if (h !== "convection") q -= +e.bc.heatVal[h === "radiation" ? 0 : 2] * SIGMA * (T ** 4 - Tinf ** 4) * w;
         }
       }
       return q;

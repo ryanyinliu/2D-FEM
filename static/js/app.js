@@ -867,8 +867,8 @@
     const es = st.sel; if (!es.length) return;
     const e = es[0], bc = e.bc;
     const chips = (list, cur, grp, names) => `<div class="chips">${list.map((k) => `<button class="chip ${k === cur ? "on" : ""}" data-${grp}="${k}">${names[k]}</button>`).join("")}</div>`;
-    const FN = { wall: "Wall", moving: "Moving wall", inlet: "Inlet", outlet: "Outlet", slip: "Slip / symmetry" };
-    const HN = { insulated: "Insulated", temperature: "Temperature", flux: "Heat flux", convection: "Convection" };
+    const FN = { wall: "Wall", moving: "Moving wall", rotating: "Rotating wall", inlet: "Velocity inlet", flowrate: "Flow-rate inlet", pressure: "Pressure in/out", outlet: "Outlet", slip: "Symmetry / slip", periodic: "Periodic" };
+    const HN = { insulated: "Insulated", temperature: "Temperature", flux: "Heat flux", convection: "Convection", radiation: "Radiation", convrad: "Conv. + radiation" };
     let flowIn = "";
     const polar = st.vecMode === "polar";
     if (bc.flow === "moving") {
@@ -879,15 +879,30 @@
     }
     if (bc.flow === "inlet") {
       const ang = bc.flowVal[2], hasAng = ang !== undefined && ang !== null && ang !== "" && isFinite(+ang);
-      flowIn = `${sliderU("fv0", "Speed U (into domain)", bc.flowVal[0], "velocity", 0, U.nd() ? 10 : 5, (+bc.flowVal[1] === 1 ? "peak of parabola" : "uniform"))}<div class="chips"><button class="chip ${+bc.flowVal[1] !== 1 ? "on" : ""}" data-prof="0">Uniform</button><button class="chip ${+bc.flowVal[1] === 1 ? "on" : ""}" data-prof="1">Parabolic</button></div>` +
+      const pr = Math.round(+bc.flowVal[1] || 0);
+      flowIn = `<div class="chips"><button class="chip ${pr === 0 ? "on" : ""}" data-prof="0">Uniform</button><button class="chip ${pr === 1 ? "on" : ""}" data-prof="1">Parabolic</button><button class="chip ${pr === 2 ? "on" : ""}" data-prof="2">Expression</button></div>` +
+        (pr === 2 ? `<div class="field" style="margin-top:8px"><label for="fx">Speed u_n(x, y, s) in m/s (SI: x, y in m; s = 0…1 along the edge)</label><input id="fx" type="text" value="${(bc.expr || "").replace(/"/g, "&quot;")}" placeholder="e.g. 0.3*4*s*(1-s)" spellcheck="false" autocapitalize="off"></div>`
+          : sliderU("fv0", "Speed U (into domain)", bc.flowVal[0], "velocity", 0, U.nd() ? 10 : 5, (pr === 1 ? "peak of parabola" : "uniform"))) +
         `<div class="sub" style="margin-top:8px">Inflow direction</div>${chipRow("idir", [["n", "Normal to edge"], ["a", "At angle θ"]], hasAng ? "a" : "n")}` +
         (hasAng ? `<div class="row">${inpU("ia", "Direction θ", ang, "angle", "from +x, counter-clockwise")}</div>` : "");
     }
-    const fdesc = { wall: "No-slip: u = 0", moving: "Wall moving with (Ux, Uy)", inlet: "Velocity −U·f(s)·n into the domain", outlet: "Do-nothing outflow: ν∂u/∂n − p n = 0", slip: "u·n = 0, zero shear" }[bc.flow];
+    if (bc.flow === "rotating") flowIn = sliderU("fv0", "Angular velocity ω (counter-clockwise +)", bc.flowVal[0], "angvel", -1e3, 1e3) +
+      (e.kind === "line" ? `<div class="row">${inpU("fv1", "Centre x", bc.flowVal[1] || 0, "length")}${inpU("fv2", "Centre y", bc.flowVal[2] || 0, "length")}</div>` : `<div class="sub">Rotates about its centre ${pt2(e.c)}.</div>`);
+    if (bc.flow === "flowrate") flowIn = sliderU("fv0", "Flow rate Q (per unit depth)", bc.flowVal[0], "flowline", 0, U.nd() ? 10 : 0.01) + `<div class="chips"><button class="chip ${+bc.flowVal[1] !== 1 ? "on" : ""}" data-prof="0">Uniform</button><button class="chip ${+bc.flowVal[1] === 1 ? "on" : ""}" data-prof="1">Parabolic</button></div>`;
+    if (bc.flow === "pressure") flowIn = sliderU("fv0", "Pressure p₀ (gauge)", bc.flowVal[0], "pressure", U.nd() ? -10 : -1e4, U.nd() ? 10 : 1e4, "flow goes from high to low pressure");
+    if (bc.flow === "periodic") {
+      const per = bc.per || {}, others = st.sk.entities.filter((x) => x !== e);
+      flowIn = per.partner ? `<div class="sub">Partner of edge #${per.with} (set the pressure jump there).</div>` :
+        `<div class="field"><label for="pw">Partner edge (same length, parallel)</label><select id="pw"><option value="">— choose —</option>${others.map((x) => `<option value="${x.id}" ${+per.with === x.id ? "selected" : ""}>#${x.id} ${describeEnt(x)}</option>`).join("")}</select></div>` +
+        sliderU("pdp", "Pressure drop Δp from this edge to its partner", per.dp || 0, "pressure", U.nd() ? -10 : -1e4, U.nd() ? 10 : 1e4, "drives a periodic flow; 0 = none");
+    }
+    const fdesc = { wall: "No-slip: u = 0", moving: "Wall moving with (Ux, Uy)", rotating: "u = ω × (x − c): a spinning cylinder, shaft or belt", inlet: "Velocity −U·f(s)·n into the domain", flowrate: "Volume flow per unit depth; the speed follows from the edge length", pressure: "Traction −p₀ n: pressure inlet or outlet (gauge)", outlet: "Do-nothing outflow: μ∂u/∂n − p n = 0", slip: "Symmetry plane: u·n = 0, no shear", periodic: "u, v, T repeat on the partner edge (translational periodicity)" }[bc.flow];
     let heatIn = "";
-    if (bc.heat === "temperature") heatIn = sliderU("hv0", "Temperature T", bc.heatVal[0], "temperature", U.nd() ? 0 : 250, U.nd() ? 1 : 450);
+    if (bc.heat === "temperature") heatIn = chipRow("tmode", [["val", "Value"], ["expr", "Expression"]], bc.texpr ? "expr" : "val") + (bc.texpr != null ? `<div class="field" style="margin-top:8px"><label for="tx">T(x, y, s) in K (SI: x, y in m; s = 0…1 along the edge)</label><input id="tx" type="text" value="${(bc.texpr || "").replace(/"/g, "&quot;")}" placeholder="e.g. 300 + 50*s" spellcheck="false" autocapitalize="off"></div>` : sliderU("hv0", "Temperature T", bc.heatVal[0], "temperature", U.nd() ? 0 : 250, U.nd() ? 1 : 450));
     if (bc.heat === "flux") heatIn = sliderU("hv0", "Heat flux into the domain q″", bc.heatVal[0], "heatflux", U.nd() ? -10 : -1e5, U.nd() ? 10 : 1e5);
-    if (bc.heat === "convection") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div>`;
+    if (bc.heat === "convection") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div>${bc.corr ? `<div class="sub">From ${bc.corr.name}: Nu = ${fU(bc.corr.Nu, "ratio", 4)}</div>` : ""}<button class="btn block" id="bCorr" style="margin-top:6px">h from a correlation…</button>`;
+    if (bc.heat === "radiation") heatIn = `<div class="row">${inpU("hv0", "Emissivity ε", bc.heatVal[0], "ratio", "0…1, grey surface")}${inpU("hv1", "Surroundings T_sur", bc.heatVal[1], "temperature")}</div><div class="sub">q″ = εσ(T⁴ − T_sur⁴) leaves the surface (absolute temperatures).</div>`;
+    if (bc.heat === "convrad") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞ = T_sur", bc.heatVal[1], "temperature")}${inpU("hv2", "Emissivity ε", bc.heatVal[2] == null ? 0.9 : bc.heatVal[2], "ratio")}</div>`;
     const pq = (i) => /°$/.test(e.paramNames()[i]) ? "angle" : "length";
     const geom = es.length === 1 ? `<h3>Geometry (exact values)</h3><div class="row" style="flex-wrap:wrap">${e.params().map((v, i) => `<div style="flex:1 1 30%">${inpU("g" + i, e.paramNames()[i].replace("°", ""), v, pq(i))}</div>`).join("")}</div><button class="btn block" id="bGeom">Apply geometry</button>` : "";
     // pieces of this edge that lie between two areas (interfaces) instead of on the outer boundary
@@ -910,11 +925,33 @@
       ${geom}
       <div class="btnrow"><button class="btn danger" id="bDel">Delete</button><button class="btn primary" id="bDone">Done</button></div>`, (root) => {
       const apply = (fn, geomChange) => { snapshot(); for (const x of st.sel) fn(x); changed(geomChange === true); bcSheet(); };
-      root.querySelectorAll("[data-flow]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flow = b.dataset.flow; if (b.dataset.flow === "moving" && !x.bc.flowVal[0] && !x.bc.flowVal[1]) x.bc.flowVal = [1, 0]; if (b.dataset.flow === "inlet" && !x.bc.flowVal[0]) x.bc.flowVal = [1, 0]; }, false));
-      root.querySelectorAll("[data-heat]").forEach((b) => b.onclick = () => apply((x) => { x.bc.heat = b.dataset.heat; }, false));
+      const Tdef = U.nd() ? 0 : (+st.sk.physics.Tref || 293.15);
+      root.querySelectorAll("[data-flow]").forEach((b) => b.onclick = () => apply((x) => {
+        const f = b.dataset.flow, was = x.bc.flow; x.bc.flow = f;
+        if (f === "moving" && !x.bc.flowVal[0] && !x.bc.flowVal[1]) x.bc.flowVal = [1, 0];
+        if (f === "inlet" && !x.bc.flowVal[0]) x.bc.flowVal = [1, 0];
+        if (f !== was && ["rotating", "flowrate", "pressure"].includes(f)) x.bc.flowVal = f === "rotating" ? [U.nd() ? 1 : 10, 0, 0] : f === "flowrate" ? [U.nd() ? 1 : 1e-3, 0] : [0, 0];
+        if (f === "periodic" && !x.bc.per) x.bc.per = { with: null, dp: 0 };
+        if (was === "periodic" && f !== "periodic" && x.bc.per) { const pB = st.sk.byId(+x.bc.per.with); if (pB && pB.bc.per && +pB.bc.per.with === x.id) { pB.bc.flow = "wall"; pB.bc.per = null; } x.bc.per = null; }
+      }, false));
+      root.querySelectorAll("[data-heat]").forEach((b) => b.onclick = () => apply((x) => {
+        const h = b.dataset.heat; if (h !== x.bc.heat) { if (h === "radiation") x.bc.heatVal = [0.9, Tdef]; if (h === "convrad") x.bc.heatVal = [10, Tdef, 0.9]; if (h === "convection") x.bc.heatVal = [10, Tdef]; if (h === "temperature") x.bc.heatVal = [Tdef, 0]; }
+        x.bc.heat = h; x.bc.corr = null;
+      }, false));
+      root.querySelectorAll("[data-tmode]").forEach((b) => b.onclick = () => apply((x) => { x.bc.texpr = b.dataset.tmode === "expr" ? (x.bc.texpr || `${+x.bc.heatVal[0] || 0}`) : null; }, false));
+      const exprIn = (id, key, label) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { try { FS.compileExpr(el.value); } catch (err) { return toast(`${label}: ${err.message}`, true, 5000); } snapshot(); for (const x of st.sel) x.bc[key] = el.value.trim(); changed(false); toast(`${label} set`); }; };
+      exprIn("fx", "expr", "Inlet profile"); exprIn("tx", "texpr", "Temperature profile");
+      const pw = root.querySelector("#pw"); if (pw) pw.onchange = () => {
+        const B = st.sk.byId(+pw.value); if (!B) return; snapshot();
+        e.bc.per = Object.assign({}, e.bc.per, { with: B.id, partner: false }); B.bc.flow = "periodic"; B.bc.per = { with: e.id, partner: true };
+        changed(false); toast(`Edge #${e.id} ↔ #${B.id} periodic`); bcSheet();
+      };
+      const pdp = root.querySelector("#pdp"); if (pdp) pdp.onchange = () => { const v = numU(pdp.value, "pressure"); if (v == null) return; snapshot(); e.bc.per = Object.assign({}, e.bc.per, { dp: v }); changed(false); };
+      const bco = root.querySelector("#bCorr"); if (bco) bco.onclick = () => corrSheet(e);
       root.querySelectorAll("[data-prof]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flowVal = [x.bc.flowVal[0], +b.dataset.prof]; }, false));
       const bind = (id, q, fn) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v != null) { snapshot(); for (const x of st.sel) fn(x, v); changed(false); } }; };
-      bind("fv0", "velocity", (x, v) => { x.bc.flowVal[0] = v; }); bind("fv1", "velocity", (x, v) => { x.bc.flowVal[1] = v; });
+      const fq = { rotating: "angvel", flowrate: "flowline", pressure: "pressure" }[bc.flow] || "velocity";
+      bind("fv0", fq, (x, v) => { x.bc.flowVal[0] = v; }); bind("fv1", bc.flow === "rotating" ? "length" : "velocity", (x, v) => { x.bc.flowVal[1] = v; }); bind("fv2", "length", (x, v) => { x.bc.flowVal[2] = v; });
       root.querySelectorAll("[data-ifc]").forEach((b) => b.onclick = () => { snapshot(); for (const x of st.sel) st.sk.ifaces[x.id] = b.dataset.ifc; changed(false); bcSheet(); });
       const vm = root.querySelector("#vm"), va = root.querySelector("#va");
       const setPolar = () => { const m = numU(vm.value, "velocity"), a = num(va.value); if (m == null || a == null) return; snapshot(); for (const x of st.sel) x.bc.flowVal = [m * Math.cos(a * D2R), m * Math.sin(a * D2R)]; changed(false); };
@@ -922,8 +959,8 @@
       root.querySelectorAll("[data-vmode]").forEach((b) => b.onclick = () => { st.vecMode = b.dataset.vmode; bcSheet(); });
       root.querySelectorAll("[data-idir]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flowVal[2] = b.dataset.idir === "a" ? Math.round(Math.atan2(-edgeNormal(x)[1], -edgeNormal(x)[0]) * R2D) : null; }, false));
       bind("ia", "angle", (x, v) => { x.bc.flowVal[2] = v; });
-      const hq = { temperature: "temperature", flux: "heatflux", convection: "htc" }[bc.heat] || "temperature";
-      bind("hv0", hq, (x, v) => (x.bc.heatVal = [v, x.bc.heatVal[1]])); bind("hv1", "temperature", (x, v) => (x.bc.heatVal = [x.bc.heatVal[0], v]));
+      const hq = { temperature: "temperature", flux: "heatflux", convection: "htc", radiation: "ratio", convrad: "htc" }[bc.heat] || "temperature";
+      bind("hv0", hq, (x, v) => { x.bc.heatVal[0] = v; }); bind("hv1", "temperature", (x, v) => { x.bc.heatVal[1] = v; }); bind("hv2", "ratio", (x, v) => { x.bc.heatVal[2] = v; });
       const eh = root.querySelector("#eh");
       eh.onchange = () => { const v = numU(eh.value, "length"); snapshot(); for (const x of st.sel) x.h = v != null && v > 0 ? v : null; changed(true); };
       const bg = root.querySelector("#bGeom");
@@ -1778,13 +1815,40 @@
     });
   }
 
+  // h from textbook correlations for the edge (sets a convection condition)
+  function corrSheet(e) {
+    const C = st.corr = Object.assign({ id: "plate", mat: "air", U: 1, dT: 20, L: e.kind === "circle" ? 2 * e.r : e.length(), Tinf: +e.bc.heatVal[1] || +st.sk.physics.Tref || 293.15 }, st.corr || {});
+    const cor = FS.CORRELATIONS.find((c) => c.id === C.id), fluids = FS.MATERIALS.filter((m) => m.kind === "fluid");
+    let r = null, err = ""; try { r = FS.correlationH(C.id, FS.matById(C.mat), C.Tinf + (cor.needs === "dT" ? C.dT / 2 : 0), st.sk.physics.pref, C.U, C.dT, C.L, st.sk.physics.g); } catch (x) { err = x.message; }
+    openSheet(`<h2>h from a correlation</h2><div class="sub">Average heat transfer coefficient h = Nu·k/L for this edge (Incropera, ch. 7 and 9), fluid properties at the film temperature.</div>
+      <h3>Configuration</h3>${chipRow("co", FS.CORRELATIONS.map((c) => [c.id, c.name]), C.id)}
+      <div class="field"><label for="cf">Fluid</label><select id="cf">${fluids.map((m) => `<option value="${m.id}" ${m.id === C.mat ? "selected" : ""}>${m.name}</option>`).join("")}</select></div>
+      <div class="row">${cor.needs === "U" ? inpU("cu", "Free-stream speed U∞", C.U, "velocity") : inpU("cd", "Surface − fluid ΔT", C.dT, "dtemp")}${inpU("cl", e.kind === "circle" || C.id.includes("cyl") ? "Diameter D" : "Length L", C.L, "length")}${inpU("ct", "Fluid T∞", C.Tinf, "temperature")}</div>
+      ${r ? `<table class="kv">${r.Re != null ? `<tr><td>Reynolds Re</td><td>${fU(r.Re, "ratio", 4)}</td></tr>` : ""}${r.Ra != null ? `<tr><td>Rayleigh Ra</td><td>${fU(r.Ra, "ratio", 4)}</td></tr>` : ""}<tr><td>Prandtl Pr</td><td>${fU(r.Pr, "ratio", 3)}</td></tr><tr><td>Nusselt Nu</td><td>${fU(r.Nu, "ratio", 4)}</td></tr><tr><td><b>h</b></td><td><b>${fU(r.h, "htc", 4)}</b></td></tr></table><div class="sub">${r.note}</div>` : `<p class="sub">${err}</p>`}
+      <div class="btnrow"><button class="btn" id="bBack">Back</button><button class="btn primary" id="bUse" ${r ? "" : "disabled"}>Use this h</button></div>`, (root) => {
+      const upd = (k, q) => (ev) => { const v = q ? numU(ev.target.value, q) : ev.target.value; if (v == null || v === "") return; C[k] = v; corrSheet(e); };
+      root.querySelectorAll("[data-co]").forEach((b) => b.onclick = () => { C.id = b.dataset.co; corrSheet(e); });
+      root.querySelector("#cf").onchange = upd("mat");
+      for (const [id, k, q] of [["cu", "U", "velocity"], ["cd", "dT", "dtemp"], ["cl", "L", "length"], ["ct", "Tinf", "temperature"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = upd(k, q); }
+      root.querySelector("#bBack").onclick = bcSheet;
+      root.querySelector("#bUse").onclick = () => { snapshot(); for (const x of st.sel) { x.bc.heat = "convection"; x.bc.heatVal = [+r.h.toPrecision(5), C.Tinf]; x.bc.corr = { name: cor.name, Nu: r.Nu }; } changed(false); toast(`h = ${fU(r.h, "htc")}`); bcSheet(); };
+    });
+  }
+  function setAreaPorous(fi, porous) {
+    const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
+    snapshot();
+    if (f.assigned < 0) st.sk.regions.push({ seed: f.pt.slice(), mat: FS.matCopy(f.mat), q: +f.q || 0 });
+    const R2 = FS.regions(st.sk); st.sk.regions[R2.faces[fi].assigned >= 0 ? R2.faces[fi].assigned : st.sk.regions.length - 1].porous = porous;
+    changed(false);
+  }
+
   // ---------------------------------------------------------- areas & materials
   const MY_MATS = () => LS.get("fsm.mats", []);
   function setAreaMaterial(fi, mat, q) {
     const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
     snapshot();
     const entry = { seed: f.pt.slice(), mat: FS.matCopy(mat), q: q == null ? (+f.q || 0) : q };
-    if (f.assigned >= 0) { entry.seed = st.sk.regions[f.assigned].seed; st.sk.regions[f.assigned] = entry; } else st.sk.regions.push(entry);
+    if (f.assigned >= 0) { entry.seed = st.sk.regions[f.assigned].seed; if (st.sk.regions[f.assigned].porous && mat.kind === "fluid") entry.porous = st.sk.regions[f.assigned].porous; st.sk.regions[f.assigned] = entry; } else st.sk.regions.push(entry);
     changed(false); st.mesh && (st.mesh.regions = FS.regions(st.sk));
   }
   function matPropsRows(m) {
@@ -1802,10 +1866,14 @@
     openSheet(`<h2>Area ${fi + 1}: ${m.name}</h2><div class="sub">${m.kind === "void" ? "Empty: cut out of the model" : (fluidish ? "Fluid: flow + heat" : "Solid: heat conduction only")} · ${fU(Math.abs(f.area), "area")}${(m.fn || m.gas) && !(st.sk.units.system === "nd") ? ` · properties at ${fU(st.sk.physics.Tref, "temperature")}${m.gas || m.fn === "air" ? `, ${fU(st.sk.physics.pref || 101325, "pressure")}` : ""}` : ""}</div>
       <table class="kv">${matPropsRows(m)}</table>${src ? `<div class="sub" style="margin-top:6px">Source: ${src}</div>` : ""}
       ${m.kind === "void" ? "" : `<h3>Heat generated in this area</h3>${sliderU("aq", "Volumetric heat source q‴", f.q || 0, "volheat", 0, st.sk.units.system === "nd" ? 10 : 1e7, "0 = none; e.g. a chip or a resistor")}`}
+      ${fluidish ? (() => { const por = f.assigned >= 0 && st.sk.regions[f.assigned] ? st.sk.regions[f.assigned].porous : null; return `<h3>Porous zone (Darcy–Forchheimer)</h3><label class="switch">Packed bed, foam, filter or fin array as a porous medium<input type="checkbox" id="apo" ${por ? "checked" : ""}></label>${por ? `<div class="row">${inpU("aK", "Permeability K", por.K, "area")}${inpU("aC", "Forchheimer C_F", por.CF || 0, "ratio", "≈ 0.55 for packed beds")}</div><div class="sub">Momentum sink −(μ/K)u − (C_F ρ/√K)|u|u.</div>` : ""}`; })() : ""}
       <div class="btnrow"><button class="btn" id="bVoid">Make empty (cut out)</button><button class="btn" id="bCustom">Edit / custom</button></div>
       <div class="btnrow"><button class="btn" id="bDone">Done</button><button class="btn primary" id="bPick">Change material</button></div>`, (root) => {
       const aq = root.querySelector("#aq"); if (aq) aq.onchange = () => { const v = numU(aq.value, "volheat"); if (v == null) return; setAreaMaterial(fi, m, v); regionSheet(fi); };
       root.querySelector("#bPick").onclick = () => matPicker(fi);
+      const apo = root.querySelector("#apo"); if (apo) apo.onchange = () => { setAreaPorous(fi, apo.checked ? { K: U.nd() ? 0.01 : 1e-8, CF: 0.55 } : null); regionSheet(fi); };
+      const porIn = (id, key, q) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v == null || v < 0) return; const cur = Object.assign({}, st.sk.regions[FS.regions(st.sk).faces[fi].assigned].porous); cur[key] = v; setAreaPorous(fi, cur); }; };
+      porIn("aK", "K", "area"); porIn("aC", "CF", "ratio");
       root.querySelector("#bCustom").onclick = () => customMatSheet(fi, m);
       root.querySelector("#bVoid").onclick = () => { setAreaMaterial(fi, FS.matById("void")); regionSheet(fi); };
       root.querySelector("#bDone").onclick = () => { st.selFace = null; closeSheet(); render(); };
