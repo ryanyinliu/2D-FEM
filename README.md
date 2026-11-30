@@ -51,6 +51,7 @@ The ☰ menu has examples, named saves (browser storage), JSON import/export and
 **Entering points, vectors and interpolating results:**
 - **Type XY** places a point as *x, y*, polar *r, θ*, length & angle, Δx/Δy, or *between two points* (fraction t).
 - **Vectors:** moving-wall velocity as components or magnitude & direction; inlet flow normal to the edge or at an angle θ; gravity by direction vector or angle.
+- **Arrows & Display:** velocity (or heat-flux −κ∇T) arrows whose length, thickness and opacity grow with magnitude. **Display** sets arrow density, size, length mode and colour, plus the colour map, bands, isolines and range. The whole domain stays drawn while you pan or zoom.
 - **Results:** **Probe XY** interpolates all fields at typed coordinates. **Line** samples a field along A→B, with a plot, statistics, the flow rate ∫u·n ds and a CSV copy.
 
 The GUI files (`static/js/{geometry,examples,render,app}.js`, `static/css/app.css`) are shared verbatim with the Android app (`fluidsim2d-android/www`). Run `python3 tools/sync_gui.py ../fluidsim2d-android` to update them. Only `static/remote.js` differs: it connects the GUI to this Python solver and adds transient analysis.

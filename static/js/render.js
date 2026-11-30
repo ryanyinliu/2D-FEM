@@ -10,6 +10,27 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     viridis: [[68, 1, 84], [72, 40, 120], [62, 74, 137], [49, 104, 142], [38, 130, 142], [31, 158, 137], [53, 183, 121], [110, 206, 88], [181, 222, 43], [253, 231, 37]],
     inferno: [[0, 0, 4], [31, 12, 72], [85, 15, 109], [136, 34, 106], [186, 54, 85], [227, 89, 51], [249, 140, 10], [249, 201, 50], [252, 255, 164]],
     coolwarm: [[59, 76, 192], [98, 130, 234], [141, 176, 254], [184, 208, 249], [221, 221, 221], [245, 196, 173], [244, 154, 123], [222, 96, 77], [180, 4, 38]],
+    turbo: [[48, 18, 59], [70, 98, 216], [54, 170, 249], [26, 228, 182], [114, 254, 94], [200, 239, 52], [250, 186, 57], [246, 107, 25], [202, 42, 4], [122, 4, 3]],
+    gray: [[12, 12, 12], [245, 245, 245]],
+  };
+  FS.CMAPS = Object.keys(CM);
+  /* 256-entry LUT, optionally quantised into n colour bands */
+  FS.lutBanded = function (name, bands) {
+    const L = FS.lut(name);
+    if (!(bands > 1)) return L;
+    const out = new Uint8ClampedArray(256 * 3);
+    for (let i = 0; i < 256; i++) { const k = Math.min(255, Math.round((Math.floor(i * bands / 256) + 0.5) * 256 / bands)); for (let j = 0; j < 3; j++) out[3 * i + j] = L[3 * k + j]; }
+    return out;
+  };
+  /* colour range of a field: auto (data), symmetric about 0, or custom [lo, hi] */
+  FS.fieldRange = function (s, name, mode, custom) {
+    const f = s.field(name); let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < f.length; i++) { if (f[i] < lo) lo = f[i]; if (f[i] > hi) hi = f[i]; }
+    const sym = mode === "sym" || (mode !== "auto" && mode !== "custom" && FS.FIELD_INFO[name].sym);
+    if (sym) { const a = Math.max(Math.abs(lo), Math.abs(hi)); lo = -a; hi = a; }
+    if (mode === "custom" && custom && isFinite(custom[0]) && isFinite(custom[1]) && custom[1] > custom[0]) { lo = custom[0]; hi = custom[1]; }
+    if (hi - lo < 1e-30) hi = lo + 1;
+    return [lo, hi];
   };
   FS.lut = function (name) {
     const c = CM[name], out = new Uint8ClampedArray(256 * 3);
@@ -145,16 +166,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
 
   /* software raster of a P2 nodal field (4 linear sub-triangles / element) */
-  FS.rasterField = function (v, s, name, range) {
+  FS.rasterField = function (v, s, name, opt) {
+    opt = Array.isArray(opt) ? { range: opt } : (opt || {});
     const m = s.m, f = s.field(name), info = FS.FIELD_INFO[name];
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < f.length; i++) { if (f[i] < lo) lo = f[i]; if (f[i] > hi) hi = f[i]; }
-    if (info.sym) { const a = Math.max(Math.abs(lo), Math.abs(hi)); lo = -a; hi = a; }
-    if (range) { lo = range[0]; hi = range[1]; }
-    if (hi - lo < 1e-30) { hi = lo + 1; }
+    const [lo, hi] = opt.range || FS.fieldRange(s, name);
     const dpr = v.dpr, W = Math.max(1, Math.round(v.W * dpr)), H = Math.max(1, Math.round(v.H * dpr));
     const img = new ImageData(W, H), buf = new Uint32Array(img.data.buffer);
-    const lut = FS.lut(info.cmap), lut32 = new Uint32Array(256);
+    const lut = FS.lutBanded(opt.cmap || info.cmap, opt.bands), lut32 = new Uint32Array(256);
     for (let i = 0; i < 256; i++) lut32[i] = (255 << 24) | (lut[3 * i + 2] << 16) | (lut[3 * i + 1] << 8) | lut[3 * i];
     const X = m.X, sc = 255 / (hi - lo);
     const SUB = [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]];
@@ -194,13 +212,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const okey = (x, y) => Math.floor((x - x0) / oc) * 100003 + Math.floor((y - y0) / oc);
     const uv = (x, y) => { const l = s.locate(x, y); if (!l) return null; const [e, xi, eta] = l; const [N] = FS.p2(xi, eta); let u = 0, w = 0; for (let i = 0; i < 6; i++) { const n = m.conn[6 * e + i]; u += N[i] * s.U[s.ou + n]; w += N[i] * s.U[s.ov + n]; } return [u, w]; };
     let vmax = 0; for (let i = 0; i < m.n2; i++) vmax = Math.max(vmax, Math.hypot(s.U[s.ou + i], s.U[s.ov + i]));
+    const SLOW = 0.03;   // below 3 % of the peak speed a streamline's direction is noise: arrows show it instead
     if (vmax === 0) return [];
     const lines = [];
     const trace = (sx, sy, dir) => {
       const pts = []; let x = sx, y = sy; const local = new Set();
       for (let k = 0; k < 600; k++) {
         const a = uv(x, y); if (!a) break;
-        const sp = Math.hypot(a[0], a[1]); if (sp < 1e-6 * vmax) break;
+        const sp = Math.hypot(a[0], a[1]); if (sp < SLOW * vmax) break;   // stop in near-stagnant flow
         const h = d * 0.2;
         const xm = x + dir * 0.5 * h * a[0] / sp, ym = y + dir * 0.5 * h * a[1] / sp;
         const b = uv(xm, ym); if (!b) break;
@@ -214,6 +233,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     };
     for (let gy = y0 + d / 2; gy < y1; gy += d) for (let gx = x0 + d / 2; gx < x1; gx += d) {
       if (occ.has(okey(gx, gy)) || !s.locate(gx, gy)) continue;
+      { const a0 = uv(gx, gy); if (!a0 || Math.hypot(a0[0], a0[1]) < SLOW * vmax) continue; }
       const [f, lf] = trace(gx, gy, 1), [b, lb] = trace(gx, gy, -1);
       const line = b.reverse().concat([[gx, gy]], f);
       if (line.length < 6) continue;
@@ -221,6 +241,83 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       lines.push(line);
     }
     return lines;
+  };
+
+  /* ---------------------------------------------------------------- vector arrows
+     kind "vel": velocity u;  kind "heat": conductive heat flux q = -kappa grad T (central
+     differences of the interpolated temperature).  Arrows sit on a screen-space grid (spacing px);
+     length, thickness and opacity grow with |vector| / max, so slow regions show small faint arrows. */
+  FS.vectorAt = function (s, kind, x, y, eps) {
+    if (!s.locate(x, y)) return null;
+    if (kind === "heat") {
+      const T = (a, b) => s.evaluate(a, b, "T"), k = (s.ph && s.ph.kappa) || (s.sk && s.sk.physics.kappa) || 1;
+      let gx, gy;
+      const tx1 = T(x + eps, y), tx0 = T(x - eps, y), ty1 = T(x, y + eps), ty0 = T(x, y - eps), t0 = T(x, y);
+      gx = isFinite(tx1) && isFinite(tx0) ? (tx1 - tx0) / (2 * eps) : isFinite(tx1) ? (tx1 - t0) / eps : (t0 - tx0) / eps;
+      gy = isFinite(ty1) && isFinite(ty0) ? (ty1 - ty0) / (2 * eps) : isFinite(ty1) ? (ty1 - t0) / eps : (t0 - ty0) / eps;
+      return isFinite(gx) && isFinite(gy) ? [-k * gx, -k * gy] : null;
+    }
+    return [s.evaluate(x, y, "u"), s.evaluate(x, y, "v")];
+  };
+  FS.vectorMax = function (s, kind) {     // robust peak over the whole domain (98th percentile), cached
+    s._vmax = s._vmax || {};
+    const key = kind + ":" + (s.frame || 0);
+    if (s._vmax[key]) return s._vmax[key];
+    const m = s.m; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < m.nv; i++) { x0 = Math.min(x0, m.X[2 * i]); x1 = Math.max(x1, m.X[2 * i]); y0 = Math.min(y0, m.X[2 * i + 1]); y1 = Math.max(y1, m.X[2 * i + 1]); }
+    const n = 90, eps = 1e-3 * Math.hypot(x1 - x0, y1 - y0), mags = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const v = FS.vectorAt(s, kind, x0 + (i + 0.5) * (x1 - x0) / n, y0 + (j + 0.5) * (y1 - y0) / n, eps);
+      if (v) mags.push(Math.hypot(v[0], v[1]));
+    }
+    mags.sort((a, b) => a - b);
+    return (s._vmax[key] = mags.length ? Math.max(mags[Math.floor(0.98 * (mags.length - 1))], 1e-30) : 1);
+  };
+  FS.drawArrows = function (ctx, v, s, opt) {
+    const kind = opt.kind || "vel", sp = opt.spacing || 36, sc = opt.scale || 1, vmax = FS.vectorMax(s, kind);
+    const eps = 0.15 * sp / v.s, dark = opt.color === "dark";
+    const fg = dark ? "20,28,36" : "255,255,255", halo = dark ? "255,255,255" : "0,0,0";
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    const ox = ((v.sx(0) % sp) + sp) % sp, oy = ((v.sy(0) % sp) + sp) % sp;   // grid fixed to the world while panning
+    for (let py = oy - sp / 2; py < v.H + sp; py += sp) for (let px = ox - sp / 2; px < v.W + sp; px += sp) {
+      const wx = v.wx(px), wy = v.wy(py), a = FS.vectorAt(s, kind, wx, wy, eps);
+      if (!a) continue;
+      const mag = Math.hypot(a[0], a[1]); if (!(mag > 0.004 * vmax)) continue;
+      const r = Math.min(1.25, mag / vmax);
+      const L = (opt.mode === "equal" ? 0.78 : 0.18 + 0.72 * Math.min(1, r)) * sp * sc;
+      const w = (0.7 + 2.3 * Math.min(1, r)) * Math.sqrt(sc), alpha = opt.mode === "equal" ? 0.85 : 0.35 + 0.65 * Math.min(1, r);
+      const ux = a[0] / mag, uy = -a[1] / mag, hl = Math.min(L * 0.42, 4 + 3.2 * w);
+      const x0 = px - ux * L / 2, y0 = py - uy * L / 2, x1 = px + ux * L / 2, y1 = py + uy * L / 2;
+      const bx = x1 - ux * hl * 0.8, by = y1 - uy * hl * 0.8, nx = -uy, ny = ux, hw = hl * 0.55;
+      for (const [col, extra, al] of [[halo, 2.2, alpha * 0.45], [fg, 0, alpha]]) {
+        ctx.strokeStyle = `rgba(${col},${al})`; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = w + extra;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(bx, by); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(bx + nx * hw, by + ny * hw); ctx.lineTo(bx - nx * hw, by - ny * hw); ctx.closePath();
+        if (extra) ctx.stroke(); ctx.fill();
+      }
+    }
+  };
+  /* contour lines by marching over the 4 linear sub-triangles of each element (world segments) */
+  FS.isolines = function (s, name, lo, hi, n) {
+    const m = s.m, f = s.field(name), X = m.X, out = [];
+    const SUB = [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]];
+    for (let l = 1; l <= n; l++) {
+      const c = lo + (hi - lo) * l / (n + 1);
+      for (let e = 0; e < m.nt; e++) for (const sub of SUB) {
+        const id = sub.map((k) => m.conn[6 * e + k]), pts = [];
+        for (let i = 0; i < 3; i++) {
+          const a = id[i], b = id[(i + 1) % 3], fa = f[a] - c, fb = f[b] - c;
+          if ((fa < 0) !== (fb < 0)) { const t = fa / (fa - fb); pts.push(X[2 * a] + t * (X[2 * b] - X[2 * a]), X[2 * a + 1] + t * (X[2 * b + 1] - X[2 * a + 1])); }
+        }
+        if (pts.length === 4) out.push(pts);
+      }
+    }
+    return out;
+  };
+  FS.drawIsolines = function (ctx, v, segs, color) {
+    ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath();
+    for (const p of segs) { ctx.moveTo(v.sx(p[0]), v.sy(p[1])); ctx.lineTo(v.sx(p[2]), v.sy(p[3])); }
+    ctx.stroke();
   };
 
   FS.drawStreamlines = function (ctx, v, lines, color) {

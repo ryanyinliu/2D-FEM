@@ -92,7 +92,7 @@ const OUT = __dirname + '/shots';
   await page.waitForFunction(() => window.__app.st.solver && window.__app.st.tab === 'results', null, { timeout: 300000 });
   await page.waitForTimeout(1500);
   // 7 results
-  await shot('29_results', [await box(act('field:speed')), await box(act('field:T')), await box(act('lines'))]);
+  await shot('29_results', [await box(act('field:speed')), await box(act('field:T')), await box(act('arrows')), await box(act('display'))]);
   await page.click(act('field:T')); await page.waitForTimeout(500);
   const pr = await pt(1.1, 0.5); await page.mouse.click(pr.at[0], pr.at[1]); await page.waitForTimeout(400);
   await shot('30_probe', [pr, await box('#probe')]);

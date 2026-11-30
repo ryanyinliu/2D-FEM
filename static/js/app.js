@@ -27,6 +27,8 @@
     prev: '<path d="M18 5 8 12l10 7z" fill="currentColor"/><path d="M6 5v14"/>',
     next: '<path d="M6 5l10 7-10 7z" fill="currentColor"/><path d="M18 5v14"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',
+    arrows: '<path d="M3 7h11M11 4l3 3-3 3M3 17h15M15 14l3 3-3 3M3 12h6M7 10l2 2-2 2"/>',
+    sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
   const DRAW_TOOLS = ["line", "rect", "circle", "carc", "arc3"];
@@ -44,11 +46,15 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } },
   };
+  // results display settings, kept between sessions
+  const DISP0 = { overlay: "arrows", arrowKind: "vel", spacing: 36, scale: 1, mode: "length", arrowColor: "auto", cmap: {}, bands: 0, iso: 0, range: {} };
+  st.disp = Object.assign({}, DISP0, LS.get("fsm.disp", {}));
+  const saveDisp = () => LS.set("fsm.disp", st.disp);
   function autosave() { LS.set("fsm.current", st.sk.toJSON()); }
   function snapshot() { st.undo.push(JSON.stringify(st.sk.toJSON())); if (st.undo.length > 60) st.undo.shift(); st.redo = []; }
   function changed(geom) {
     if (geom !== false) { st.mesh = null; }
-    st.solver = null; st.raster = null; st.lines = null; st.diag = null;
+    st.solver = null; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = null;
     autosave(); render();
   }
   function undo() {
@@ -105,36 +111,69 @@
     if (st.placing) drawLoupe();
   }
 
+  const dispCmap = () => { const c = st.disp.cmap[st.field]; return c && c !== "auto" ? c : FS.FIELD_INFO[st.field].cmap; };
+  function dispOpts(s) {
+    const r = st.disp.range[st.field] || { mode: "auto" };
+    const mode = r.mode === "auto" ? (FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode;
+    return { cmap: dispCmap(), bands: st.disp.bands, range: FS.fieldRange(s, st.field, mode, [r.lo, r.hi]) };
+  }
+  const darkMap = (c) => c !== "coolwarm" && c !== "gray";
+  // low-resolution raster of the WHOLE domain: drawn underneath while you pan/zoom so nothing goes blank
+  function fullRaster(s, opts, key) {
+    const m = s.m; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < m.nv; i++) { x0 = Math.min(x0, m.X[2 * i]); x1 = Math.max(x1, m.X[2 * i]); y0 = Math.min(y0, m.X[2 * i + 1]); y1 = Math.max(y1, m.X[2 * i + 1]); }
+    const vf = new FS.View(), sc = 720 / Math.max(x1 - x0, y1 - y0, 1e-12);
+    vf.s = sc; vf.dpr = 1; vf.W = Math.ceil((x1 - x0) * sc) + 6; vf.H = Math.ceil((y1 - y0) * sc) + 6; vf.cx = (x0 + x1) / 2; vf.cy = (y0 + y1) / 2;
+    const R = FS.rasterField(vf, s, st.field, opts), c = document.createElement("canvas");
+    c.width = R.W; c.height = R.H; c.getContext("2d").putImageData(R.img, 0, 0);
+    return { key, canvas: c, v: vf };
+  }
+  function blit(r) {
+    const k = V.s / r.v.s;
+    ctx.drawImage(r.canvas, V.sx(r.v.wx(0)), V.sy(r.v.wy(0)), r.v.W * k, r.v.H * k);
+  }
   function drawResults() {
     const s = st.solver, f = st.field;
     if ((f === "T" && !s.heat) || (f !== "T" && !s.flow)) { st.field = s.flow ? "speed" : "T"; buildToolbar(); }
-    const key = V.key() + st.field;
+    const opts = dispOpts(s), skey = st.field + "|" + JSON.stringify(opts) + "|" + (s.frame || 0), key = V.key() + skey;
+    if (!st.rasterFull || st.rasterFull.key !== skey) st.rasterFull = fullRaster(s, opts, skey);
+    ctx.imageSmoothingEnabled = true;
     if (st.raster && st.raster.key !== key) {
-      // draw transformed cached raster while the user moves; refresh when idle
-      const r = st.raster, k = V.s / r.v.s;
-      const ox = V.sx(r.v.wx(0)), oy = V.sy(r.v.wy(0));
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(r.canvas, ox, oy, r.v.W * k, r.v.H * k);
+      // moving: whole domain (coarse) underneath, the last sharp image on top; sharpen when idle
+      blit(st.rasterFull);
+      if (st.raster.skey === skey) blit(st.raster);
       clearTimeout(st.rasterTimer);
       st.rasterTimer = setTimeout(() => { st.raster = null; render(); }, 140);
     } else {
       if (!st.raster) {
-        const R = FS.rasterField(V, s, st.field);
+        const R = FS.rasterField(V, s, st.field, opts);
         const c = document.createElement("canvas"); c.width = R.W; c.height = R.H;
         c.getContext("2d").putImageData(R.img, 0, 0);
-        st.raster = { key, canvas: c, lo: R.lo, hi: R.hi, v: Object.assign(new FS.View(), V) };
+        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, v: Object.assign(new FS.View(), V) };
         drawColorbar();
       }
       ctx.drawImage(st.raster.canvas, 0, 0, V.W, V.H);
     }
-    if (st.showLines && s.flow) {
+    const light = darkMap(opts.cmap);
+    if (st.disp.iso > 0) {
+      const ik = skey + "|" + st.disp.iso;
+      if (!st.iso || st.iso.key !== ik) st.iso = { key: ik, segs: FS.isolines(s, st.field, opts.range[0], opts.range[1], st.disp.iso) };
+      FS.drawIsolines(ctx, V, st.iso.segs, light ? "rgba(255,255,255,.55)" : "rgba(20,30,40,.55)");
+    }
+    const ov = st.disp.overlay;
+    if ((ov === "lines" || ov === "both") && s.flow) {
       if (!st.lines) st.lines = FS.streamlines(s, 26);
-      FS.drawStreamlines(ctx, V, st.lines, st.field === "T" || st.field === "speed" ? "rgba(255,255,255,.8)" : "rgba(20,30,40,.55)");
+      FS.drawStreamlines(ctx, V, st.lines, light ? "rgba(255,255,255,.75)" : "rgba(20,30,40,.55)");
+    }
+    if (ov === "arrows" || ov === "both") {
+      const kind = (st.disp.arrowKind === "heat" && s.heat) || !s.flow ? "heat" : "vel";
+      const col = st.disp.arrowColor === "auto" ? (light ? "light" : "dark") : st.disp.arrowColor;
+      FS.drawArrows(ctx, V, s, { kind, spacing: st.disp.spacing, scale: st.disp.scale, mode: st.disp.mode, color: col });
     }
   }
 
   function drawColorbar() {
-    const info = FS.FIELD_INFO[st.field], lut = FS.lut(info.cmap), c = $("cbcv"), vert = landscape();
+    const info = FS.FIELD_INFO[st.field], lut = FS.lutBanded(dispCmap(), st.disp.bands), c = $("cbcv"), vert = landscape();
     c.width = vert ? 10 : 256; c.height = vert ? 256 : 10;
     const g = c.getContext("2d"), im = g.createImageData(c.width, c.height);
     for (let k = 0; k < 256; k++) for (let j = 0; j < 10; j++) {
@@ -275,7 +314,7 @@
         h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", T: "temp." }[f]}</span></button>`;
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") +
-        (s && s.flow ? btn("lines", "lines", "Streams", st.showLines) : "") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
+        (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("display", "sliders", "Display") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
       if (s && s.nframes > 1) h += '<div class="sep"></div>' + btn("fprev", "prev", "Back") + btn("fplay", st.playing ? "pause" : "play", st.playing ? "Pause" : "Play", st.playing) + btn("fnext", "next", "Step");
     }
     tb.innerHTML = h;
@@ -303,7 +342,8 @@
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet,
+      probexy: probeSheet, lineprobe: lineSheet, display: displaySheet,
+      arrows() { st.disp.overlay = st.disp.overlay === "none" ? (st.disp.lastOverlay || "arrows") : (st.disp.lastOverlay = st.disp.overlay, "none"); saveDisp(); buildToolbar(); render(); },
       fprev() { stopPlay(); showFrame(st.solver.frame - 1); }, fnext() { stopPlay(); showFrame(st.solver.frame + 1); },
       fplay() { if (st.playing) { stopPlay(); buildToolbar(); return; } st.playing = true; buildToolbar(); playLoop(); },
     })[a]();
@@ -313,7 +353,7 @@
   async function showFrame(k) {
     const s = st.solver; if (!s || !(s.nframes > 1)) return;
     k = ((k % s.nframes) + s.nframes) % s.nframes;
-    await s.loadFrame(k); st.raster = null; st.lines = null; st.diag = s.diagnostics(); render();
+    await s.loadFrame(k); st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics(); render();
   }
   function stopPlay() { st.playing = false; }
   async function playLoop() {
@@ -742,6 +782,38 @@
       const c = root.querySelector("#lplot"); if (c && res) plotLine(c, res);
     });
   }
+  function displaySheet() {
+    const s = st.solver; if (!s) return toast("Solve first", true);
+    const D = st.disp, f = st.field, info = FS.FIELD_INFO[f], r = D.range[f] || { mode: "auto" };
+    const chips = (grp, opts, cur) => `<div class="chips">${opts.map(([k, l]) => `<button class="chip ${String(k) === String(cur) ? "on" : ""}" data-${grp}="${k}">${l}</button>`).join("")}</div>`;
+    const kinds = [["vel", "Velocity u"]].concat(s.heat ? [["heat", "Heat flux −κ∇T"]] : []);
+    const kindNow = (D.arrowKind === "heat" && s.heat) || !s.flow ? "heat" : "vel";
+    const [lo, hi] = dispOpts(s).range;
+    openSheet(`<h2>Display</h2><div class="sub">Arrows and colours for the results view. Settings are remembered.</div>
+      <h3>Overlay</h3>${chips("ov", (s.flow ? [["arrows", "Arrows"], ["lines", "Streamlines"], ["both", "Both"]] : [["arrows", "Arrows"]]).concat([["none", "None"]]), D.overlay)}
+      <h3>Arrows show</h3>${chips("ak", s.flow ? kinds : [["heat", "Heat flux −κ∇T"]], kindNow)}
+      <div class="sub">Length, thickness and opacity grow with the magnitude; slow regions get small, faint arrows.</div>
+      <h3>Arrow density</h3>${chips("sp", [[56, "Sparse"], [40, "Medium"], [30, "Dense"], [22, "Very dense"]], D.spacing)}
+      <h3>Arrow size</h3>${chips("sc", [[0.7, "Small"], [1, "Medium"], [1.4, "Large"], [1.9, "Extra large"]], D.scale)}
+      <h3>Arrow length</h3>${chips("am", [["length", "∝ magnitude"], ["equal", "Equal (direction only)"]], D.mode)}
+      <h3>Arrow colour</h3>${chips("ac", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], D.arrowColor)}
+      <h3>Colour gradient · ${info.label}</h3>${chips("cm", [["auto", "Default"]].concat(FS.CMAPS.map((c) => [c, c[0].toUpperCase() + c.slice(1)])), D.cmap[f] || "auto")}
+      <h3>Colour bands</h3>${chips("bd", [[0, "Smooth"], [8, "8"], [12, "12"], [16, "16"], [24, "24"]], D.bands)}
+      <h3>${f === "T" ? "Isotherms" : "Contour lines"}</h3>${chips("is", [[0, "Off"], [6, "6"], [10, "10"], [16, "16"]], D.iso)}
+      <h3>Range</h3>${chips("rg", [["auto", "Auto"], ["sym", "Symmetric ±"], ["custom", "Custom"]], r.mode)}
+      ${r.mode === "custom" ? `<div class="row">${inp("rlo", "Min", lo)}${inp("rhi", "Max", hi)}</div>` : `<div class="sub">Now ${fmtN(lo)} … ${fmtN(hi)}</div>`}
+      <div class="btnrow"><button class="btn" id="bReset">Reset</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      const set = (fn, redraw) => { fn(); saveDisp(); st.raster = null; st.rasterFull = null; st.iso = null; buildToolbar(); render(); displaySheet(); };
+      const on = (grp, fn) => root.querySelectorAll(`[data-${grp}]`).forEach((b) => b.onclick = () => set(() => fn(b.dataset[grp])));
+      on("ov", (v) => { D.overlay = v; }); on("ak", (v) => { D.arrowKind = v; }); on("sp", (v) => { D.spacing = +v; });
+      on("sc", (v) => { D.scale = +v; }); on("am", (v) => { D.mode = v; }); on("ac", (v) => { D.arrowColor = v; });
+      on("cm", (v) => { D.cmap[f] = v; }); on("bd", (v) => { D.bands = +v; }); on("is", (v) => { D.iso = +v; });
+      on("rg", (v) => { D.range[f] = Object.assign({}, D.range[f], { mode: v, lo: lo, hi: hi }); });
+      for (const id of ["rlo", "rhi"]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const a = num(root.querySelector("#rlo").value), b = num(root.querySelector("#rhi").value); if (a == null || b == null || !(b > a)) return toast("Max must be larger than min", true); set(() => { D.range[f] = { mode: "custom", lo: a, hi: b }; }); }; }
+      root.querySelector("#bReset").onclick = () => set(() => { st.disp = Object.assign({}, DISP0, { cmap: {}, range: {} }); });
+      root.querySelector("#bOk").onclick = closeSheet;
+    });
+  }
   function copyText(t) {
     const done = () => toast("Copied to clipboard");
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => fallback());
@@ -931,7 +1003,7 @@
       blog(`${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
       if (s.ndof > 60000) blog("Large problem — this may take a while on a phone.");
       await s.solve();
-      st.solver = s; st.raster = null; st.lines = null; st.diag = s.diagnostics();
+      st.solver = s; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics();
       busy(false);
       st.field = s.flow ? (s.heat && st.sk.physics.showField === "T" ? "T" : "speed") : "T";
       setTab("results"); fit();
