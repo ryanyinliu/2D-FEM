@@ -51,6 +51,7 @@ The ☰ menu has examples, named saves (browser storage), JSON import/export and
 **Entering points, vectors and interpolating results:**
 - **Type XY** places a point as *x, y*, polar *r, θ*, length & angle, Δx/Δy, or *between two points* (fraction t).
 - **Vectors:** moving-wall velocity as components or magnitude & direction; inlet flow normal to the edge or at an angle θ; gravity by direction vector or angle.
+- **Colours & pictures:** vivid colour maps with Vibrance, a dark or light background, and render quality. **Picture** saves PNGs at Screen, 1080p, 1440p, 4K or 8K resolution.
 - **Arrows & Display:** velocity (or heat-flux −κ∇T) arrows whose length, thickness and opacity grow with magnitude. **Display** sets arrow density, size, length mode and colour, plus the colour map, bands, isolines and range. The whole domain stays drawn while you pan or zoom.
 - **Results:** **Probe XY** interpolates all fields at typed coordinates. **Line** samples a field along A→B, with a plot, statistics, the flow rate ∫u·n ds and a CSV copy.
 

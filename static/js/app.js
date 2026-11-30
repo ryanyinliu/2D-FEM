@@ -28,6 +28,7 @@
     next: '<path d="M6 5l10 7-10 7z" fill="currentColor"/><path d="M18 5v14"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',
     arrows: '<path d="M3 7h11M11 4l3 3-3 3M3 17h15M15 14l3 3-3 3M3 12h6M7 10l2 2-2 2"/>',
+    camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
@@ -47,7 +48,11 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } },
   };
   // results display settings, kept between sessions
-  const DISP0 = { overlay: "arrows", arrowKind: "vel", spacing: 36, scale: 1, mode: "length", arrowColor: "auto", cmap: {}, bands: 0, iso: 0, range: {} };
+  const DISP0 = { overlay: "arrows", arrowKind: "vel", spacing: 30, scale: 1, mode: "length", arrowColor: "auto", cmap: {}, bands: 0, iso: 0, range: {},
+    vibrance: 1, background: "dark", quality: "high", picRes: "1080", picAspect: "screen", picBar: true, picTitle: true };
+  const BG = { dark: "#0b1220", light: "#ffffff" };
+  const QUALITY = { draft: 0.5, standard: 1, high: 0, max: -1 };   // 0 = device pixels, -1 = 1.5 x device (supersampled)
+  const qualityDpr = () => { const q = QUALITY[st.disp.quality]; const d = window.devicePixelRatio || 1; return q > 0 ? q : q === 0 ? d : Math.min(4, d * 1.5); };
   st.disp = Object.assign({}, DISP0, LS.get("fsm.disp", {}));
   const saveDisp = () => LS.set("fsm.disp", st.disp);
   function autosave() { LS.set("fsm.current", st.sk.toJSON()); }
@@ -98,12 +103,12 @@
     if (!(V.W >= 2 && V.H >= 2)) return;          // stage not laid out yet (e.g. during rotation / keyboard)
     const dpr = V.dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, V.W, V.H);
     const res = st.tab === "results" && st.solver;
+    ctx.fillStyle = res ? BG[st.disp.background] : "#fff"; ctx.fillRect(0, 0, V.W, V.H);
     if (!res) FS.drawGrid(ctx, V, gridStep());
     if (res) drawResults();
     if ((st.tab === "solve" || (res && st.showMesh)) && st.mesh) FS.drawMesh(ctx, V, st.mesh, st.tab === "solve");
-    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, labels: st.tab === "bc" || st.tab === "solve", thin: !!res });
+    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, labels: st.tab === "bc" || st.tab === "solve", thin: !!res, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
     drawPreview();
     if (res && st.line) drawLineProbe();
     if (st.probe && res) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(V.sx(st.probe[0]), V.sy(st.probe[1]), 7, 0, 7); ctx.stroke(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke(); }
@@ -115,9 +120,9 @@
   function dispOpts(s) {
     const r = st.disp.range[st.field] || { mode: "auto" };
     const mode = r.mode === "auto" ? (FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode;
-    return { cmap: dispCmap(), bands: st.disp.bands, range: FS.fieldRange(s, st.field, mode, [r.lo, r.hi]) };
+    return { cmap: dispCmap(), bands: st.disp.bands, vibrance: st.disp.vibrance, range: FS.fieldRange(s, st.field, mode, [r.lo, r.hi]) };
   }
-  const darkMap = (c) => c !== "coolwarm" && c !== "gray";
+  const darkMap = (c) => !["coolwarm", "gray", "spectral"].includes(c);
   // low-resolution raster of the WHOLE domain: drawn underneath while you pan/zoom so nothing goes blank
   function fullRaster(s, opts, key) {
     const m = s.m; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -135,7 +140,7 @@
   function drawResults() {
     const s = st.solver, f = st.field;
     if ((f === "T" && !s.heat) || (f !== "T" && !s.flow)) { st.field = s.flow ? "speed" : "T"; buildToolbar(); }
-    const opts = dispOpts(s), skey = st.field + "|" + JSON.stringify(opts) + "|" + (s.frame || 0), key = V.key() + skey;
+    const opts = dispOpts(s), skey = st.field + "|" + JSON.stringify(opts) + "|" + (s.frame || 0) + "|" + st.disp.quality, key = V.key() + skey;
     if (!st.rasterFull || st.rasterFull.key !== skey) st.rasterFull = fullRaster(s, opts, skey);
     ctx.imageSmoothingEnabled = true;
     if (st.raster && st.raster.key !== key) {
@@ -146,7 +151,8 @@
       st.rasterTimer = setTimeout(() => { st.raster = null; render(); }, 140);
     } else {
       if (!st.raster) {
-        const R = FS.rasterField(V, s, st.field, opts);
+        const vq = Object.assign(new FS.View(), V); vq.dpr = qualityDpr();      // render-quality setting
+        const R = FS.rasterField(vq, s, st.field, opts);
         const c = document.createElement("canvas"); c.width = R.W; c.height = R.H;
         c.getContext("2d").putImageData(R.img, 0, 0);
         st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, v: Object.assign(new FS.View(), V) };
@@ -173,7 +179,7 @@
   }
 
   function drawColorbar() {
-    const info = FS.FIELD_INFO[st.field], lut = FS.lutBanded(dispCmap(), st.disp.bands), c = $("cbcv"), vert = landscape();
+    const info = FS.FIELD_INFO[st.field], lut = FS.lutBanded(dispCmap(), st.disp.bands, st.disp.vibrance), c = $("cbcv"), vert = landscape();
     c.width = vert ? 10 : 256; c.height = vert ? 256 : 10;
     const g = c.getContext("2d"), im = g.createImageData(c.width, c.height);
     for (let k = 0; k < 256; k++) for (let j = 0; j < 10; j++) {
@@ -280,6 +286,7 @@
     $("btnArcDir").textContent = "Direction: " + (st.arcCCW ? "↺ CCW" : "↻ CW");
     $("colorbar").classList.toggle("hidden", !(st.tab === "results" && st.solver));
     stage.classList.toggle("results-on", !!(st.tab === "results" && st.solver));
+    stage.classList.toggle("dark-bg", !!(st.tab === "results" && st.solver && st.disp.background === "dark"));
     if (!(st.tab === "results" && st.probe)) $("probe").classList.add("hidden");
   }
   function hintText() {
@@ -314,7 +321,7 @@
         h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", T: "temp." }[f]}</span></button>`;
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") +
-        (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("display", "sliders", "Display") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
+        (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
       if (s && s.nframes > 1) h += '<div class="sep"></div>' + btn("fprev", "prev", "Back") + btn("fplay", st.playing ? "pause" : "play", st.playing ? "Pause" : "Play", st.playing) + btn("fnext", "next", "Step");
     }
     tb.innerHTML = h;
@@ -342,7 +349,7 @@
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet, display: displaySheet,
+      probexy: probeSheet, lineprobe: lineSheet, display: displaySheet, photo: photoSheet,
       arrows() { st.disp.overlay = st.disp.overlay === "none" ? (st.disp.lastOverlay || "arrows") : (st.disp.lastOverlay = st.disp.overlay, "none"); saveDisp(); buildToolbar(); render(); },
       fprev() { stopPlay(); showFrame(st.solver.frame - 1); }, fnext() { stopPlay(); showFrame(st.solver.frame + 1); },
       fplay() { if (st.playing) { stopPlay(); buildToolbar(); return; } st.playing = true; buildToolbar(); playLoop(); },
@@ -793,11 +800,14 @@
       <h3>Overlay</h3>${chips("ov", (s.flow ? [["arrows", "Arrows"], ["lines", "Streamlines"], ["both", "Both"]] : [["arrows", "Arrows"]]).concat([["none", "None"]]), D.overlay)}
       <h3>Arrows show</h3>${chips("ak", s.flow ? kinds : [["heat", "Heat flux −κ∇T"]], kindNow)}
       <div class="sub">Length, thickness and opacity grow with the magnitude; slow regions get small, faint arrows.</div>
-      <h3>Arrow density</h3>${chips("sp", [[56, "Sparse"], [40, "Medium"], [30, "Dense"], [22, "Very dense"]], D.spacing)}
+      <h3>Arrow density</h3>${chips("sp", [[56, "Sparse"], [40, "Medium"], [30, "Dense"], [22, "Very dense"], [16, "Max"]], D.spacing)}
       <h3>Arrow size</h3>${chips("sc", [[0.7, "Small"], [1, "Medium"], [1.4, "Large"], [1.9, "Extra large"]], D.scale)}
       <h3>Arrow length</h3>${chips("am", [["length", "∝ magnitude"], ["equal", "Equal (direction only)"]], D.mode)}
       <h3>Arrow colour</h3>${chips("ac", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], D.arrowColor)}
       <h3>Colour gradient · ${info.label}</h3>${chips("cm", [["auto", "Default"]].concat(FS.CMAPS.map((c) => [c, c[0].toUpperCase() + c.slice(1)])), D.cmap[f] || "auto")}
+      <h3>Vibrance</h3>${chips("vb", [[0, "Natural"], [1, "Vivid"], [2, "Neon"]], D.vibrance)}
+      <h3>Background</h3>${chips("bg", [["dark", "Dark"], ["light", "Light"]], D.background)}
+      <h3>Render quality</h3>${chips("q", [["draft", "Draft (fast)"], ["standard", "Standard"], ["high", "High (screen)"], ["max", "Max (smoothest)"]], D.quality)}
       <h3>Colour bands</h3>${chips("bd", [[0, "Smooth"], [8, "8"], [12, "12"], [16, "16"], [24, "24"]], D.bands)}
       <h3>${f === "T" ? "Isotherms" : "Contour lines"}</h3>${chips("is", [[0, "Off"], [6, "6"], [10, "10"], [16, "16"]], D.iso)}
       <h3>Range</h3>${chips("rg", [["auto", "Auto"], ["sym", "Symmetric ±"], ["custom", "Custom"]], r.mode)}
@@ -807,13 +817,99 @@
       const on = (grp, fn) => root.querySelectorAll(`[data-${grp}]`).forEach((b) => b.onclick = () => set(() => fn(b.dataset[grp])));
       on("ov", (v) => { D.overlay = v; }); on("ak", (v) => { D.arrowKind = v; }); on("sp", (v) => { D.spacing = +v; });
       on("sc", (v) => { D.scale = +v; }); on("am", (v) => { D.mode = v; }); on("ac", (v) => { D.arrowColor = v; });
-      on("cm", (v) => { D.cmap[f] = v; }); on("bd", (v) => { D.bands = +v; }); on("is", (v) => { D.iso = +v; });
+      on("cm", (v) => { D.cmap[f] = v; }); on("vb", (v) => { D.vibrance = +v; }); on("bg", (v) => { D.background = v; }); on("q", (v) => { D.quality = v; }); on("bd", (v) => { D.bands = +v; }); on("is", (v) => { D.iso = +v; });
       on("rg", (v) => { D.range[f] = Object.assign({}, D.range[f], { mode: v, lo: lo, hi: hi }); });
       for (const id of ["rlo", "rhi"]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const a = num(root.querySelector("#rlo").value), b = num(root.querySelector("#rhi").value); if (a == null || b == null || !(b > a)) return toast("Max must be larger than min", true); set(() => { D.range[f] = { mode: "custom", lo: a, hi: b }; }); }; }
       root.querySelector("#bReset").onclick = () => set(() => { st.disp = Object.assign({}, DISP0, { cmap: {}, range: {} }); });
       root.querySelector("#bOk").onclick = closeSheet;
     });
   }
+  // ---------------------------------------------------------- picture export
+  const PIC_RES = { screen: 0, "1080": 1080, "1440": 1440, "2160": 2160, "4320": 4320 };
+  function pictureSize() {
+    const D = st.disp, dpr = window.devicePixelRatio || 1;
+    if (D.picRes === "screen") return [Math.round(V.W * dpr), Math.round(V.H * dpr)];
+    const short = PIC_RES[D.picRes], asp = D.picAspect;
+    const ratio = asp === "landscape" ? 16 / 9 : asp === "portrait" ? 9 / 16 : asp === "square" ? 1 : V.W / V.H;
+    return ratio >= 1 ? [Math.round(short * ratio), short] : [short, Math.round(short / ratio)];
+  }
+  function renderPicture(W, H) {
+    const s = st.solver, D = st.disp, opts = dispOpts(s), k = Math.min(W, H) / Math.min(V.W, V.H);
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d"), info = FS.FIELD_INFO[st.field], light = darkMap(opts.cmap);
+    const top = D.picTitle ? Math.round(0.075 * Math.min(W, H)) : Math.round(0.02 * Math.min(W, H)), bot = D.picBar ? Math.round(0.11 * Math.min(W, H)) : Math.round(0.02 * Math.min(W, H));
+    const vv = new FS.View(); vv.W = W; vv.H = H; vv.dpr = 1;
+    const [lo, hi] = st.sk.bbox(); vv.fit(lo, hi, 0.04, top, bot);
+    g.fillStyle = BG[D.background]; g.fillRect(0, 0, W, H);
+    const R = FS.rasterField(vv, s, st.field, opts), tmp = document.createElement("canvas");
+    tmp.width = R.W; tmp.height = R.H; tmp.getContext("2d").putImageData(R.img, 0, 0); g.drawImage(tmp, 0, 0);
+    if (D.iso > 0) FS.drawIsolines(g, vv, FS.isolines(s, st.field, opts.range[0], opts.range[1], D.iso), light ? "rgba(255,255,255,.55)" : "rgba(20,30,40,.55)", k);
+    if ((D.overlay === "lines" || D.overlay === "both") && s.flow) FS.drawStreamlines(g, vv, st.lines || (st.lines = FS.streamlines(s, 26)), light ? "rgba(255,255,255,.75)" : "rgba(20,30,40,.55)", k);
+    if (D.overlay === "arrows" || D.overlay === "both") {
+      const kind = (D.arrowKind === "heat" && s.heat) || !s.flow ? "heat" : "vel";
+      FS.drawArrows(g, vv, s, { kind, spacing: D.spacing * k, scale: D.scale, mode: D.mode, color: D.arrowColor === "auto" ? (light ? "light" : "dark") : D.arrowColor, px: k });
+    }
+    FS.drawSketch(g, vv, st.sk, { thin: true, px: k, outline: D.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    const ink = D.background === "dark" ? "#e8eef5" : "#1a2330", fs = Math.round(0.03 * Math.min(W, H));
+    if (D.picTitle) {
+      g.fillStyle = ink; g.font = `700 ${Math.round(fs * 1.25)}px system-ui, sans-serif`; g.textBaseline = "middle";
+      const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", T: "Temperature T" }[st.field];
+      g.fillText(`${name}${s.nframes > 1 ? `  ·  t = ${fmtN(s.t)}` : ""}`, fs, top / 2);
+      g.font = `400 ${Math.round(fs * 0.75)}px system-ui, sans-serif`; g.textAlign = "right"; g.globalAlpha = 0.7;
+      g.fillText("FluidSim 2D", W - fs, top / 2); g.globalAlpha = 1; g.textAlign = "left";
+    }
+    if (D.picBar) {
+      // bar across the bottom; min / field name / max underneath (never clipped)
+      const lut = FS.lutBanded(opts.cmap, D.bands, D.vibrance), x0 = fs * 1.5, x1 = W - fs * 1.5, y = H - bot + fs * 0.6, bh = Math.max(6, fs * 0.65);
+      for (let x = Math.floor(x0); x < x1; x++) { const i = Math.round((x - x0) / (x1 - x0) * 255); g.fillStyle = `rgb(${lut[3 * i]},${lut[3 * i + 1]},${lut[3 * i + 2]})`; g.fillRect(x, y, 1.5, bh); }
+      g.fillStyle = ink; g.textBaseline = "top"; const ty = y + bh + fs * 0.35;
+      g.font = `500 ${Math.round(fs * 0.8)}px ui-monospace, monospace`;
+      g.textAlign = "left"; g.fillText(fmtN(opts.range[0]), x0, ty);
+      g.textAlign = "right"; g.fillText(fmtN(opts.range[1]), x1, ty);
+      g.textAlign = "center"; g.font = `700 ${Math.round(fs * 0.85)}px system-ui, sans-serif`; g.fillText(info.label, (x0 + x1) / 2, ty); g.textAlign = "left";
+    }
+    return c;
+  }
+  async function exportPicture(c) {
+    const name = `FluidSim2D_${st.field}_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`;
+    const P = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins;
+    if (P && P.Filesystem && P.Share) {                       // Android: write to cache, then the share sheet (Save to device / Photos / Drive …)
+      const b64 = c.toDataURL("image/png").split(",")[1];
+      const w = await P.Filesystem.writeFile({ path: name, data: b64, directory: "CACHE" });
+      await P.Share.share({ title: "FluidSim 2D picture", files: [w.uri], dialogTitle: "Save or share the picture" });
+      return "shared";
+    }
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return "downloaded";
+  }
+  function photoSheet() {
+    const s = st.solver; if (!s) return toast("Solve first", true);
+    const D = st.disp, [W, H] = pictureSize(), mp = (W * H / 1e6).toFixed(1);
+    const chips = (grp, opts, cur) => `<div class="chips">${opts.map(([k, l]) => `<button class="chip ${String(k) === String(cur) ? "on" : ""}" data-${grp}="${k}">${l}</button>`).join("")}</div>`;
+    openSheet(`<h2>Save image</h2><div class="sub">Exports the current result with your Display settings (colours, arrows, contours).</div>
+      <h3>Resolution</h3>${chips("pr", [["screen", "Screen"], ["1080", "1080p"], ["1440", "1440p (2K)"], ["2160", "2160p (4K)"], ["4320", "4320p (8K)"]], D.picRes)}
+      ${D.picRes !== "screen" ? `<h3>Shape</h3>${chips("pa", [["screen", "Like the screen"], ["landscape", "16:9"], ["portrait", "9:16"], ["square", "Square"]], D.picAspect)}` : ""}
+      <div class="sub">Image: <b>${W} × ${H}</b> px (${mp} MP)${W * H > 20e6 ? " · large: may take a few seconds" : ""}</div>
+      <h3>Include</h3>
+      <label class="switch">Title (field name)<input type="checkbox" id="ptitle" ${D.picTitle ? "checked" : ""}></label>
+      <label class="switch">Colour bar with range<input type="checkbox" id="pbar" ${D.picBar ? "checked" : ""}></label>
+      <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSave">Save image</button></div>`, (root) => {
+      const set = (fn) => { fn(); saveDisp(); photoSheet(); };
+      root.querySelectorAll("[data-pr]").forEach((b) => b.onclick = () => set(() => { D.picRes = b.dataset.pr; }));
+      root.querySelectorAll("[data-pa]").forEach((b) => b.onclick = () => set(() => { D.picAspect = b.dataset.pa; }));
+      root.querySelector("#ptitle").onchange = (e) => { D.picTitle = e.target.checked; saveDisp(); };
+      root.querySelector("#pbar").onchange = (e) => { D.picBar = e.target.checked; saveDisp(); };
+      root.querySelector("#bClose").onclick = closeSheet;
+      root.querySelector("#bSave").onclick = async () => {
+        busy(true, `Rendering ${W} × ${H} image…`); await sleep(40);
+        try { const c = renderPicture(W, H); const how = await exportPicture(c); busy(false); closeSheet(); toast(how === "shared" ? "Choose where to save the picture" : "Image saved to Downloads"); }
+        catch (e) { busy(false); toast("Could not save the image: " + e.message, true, 5000); }
+      };
+    });
+  }
+
   function copyText(t) {
     const done = () => toast("Copied to clipboard");
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => fallback());

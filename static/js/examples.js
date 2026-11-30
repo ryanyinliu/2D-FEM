@@ -36,9 +36,53 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return { sk, sink, cyl };
   };
 
+  /* Showcase: electronics-cooling duct.  Cold air (T = 0) enters a horizontal channel, passes a
+     rounded chip package (T = 0.8), turns through a 90-degree bend (inner/outer radii 0.5/1.5 H),
+     flows past two capacitors (T = 0.6) and over a 5-fin heat sink (T = 1) on the riser wall, and
+     leaves at the top.  Air, Pr = 0.71, Re = U_mean H / nu = 100, laminar and steady.  The flow
+     separated behind the sink reattaches at y = 4.40, 1.2 H before the outlet (no backflow).
+     Validated in tests/validate.js against a 3x finer reference solution. */
+  FS.coolingDuct = function () {
+    const sk = new FS.Sketch(), L = (a, b) => sk.add(new FS.Line(a, b)), A = (c, r, a0, sw) => sk.add(new FS.Arc(c, r, a0, sw));
+    const hot = (e, T, h) => { e.bc.heat = "temperature"; e.bc.heatVal = [T, 0]; if (h) e.h = h; return e; };
+    const hf = 0.025, chip = [], sink = [], Ytop = 5.6;
+    L([-1, 0], [0, 0]);
+    chip.push(L([0, 0], [0, 0.09]), A([0.05, 0.09], 0.05, Math.PI, -Math.PI / 2), L([0.05, 0.14], [0.45, 0.14]),
+      A([0.45, 0.09], 0.05, Math.PI / 2, -Math.PI / 2), L([0.5, 0.09], [0.5, 0]));
+    L([0.5, 0], [1, 0]);
+    A([1, 1.5], 1.5, -Math.PI / 2, Math.PI / 2);                       // outer wall of the bend
+    const y0 = 2.4, nf = 5, pitch = 0.2, w = 0.06, tip = 2.42 - 0.2;
+    L([2.5, 1.5], [2.5, y0]);
+    sink.push(L([2.5, y0], [2.42, y0]));
+    let y = y0;
+    for (let i = 0; i < nf; i++) {
+      const yb = y0 + 0.05 + pitch * i;
+      sink.push(L([2.42, y], [2.42, yb]), L([2.42, yb], [tip, yb]), A([tip, yb + w / 2], w / 2, -Math.PI / 2, -Math.PI), L([tip, yb + w], [2.42, yb + w]));
+      y = yb + w;
+    }
+    const yt = y0 + 0.05 + pitch * nf;
+    sink.push(L([2.42, y], [2.42, yt]), L([2.42, yt], [2.5, yt]));
+    L([2.5, yt], [2.5, Ytop]);
+    L([2.5, Ytop], [1.5, Ytop]).bc.flow = "outlet";
+    L([1.5, Ytop], [1.5, 1.5]);
+    A([1, 1.5], 0.5, 0, -Math.PI / 2);                                 // inner wall of the bend
+    L([1, 1], [-1, 1]);
+    const inl = L([-1, 1], [-1, 0]); inl.bc.flow = "inlet"; inl.bc.flowVal = [1.5, 1]; hot(inl, 0);
+    const caps = [hot(sk.add(new FS.Circle([1.75, 1.95], 0.09)), 0.6, hf * 1.5), hot(sk.add(new FS.Circle([2.05, 2.25], 0.09)), 0.6, hf * 1.5)];
+    for (const e of chip) hot(e, 0.8, hf);
+    for (const e of sink) hot(e, 1, hf);
+    Object.assign(sk.physics, { nu: 0.01, kappa: 0.01 / 0.71, beta: 0, solveFlow: true, solveHeat: true, h: 0.1, showField: "T" });
+    return { sk, chip, sink, caps };
+  };
+
   FS.EXAMPLES = [
     {
-      name: "Heat-sink cooling (showcase)",
+      name: "Electronics cooling duct (showcase)",
+      about: "Air cools a chip, two capacitors and a finned heat sink through a curved duct (Re 100, Pr 0.71).",
+      make() { return FS.coolingDuct().sk; }
+    },
+    {
+      name: "Heat-sink duct (validated)",
       about: "Air flows up a duct past a hot resistor and a 5-fin heat sink (Re 100, Pr 0.71).",
       make() { return FS.heatSink().sk; }
     },

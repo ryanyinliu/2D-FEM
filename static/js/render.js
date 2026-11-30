@@ -11,12 +11,32 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     inferno: [[0, 0, 4], [31, 12, 72], [85, 15, 109], [136, 34, 106], [186, 54, 85], [227, 89, 51], [249, 140, 10], [249, 201, 50], [252, 255, 164]],
     coolwarm: [[59, 76, 192], [98, 130, 234], [141, 176, 254], [184, 208, 249], [221, 221, 221], [245, 196, 173], [244, 154, 123], [222, 96, 77], [180, 4, 38]],
     turbo: [[48, 18, 59], [70, 98, 216], [54, 170, 249], [26, 228, 182], [114, 254, 94], [200, 239, 52], [250, 186, 57], [246, 107, 25], [202, 42, 4], [122, 4, 3]],
+    plasma: [[13, 8, 135], [84, 2, 163], [139, 10, 165], [185, 50, 137], [219, 92, 104], [244, 136, 73], [254, 188, 43], [240, 249, 33]],
+    magma: [[0, 0, 4], [28, 16, 68], [79, 18, 123], [129, 37, 129], [181, 54, 122], [229, 80, 100], [251, 135, 97], [254, 194, 135], [252, 253, 191]],
+    spectral: [[94, 79, 162], [50, 136, 189], [102, 194, 165], [171, 221, 164], [230, 245, 152], [254, 224, 139], [253, 174, 97], [244, 109, 67], [213, 62, 79], [158, 1, 66]],
+    rainbow: [[110, 64, 170], [64, 92, 228], [26, 160, 240], [40, 210, 190], [80, 235, 110], [190, 240, 60], [255, 200, 40], [255, 120, 30], [230, 40, 40]],
+    neon: [[20, 4, 60], [90, 0, 180], [200, 0, 220], [255, 40, 140], [255, 120, 40], [255, 220, 0], [140, 255, 90], [0, 255, 220]],
     gray: [[12, 12, 12], [245, 245, 245]],
   };
   FS.CMAPS = Object.keys(CM);
   /* 256-entry LUT, optionally quantised into n colour bands */
-  FS.lutBanded = function (name, bands) {
-    const L = FS.lut(name);
+  /* vibrance: 0 natural, 1 vivid, 2 neon (saturation boost in HSL, slight midtone lift) */
+  function vivid(L, level) {
+    if (!level) return L;
+    const out = new Uint8ClampedArray(L.length), sat = level === 1 ? 1.35 : 1.75, lift = level === 1 ? 0.04 : 0.09;
+    for (let i = 0; i < L.length; i += 3) {
+      const r = L[i] / 255, g = L[i + 1] / 255, b = L[i + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      let l = (mx + mn) / 2, sv = mx === mn ? 0 : (l > 0.5 ? (mx - mn) / (2 - mx - mn) : (mx - mn) / (mx + mn)), h = 0;
+      if (mx !== mn) { const d = mx - mn; h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6; }
+      sv = Math.min(1, sv * sat); l = Math.min(1, l + lift * Math.sin(Math.PI * l));
+      const q = l < 0.5 ? l * (1 + sv) : l + sv - l * sv, pp = 2 * l - q;
+      const hue = (t) => { t = (t + 1) % 1; return t < 1 / 6 ? pp + (q - pp) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? pp + (q - pp) * (2 / 3 - t) * 6 : pp; };
+      out[i] = 255 * (sv ? hue(h + 1 / 3) : l); out[i + 1] = 255 * (sv ? hue(h) : l); out[i + 2] = 255 * (sv ? hue(h - 1 / 3) : l);
+    }
+    return out;
+  }
+  FS.lutBanded = function (name, bands, vibrance) {
+    const L = vivid(FS.lut(name), vibrance | 0);
     if (!(bands > 1)) return L;
     const out = new Uint8ClampedArray(256 * 3);
     for (let i = 0; i < 256; i++) { const k = Math.min(255, Math.round((Math.floor(i * bands / 256) + 0.5) * 256 / bands)); for (let j = 0; j < 3; j++) out[3 * i + j] = L[3 * k + j]; }
@@ -41,8 +61,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return out;
   };
   FS.FIELD_INFO = {
-    speed: { label: "|u|", cmap: "viridis" }, u: { label: "u", cmap: "coolwarm", sym: true }, v: { label: "v", cmap: "coolwarm", sym: true },
-    p: { label: "p", cmap: "coolwarm" }, T: { label: "T", cmap: "inferno" }, vort: { label: "ω", cmap: "coolwarm", sym: true },
+    speed: { label: "|u|", cmap: "plasma" }, u: { label: "u", cmap: "coolwarm", sym: true }, v: { label: "v", cmap: "coolwarm", sym: true },
+    p: { label: "p", cmap: "spectral" }, T: { label: "T", cmap: "turbo" }, vort: { label: "ω", cmap: "coolwarm", sym: true },
   };
 
   // ---------------------------------------------------------- view
@@ -106,7 +126,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     for (const e of sk.entities) {
       if (sel.includes(e)) { ctx.strokeStyle = "#ff9800"; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke(); }
-      ctx.strokeStyle = FS.FLOW_COLOR[e.bc.flow]; ctx.lineWidth = opt.thin ? 2 : 3; ctx.lineCap = "round";
+      ctx.strokeStyle = opt.outline || FS.FLOW_COLOR[e.bc.flow]; ctx.lineWidth = (opt.thin ? 2 : 3) * (opt.px || 1); ctx.lineCap = "round";
       ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
     }
     if (opt.thin) return drawLabels(ctx, v, sk, opt);   // results view: outlines only
@@ -172,7 +192,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const [lo, hi] = opt.range || FS.fieldRange(s, name);
     const dpr = v.dpr, W = Math.max(1, Math.round(v.W * dpr)), H = Math.max(1, Math.round(v.H * dpr));
     const img = new ImageData(W, H), buf = new Uint32Array(img.data.buffer);
-    const lut = FS.lutBanded(opt.cmap || info.cmap, opt.bands), lut32 = new Uint32Array(256);
+    const lut = FS.lutBanded(opt.cmap || info.cmap, opt.bands, opt.vibrance), lut32 = new Uint32Array(256);
     for (let i = 0; i < 256; i++) lut32[i] = (255 << 24) | (lut[3 * i + 2] << 16) | (lut[3 * i + 1] << 8) | lut[3 * i];
     const X = m.X, sc = 255 / (hi - lo);
     const SUB = [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]];
@@ -275,7 +295,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
   FS.drawArrows = function (ctx, v, s, opt) {
     const kind = opt.kind || "vel", sp = opt.spacing || 36, sc = opt.scale || 1, vmax = FS.vectorMax(s, kind);
-    const eps = 0.15 * sp / v.s, dark = opt.color === "dark";
+    const eps = 0.15 * sp / v.s, dark = opt.color === "dark", pf = opt.px || 1;   // pf: line-width factor for hi-res exports
     const fg = dark ? "20,28,36" : "255,255,255", halo = dark ? "255,255,255" : "0,0,0";
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     const ox = ((v.sx(0) % sp) + sp) % sp, oy = ((v.sy(0) % sp) + sp) % sp;   // grid fixed to the world while panning
@@ -285,12 +305,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const mag = Math.hypot(a[0], a[1]); if (!(mag > 0.004 * vmax)) continue;
       const r = Math.min(1.25, mag / vmax);
       const L = (opt.mode === "equal" ? 0.78 : 0.18 + 0.72 * Math.min(1, r)) * sp * sc;
-      const w = (0.7 + 2.3 * Math.min(1, r)) * Math.sqrt(sc), alpha = opt.mode === "equal" ? 0.85 : 0.35 + 0.65 * Math.min(1, r);
-      const ux = a[0] / mag, uy = -a[1] / mag, hl = Math.min(L * 0.42, 4 + 3.2 * w);
+      const w = (0.7 + 2.3 * Math.min(1, r)) * Math.sqrt(sc) * pf, alpha = opt.mode === "equal" ? 0.85 : 0.35 + 0.65 * Math.min(1, r);
+      const ux = a[0] / mag, uy = -a[1] / mag, hl = Math.min(L * 0.42, 4 * pf + 3.2 * w);
       const x0 = px - ux * L / 2, y0 = py - uy * L / 2, x1 = px + ux * L / 2, y1 = py + uy * L / 2;
       const bx = x1 - ux * hl * 0.8, by = y1 - uy * hl * 0.8, nx = -uy, ny = ux, hw = hl * 0.55;
       for (const [col, extra, al] of [[halo, 2.2, alpha * 0.45], [fg, 0, alpha]]) {
-        ctx.strokeStyle = `rgba(${col},${al})`; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = w + extra;
+        ctx.strokeStyle = `rgba(${col},${al})`; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = w + extra * pf;
         ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(bx, by); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(bx + nx * hw, by + ny * hw); ctx.lineTo(bx - nx * hw, by - ny * hw); ctx.closePath();
         if (extra) ctx.stroke(); ctx.fill();
@@ -314,14 +334,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     return out;
   };
-  FS.drawIsolines = function (ctx, v, segs, color) {
-    ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath();
+  FS.drawIsolines = function (ctx, v, segs, color, px) {
+    ctx.strokeStyle = color; ctx.lineWidth = px || 1; ctx.beginPath();
     for (const p of segs) { ctx.moveTo(v.sx(p[0]), v.sy(p[1])); ctx.lineTo(v.sx(p[2]), v.sy(p[3])); }
     ctx.stroke();
   };
 
-  FS.drawStreamlines = function (ctx, v, lines, color) {
-    ctx.strokeStyle = color || "rgba(255,255,255,.85)"; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 1.2;
+  FS.drawStreamlines = function (ctx, v, lines, color, px) {
+    px = px || 1;
+    ctx.strokeStyle = color || "rgba(255,255,255,.85)"; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 1.2 * px;
     for (const L of lines) {
       ctx.beginPath();
       L.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](v.sx(p[0]), v.sy(p[1])));
@@ -329,8 +350,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const k = L.length >> 1, a = L[k], b = L[Math.min(L.length - 1, k + 1)];
       const ang = Math.atan2(-(b[1] - a[1]), b[0] - a[0]), X = v.sx(b[0]), Y = v.sy(b[1]);
       ctx.beginPath(); ctx.moveTo(X, Y);
-      ctx.lineTo(X - 7 * Math.cos(ang - 0.45), Y - 7 * Math.sin(ang - 0.45));
-      ctx.lineTo(X - 7 * Math.cos(ang + 0.45), Y - 7 * Math.sin(ang + 0.45)); ctx.closePath(); ctx.fill();
+      ctx.lineTo(X - 7 * px * Math.cos(ang - 0.45), Y - 7 * px * Math.sin(ang - 0.45));
+      ctx.lineTo(X - 7 * px * Math.cos(ang + 0.45), Y - 7 * px * Math.sin(ang + 0.45)); ctx.closePath(); ctx.fill();
     }
   };
 })(FS);
