@@ -76,7 +76,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       pad = pad == null ? 0.08 : pad; top = top == null ? 44 : top; bottom = bottom == null ? 12 : bottom;
       const w = Math.max(hi[0] - lo[0], 1e-9), h = Math.max(hi[1] - lo[1], 1e-9);
       const Ha = Math.max(40, this.H - top - bottom);
-      this.s = Math.min(this.W / (w * (1 + 2 * pad)), Ha / (h * (1 + 2 * pad)));
+      // at least 28 px on each side: edges next to the screen border stay easy to tap (and clear of edge gestures)
+      this.s = Math.min(this.W / (w * (1 + 2 * pad)), Math.max(1e-9, this.W - 56) / w, Ha / (h * (1 + 2 * pad)));
       this.cx = (lo[0] + hi[0]) / 2;
       // centre of the free band [top, H-bottom] maps to the domain centre
       this.cy = (lo[1] + hi[1]) / 2 + ((top + (this.H - bottom)) / 2 - this.H / 2) / this.s;
