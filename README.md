@@ -74,11 +74,13 @@ The Python mesher (`fem2d/geometry.py`, `SizeField`) applies the same size field
 
 Keyboard shortcuts cover every tool; press **?** in the app for the list.
 
-**Function verification:** `docs/FluidSim2D-Verification.pdf` (built in the fluidsim2d-android repository). It checks every GUI function with a figure each, on both the phone app and this web version (run against `app.py`).
+**Function verification:** `docs/FluidSim2D-Verification.pdf` (built in the fluidsim2d-android repository). It checks every GUI function with a figure each, on both the phone app and this web version.
+
+**Engineering reference:** `docs/FluidSim2D-Engineering.pdf`: equations, discretisation, algorithms and diagrams.
 
 The GUI files (`static/js/{geometry,examples,render,app}.js`, `static/css/app.css`) are shared verbatim with the Android app (`fluidsim2d-android/www`). Run `python3 tools/sync_gui.py ../fluidsim2d-android` to update them. Only `static/remote.js` differs: it connects the GUI to this Python solver and adds transient analysis.
 
-The GUI's numerics run in the Python server. `static/remote.js` sends the sketch to `app.py`. `fem2d/compat.py` translates it, and fem2d meshes it with Triangle and solves the stabilised P1 FEM (`fem2d/case.py`).
+The GUI's default numerics run in the browser (the same P2–P1 engine as the Android app: areas, materials, conjugate heat transfer, all boundary conditions). Under Physics → Solver engine, a single-fluid non-dimensional model can instead run on the Python server, which adds transient analysis. `static/remote.js` sends the sketch to `app.py`. `fem2d/compat.py` translates it, and fem2d meshes it with Triangle and solves the stabilised P1 FEM (`fem2d/case.py`).
 
 ## Verification
 
