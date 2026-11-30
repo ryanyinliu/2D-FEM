@@ -50,12 +50,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     unit(q) {
       if (q === "count") return "";
       if (q === "angle") return "°";
+      if (q === "cputime") return "s";            // wall-clock time of a computation: always seconds
       if (this.nd()) return q === "ratio" ? "–" : ND;
       const o = this.state.over[q];
       if (o && C[q] && C[q][o]) return o;
       return SYSTEMS[this.state.system].u[q] || Object.keys(C[q] || { "": 0 })[0];
     },
-    conv(q) { if (this.nd() || q === "count") return [1, 0]; const c = (C[q] || {})[this.unit(q)] || [1]; return [c[0], c[1] || 0]; },
+    conv(q) { if (this.nd() || q === "count" || q === "cputime") return [1, 0]; const c = (C[q] || {})[this.unit(q)] || [1]; return [c[0], c[1] || 0]; },
     toDisp(v, q) { const [f, o] = this.conv(q); return (v - o) / f; },
     fromDisp(v, q) { const [f, o] = this.conv(q); return v * f + o; },
     // differences (e.g. a temperature range) convert without the offset

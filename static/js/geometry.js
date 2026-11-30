@@ -3,7 +3,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.3.0";
+  FS.VERSION = "1.4.0";
   FS.CAPS = FS.CAPS || { transient: false };   // a server-backed numerics layer may add transient runs
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "inlet", "outlet", "slip"];
