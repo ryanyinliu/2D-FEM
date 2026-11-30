@@ -124,19 +124,24 @@
     } else V.fit(lo, hi, 0.06, 44, res ? 60 : (st.tab === "sketch" ? 64 : 14));
     st.raster = null; render();
   }
-  const gridStep = () => st.snapGrid === "auto" ? FS.niceStep(20 / V.s) : +st.snapGrid;
+  const gridStep = () => st.snapGrid === "auto" ? U.fromDisp(FS.niceStep(U.toDisp(20 / V.s, "length")), "length") : +st.snapGrid;
 
   // -------------------------------------------------------------- render
   function render() {
     if (!(V.W >= 2 && V.H >= 2)) return;          // stage not laid out yet (e.g. during rotation / keyboard)
+    applyUnits();
     const dpr = V.dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const res = st.tab === "results" && st.solver;
     ctx.fillStyle = res ? BG[st.disp.background] : "#fff"; ctx.fillRect(0, 0, V.W, V.H);
     if (!res) FS.drawGrid(ctx, V, gridStep());
+    let Rg = null;
+    if (!res && st.showRegions !== false) { Rg = FS.drawRegions(ctx, V, st.sk, { selFace: st.selFace, labels: false }); st.internal = internalIds(Rg); }
     if (res) drawResults();
     if ((st.tab === "solve" || (res && st.showMesh)) && st.mesh) FS.drawMesh(ctx, V, st.mesh, st.tab === "solve");
-    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve", thin: !!res, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    const placed = [];
+    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    if (Rg && (st.tab !== "sketch" || st.tool === "select")) FS.drawRegionLabels(ctx, V, Rg, placed);
     drawPreview();
     if (st.tab === "solve") drawMeshControls();
     if (res && st.line) drawLineProbe();
@@ -216,9 +221,28 @@
       im.data[o] = lut[3 * k]; im.data[o + 1] = lut[3 * k + 1]; im.data[o + 2] = lut[3 * k + 2]; im.data[o + 3] = 255;
     }
     g.putImageData(im, 0, 0);
-    $("cbmin").textContent = fmtN(st.raster.lo); $("cbmax").textContent = fmtN(st.raster.hi); $("cbname").textContent = info.label;
+    $("cbmin").textContent = fF(st.raster.lo, st.field); $("cbmax").textContent = fF(st.raster.hi, st.field); $("cbname").textContent = info.label;
   }
   const fmtN = (x) => Math.abs(x) >= 1e4 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(2) : (+x.toPrecision(4)).toString();
+  // every number with a unit is shown through the unit system of the sketch (FS.U)
+  const U = FS.U;
+  const fU = (v, q, p) => U.fmt(+v, q, p);
+  const FIELD_Q = { speed: "velocity", u: "velocity", v: "velocity", p: "pressure", vort: "rate", T: "temperature" };
+  const fF = (v, f, p) => fU(v, FIELD_Q[f] || "ratio", p);
+  const pt2 = (p) => `(${fU(p[0], "length")}, ${fU(p[1], "length")})`;
+  function describeEnt(e) {
+    if (e.kind === "line") return `Line ${pt2(e.p0)} → ${pt2(e.p1)}, L = ${fU(e.length(), "length")}`;
+    if (e.kind === "arc") return `Arc centre ${pt2(e.c)}, r = ${fU(e.r, "length")}, sweep ${fU(e.sweep * R2D, "angle")}`;
+    return `Circle centre ${pt2(e.c)}, r = ${fU(e.r, "length")}`;
+  }
+  // entities that lie only between two areas (interfaces): they carry no boundary condition
+  function internalIds(R) {
+    const out = new Set(); if (!R) return out;
+    const bnd = new Set(); for (const p of R.pieces) if (p.role === "boundary") bnd.add(p.e.id);
+    for (const p of R.pieces) if (p.role !== "boundary" && p.role !== "none" && !bnd.has(p.e.id)) out.add(p.e.id);
+    return out;
+  }
+  function applyUnits() { if (st.sk) { FS.ensureModel(st.sk); U.set(st.sk.units); } }
 
   function drawLineProbe() {
     const L = st.line, ax = V.sx(L.a[0]), ay = V.sy(L.a[1]), bx = V.sx(L.b[0]), by = V.sy(L.b[1]);
@@ -324,10 +348,10 @@
       const step = { line: ["Tap the start point", "Tap the next point · tap the first point to close"], rect: ["Tap the first corner", "Tap the opposite corner"], circle: ["Tap the centre", "Tap a point on the circle"], carc: ["Tap the centre", "Tap the start point", "Tap the end point"], arc3: ["Tap the start point", "Tap the end point", "Tap a point on the arc"] }[st.tool];
       return step[Math.min(st.pts.length, step.length - 1)] + ". Hold & drag to aim with the magnifier.";
     }
-    if (st.tab === "bc") return st.multi ? "Multi-select: tap edges to add/remove, then edit." : "Tap an edge to set its flow & heat boundary conditions.";
+    if (st.tab === "bc") return st.multi ? "Multi-select: tap edges to add/remove, then edit." : "Tap an edge for its boundary conditions, or inside an area for its material.";
     if (st.tab === "solve" && st.meshPlace) return { circle: ["Tap the centre of the refinement circle", "Tap a point on its edge (radius)"], rect: ["Tap the first corner of the refinement rectangle", "Tap the opposite corner"], point: ["Tap the singular point (snaps to corners)"] }[st.meshPlace.kind][st.meshPlace.pts.length] + " · Esc / Cancel to stop";
     if (st.tab === "solve") return st.mesh ? `Mesh: ${st.mesh.nt} elements · ${cellText()}` : "Set Physics and Refine, then tap Solve (meshes automatically).";
-    if (st.tab === "results") return st.solver ? (st.solver.nframes > 1 ? `t = ${fmtN(st.solver.t)} (${st.solver.frame + 1}/${st.solver.nframes}) · ` : "") + "Tap to probe, or use Probe XY / Line." : "No results yet. Go to Solve.";
+    if (st.tab === "results") return st.solver ? (st.solver.nframes > 1 ? `t = ${fU(st.solver.t, "time")} (${st.solver.frame + 1}/${st.solver.nframes}) · ` : "") + "Tap to probe, or use Probe XY / Line." : "No results yet. Go to Solve.";
     return "";
   }
   function cellText() { const c = FS.classCounts(st.mesh); return `middle ${c.middle} · wall ${c.wall} · corner ${c.corner}`; }
@@ -431,8 +455,8 @@
     return { p, kind };
   }
 
-  function pick(px, py) {
-    let best = null, bd = 28;
+  function pick(px, py, rmax) {
+    let best = null, bd = rmax || 28;
     for (const e of st.sk.entities) {
       const n = e.curved() ? 96 : 1;
       let prev = e.point(0);
@@ -497,7 +521,7 @@
     cv.setPointerCapture(e.pointerId);
     const [x, y] = local(e); ptrs.set(e.pointerId, [x, y]);
     const mouse = e.pointerType === "mouse";
-    if (mouse && (e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown))) {   // pan with any mouse
+    if (mouse && (e.button === 1 || e.button === 2 || (e.button === 0 && (spaceDown || st.hand)))) {   // pan with any mouse
       G = { type: "pan", x0: x, y0: y, cx0: V.cx, cy0: V.cy, moved: false, button: e.button }; cv.style.cursor = "grabbing"; e.preventDefault(); return;
     }
     if (ptrs.size === 2) {
@@ -518,8 +542,8 @@
         else {
           const h = (boxMode() || (st.tab === "sketch")) ? pick(x, y) : null;
           if (h !== st.hover) { st.hover = h; render(); }
-          cv.style.cursor = h ? "pointer" : st.tab === "results" && st.solver ? "crosshair" : "default";
-          if (st.tab === "results" || st.tab === "solve" || st.tab === "bc" || st.tab === "sketch") { const c = $("coord"); c.textContent = `x ${fmtN(V.wx(x))}  y ${fmtN(V.wy(y))}`; c.classList.remove("hidden"); $("hint").classList.add("hidden"); }
+          cv.style.cursor = st.hand ? "grab" : h ? "pointer" : st.tab === "results" && st.solver ? "crosshair" : "default";
+          if (st.tab === "results" || st.tab === "solve" || st.tab === "bc" || st.tab === "sketch") { const c = $("coord"); c.textContent = `x ${fU(V.wx(x), "length")}  y ${fU(V.wy(y), "length")}`; c.classList.remove("hidden"); $("hint").classList.add("hidden"); }
         }
       }
       return;
@@ -559,8 +583,13 @@
     buildToolbar(); render();
     toast(`${st.sel.length} selected${st.sel.length ? (st.tab === "bc" ? " · E to edit" : " · Del to delete") : ""}`);
   }
+  function setHand(on) {
+    st.hand = on; cv.style.cursor = on ? "grab" : ""; $("stage").classList.toggle("hand", on);
+    toast(on ? "Hand tool: drag to move the view · middle-click or Esc to stop" : "Hand tool off");
+  }
   function escapeAction() {
-    if (!$("sheet").classList.contains("hidden")) { closeSheet(); return; }
+    if (st.hand) { setHand(false); return; }
+    if (!$("sheet").classList.contains("hidden")) { closeSheet(); st.selFace = null; render(); return; }
     if (st.meshPlace) { st.meshPlace = null; st.placing = null; buildToolbar(); render(); return; }
     if (st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
     if (st.sel.length) { st.sel = []; buildToolbar(); render(); return; }
@@ -573,6 +602,8 @@
     if (G && G.type === "pan") {
       cv.style.cursor = "";
       if (!G.moved && G.button === 2 && !cancel) escapeAction();        // right-click = cancel / back
+      if (!G.moved && G.button === 1 && !cancel) setHand(!st.hand);       // middle click toggles the hand (grab) tool
+      if (st.hand) cv.style.cursor = "grab";
       G = null; render(); return;
     }
     if (G && G.type === "single" && ptrs.size === 0 && !cancel) {
@@ -605,13 +636,18 @@
   }, { passive: false });
 
   function tap(x, y, add) {
+    const area = () => { try { const R = FS.regions(st.sk), f = R.face(V.wx(x), V.wy(y)); return f; } catch (err) { return -1; } };
+    // inside an area, a tap must be close to an edge to pick the edge (thin areas on small screens)
+    const pickE = () => { const e = pick(x, y); return e && !pick(x, y, 12) && area() >= 0 ? null : e; };
     if (st.tab === "sketch" && st.tool === "select") {
-      const e = pick(x, y);
+      const e = pickE();
       if (add && e) { st.sel = st.sel.includes(e) ? st.sel.filter((q) => q !== e) : st.sel.concat([e]); buildToolbar(); render(); return; }
-      st.sel = e ? [e] : []; render();
-      if (e) bcSheet(); else closeSheet();
+      st.sel = e ? [e] : []; st.selFace = null; render();
+      if (e) bcSheet(); else { const f = area(); if (f >= 0) regionSheet(f); else closeSheet(); }
     } else if (st.tab === "bc") {
-      const e = pick(x, y);
+      const e = pickE();
+      if (!e && !st.multi && !add) { const f = area(); if (f >= 0) { st.sel = []; buildToolbar(); regionSheet(f); return; } }
+      if (e) st.selFace = null;
       if (!e) { if (!st.multi && !add) { st.sel = []; closeSheet(); } }
       else if (st.multi || add) { if (add) st.multi = true; st.sel = st.sel.includes(e) ? st.sel.filter((q) => q !== e) : st.sel.concat([e]); }
       else { st.sel = [e]; bcSheet(); }
@@ -620,9 +656,11 @@
       const wx = V.wx(x), wy = V.wy(y), s = st.solver;
       if (!s.locate(wx, wy)) { st.probe = null; $("probe").classList.add("hidden"); render(); return; }
       st.probe = [wx, wy];
-      let t = `x ${fmtN(wx)}  y ${fmtN(wy)}`;
-      if (s.flow) { const u = s.evaluate(wx, wy, "u"), v = s.evaluate(wx, wy, "v"); t += `\nu  ${fmtN(u)}\nv  ${fmtN(v)}\n|u| ${fmtN(Math.hypot(u, v))}\np  ${fmtN(s.evaluate(wx, wy, "p"))}`; }
-      if (s.heat) t += `\nT  ${fmtN(s.evaluate(wx, wy, "T"))}`;
+      let t = `x ${fU(wx, "length")}  y ${fU(wy, "length")}`;
+      const fi = st.sk._reg ? st.sk._reg.face(wx, wy) : -1, fc = fi >= 0 ? st.sk._reg.faces[fi] : null;
+      if (fc) t += `\n${fc.mat.name}`;
+      if (s.flow) { const u = s.evaluate(wx, wy, "u"), v = s.evaluate(wx, wy, "v"), p = s.evaluate(wx, wy, "p"); t += `\nu  ${fU(u, "velocity")}\nv  ${fU(v, "velocity")}\n|u| ${fU(Math.hypot(u, v), "velocity")}` + (isFinite(p) ? `\np  ${fU(p, "pressure")}` : ""); }
+      if (s.heat) t += `\nT  ${fU(s.evaluate(wx, wy, "T"), "temperature")}`;
       const pr = $("probe"); pr.textContent = t; pr.classList.remove("hidden");
       placeFloat(pr, x, y);
       render();
@@ -645,6 +683,8 @@
     el.style.left = best[0] + "px"; el.style.top = best[1] + "px";
   }
 
+  // while the probe box is open it replaces the hint line (they would otherwise compete for space)
+  new MutationObserver(() => stage.classList.toggle("probing", !$("probe").classList.contains("hidden"))).observe($("probe"), { attributes: true, attributeFilter: ["class"] });
   $("btnChainDone").onclick = () => { st.pts = []; st.chainStart = null; render(); };
   $("btnChainClose").onclick = () => { if (st.chainStart && st.pts.length) addPoint(st.chainStart); };
   $("btnArcDir").onclick = () => { st.arcCCW = !st.arcCCW; render(); };
@@ -668,6 +708,9 @@
   const num = (v) => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : null; };
   const fmtIn = (v) => (v === "" || v == null || !isFinite(+v)) ? "" : String(+(+v).toPrecision(8));
   const inp = (id, label, val, help) => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="number" step="any" inputmode="decimal" value="${fmtIn(val)}">${help ? `<small>${help}</small>` : ""}</div>`;
+  // input in display units: label carries the unit, the value is converted from SI; numU converts back
+  const inpU = (id, label, si, q, help) => inp(id, `${label} ${U.label(q)}`.trim(), (si === "" || si == null || !isFinite(+si)) ? "" : U.toDisp(+si, q), help);
+  const numU = (v, q) => { const x = num(v); return x == null ? null : U.fromDisp(x, q); };
   const D2R = Math.PI / 180, R2D = 180 / Math.PI;
   const chipRow = (grp, opts, cur) => `<div class="chips">${opts.map(([k, lab]) => `<button class="chip ${k === cur ? "on" : ""}" data-${grp}="${k}">${lab}</button>`).join("")}</div>`;
 
@@ -682,47 +725,61 @@
     if (bc.flow === "moving") {
       const ux = +bc.flowVal[0] || 0, uy = +bc.flowVal[1] || 0;
       flowIn = `<div class="sub" style="margin-top:8px">Wall velocity vector</div>${chipRow("vmode", [["xy", "Components Ux, Uy"], ["polar", "Magnitude & direction"]], polar ? "polar" : "xy")}` +
-        (polar ? `<div class="row">${inp("vm", "Speed |U|", Math.hypot(ux, uy))}${inp("va", "Direction θ°", Math.atan2(uy, ux) * R2D, "from +x, counter-clockwise")}</div>`
-          : `<div class="row">${inp("fv0", "Ux", ux)}${inp("fv1", "Uy", uy)}</div>`);
+        (polar ? `<div class="row">${inpU("vm", "Speed |U|", Math.hypot(ux, uy), "velocity")}${inpU("va", "Direction θ", Math.atan2(uy, ux) * R2D, "angle", "from +x, counter-clockwise")}</div>`
+          : `<div class="row">${inpU("fv0", "Ux", ux, "velocity")}${inpU("fv1", "Uy", uy, "velocity")}</div>`);
     }
     if (bc.flow === "inlet") {
       const ang = bc.flowVal[2], hasAng = ang !== undefined && ang !== null && ang !== "" && isFinite(+ang);
-      flowIn = `<div class="row">${inp("fv0", "Speed U (into domain)", bc.flowVal[0], (+bc.flowVal[1] === 1 ? "peak of parabola" : "uniform"))}</div><div class="chips"><button class="chip ${+bc.flowVal[1] !== 1 ? "on" : ""}" data-prof="0">Uniform</button><button class="chip ${+bc.flowVal[1] === 1 ? "on" : ""}" data-prof="1">Parabolic</button></div>` +
+      flowIn = `<div class="row">${inpU("fv0", "Speed U (into domain)", bc.flowVal[0], "velocity", (+bc.flowVal[1] === 1 ? "peak of parabola" : "uniform"))}</div><div class="chips"><button class="chip ${+bc.flowVal[1] !== 1 ? "on" : ""}" data-prof="0">Uniform</button><button class="chip ${+bc.flowVal[1] === 1 ? "on" : ""}" data-prof="1">Parabolic</button></div>` +
         `<div class="sub" style="margin-top:8px">Inflow direction</div>${chipRow("idir", [["n", "Normal to edge"], ["a", "At angle θ"]], hasAng ? "a" : "n")}` +
-        (hasAng ? `<div class="row">${inp("ia", "Direction θ°", ang, "from +x, counter-clockwise")}</div>` : "");
+        (hasAng ? `<div class="row">${inpU("ia", "Direction θ", ang, "angle", "from +x, counter-clockwise")}</div>` : "");
     }
     const fdesc = { wall: "No-slip: u = 0", moving: "Wall moving with (Ux, Uy)", inlet: "Velocity −U·f(s)·n into the domain", outlet: "Do-nothing outflow: ν∂u/∂n − p n = 0", slip: "u·n = 0, zero shear" }[bc.flow];
     let heatIn = "";
-    if (bc.heat === "temperature") heatIn = `<div class="row">${inp("hv0", "Temperature T", bc.heatVal[0])}</div>`;
-    if (bc.heat === "flux") heatIn = `<div class="row">${inp("hv0", "Heat flux into fluid q", bc.heatVal[0], "q = q″/(ρc_p)")}</div>`;
-    if (bc.heat === "convection") heatIn = `<div class="row">${inp("hv0", "h", bc.heatVal[0], "h/(ρc_p)")}${inp("hv1", "T∞", bc.heatVal[1])}</div>`;
-    const geom = es.length === 1 ? `<h3>Geometry (exact values)</h3><div class="row" style="flex-wrap:wrap">${e.params().map((v, i) => `<div style="flex:1 1 30%">${inp("g" + i, e.paramNames()[i], +v.toPrecision(8))}</div>`).join("")}</div><button class="btn block" id="bGeom">Apply geometry</button>` : "";
+    if (bc.heat === "temperature") heatIn = `<div class="row">${inpU("hv0", "Temperature T", bc.heatVal[0], "temperature")}</div>`;
+    if (bc.heat === "flux") heatIn = `<div class="row">${inpU("hv0", "Heat flux into the domain q″", bc.heatVal[0], "heatflux")}</div>`;
+    if (bc.heat === "convection") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div>`;
+    const pq = (i) => /°$/.test(e.paramNames()[i]) ? "angle" : "length";
+    const geom = es.length === 1 ? `<h3>Geometry (exact values)</h3><div class="row" style="flex-wrap:wrap">${e.params().map((v, i) => `<div style="flex:1 1 30%">${inpU("g" + i, e.paramNames()[i].replace("°", ""), v, pq(i))}</div>`).join("")}</div><button class="btn block" id="bGeom">Apply geometry</button>` : "";
+    // pieces of this edge that lie between two areas (interfaces) instead of on the outer boundary
+    let R = null; try { R = FS.regions(st.sk); } catch (err) { }
+    const pcs = R ? R.pieces.filter((q) => es.includes(q.e)) : [];
+    const roles = new Set(pcs.map((q) => q.role)), onlyInternal = pcs.length && !roles.has("boundary");
+    const ffAny = pcs.some((q) => q.role === "ff" || q.role === "same" || (q.role === "ff"));
+    const fluidPair = pcs.some((q) => q.role === "ff") || (pcs.some((q) => q.role === "same") && st.sk.ifaces[e.id]);
+    const RN = { fs: "solid | fluid: no-slip wall, heat conducts across", ss: "solid | solid: perfect thermal contact", same: "same fluid on both sides: an open line (flow crosses it)", ff: "two fluid areas" };
+    const ifc = st.sk.ifaces[e.id] || null;
+    const ifaceHtml = pcs.some((q) => q.role !== "boundary") ? `<h3>Interface between areas</h3><div class="sub">${Array.from(roles).filter((r) => r !== "boundary" && r !== "none").map((r) => RN[r]).join(" · ")}</div>` +
+      ((ffAny || fluidPair) ? `${chipRow("ifc", [["wall", "Thin wall (no flow across)"], ["open", "Open (flow crosses)"]], ifc || (pcs.some((q) => q.role === "same") ? "open" : ""))}<div class="sub">${ifc ? "" : "<b>Choose one</b>: the solver asks before it runs. "}Heat always conducts across.</div>` : "") : "";
     openSheet(`
       <h2>${es.length > 1 ? es.length + " edges selected" : "Edge #" + e.id}</h2>
-      <div class="sub">${es.length > 1 ? "Changes apply to all selected edges" : e.describe()}</div>
-      <h3>Flow boundary condition</h3>${chips(FS.FLOW_TYPES, bc.flow, "flow", FN)}<div class="sub" style="margin-top:6px">${fdesc}</div>${flowIn}
-      <h3>Heat boundary condition</h3>${chips(FS.HEAT_TYPES, bc.heat, "heat", HN)}${heatIn}
-      <h3>Mesh</h3><div class="row">${inp("eh", "Edge element size (blank = global)", e.h == null ? "" : e.h)}</div>
+      <div class="sub">${es.length > 1 ? "Changes apply to all selected edges" : describeEnt(e)}</div>
+      ${ifaceHtml}
+      ${onlyInternal ? "" : `<h3>Flow boundary condition</h3>${chips(FS.FLOW_TYPES, bc.flow, "flow", FN)}<div class="sub" style="margin-top:6px">${fdesc}</div>${flowIn}
+      <h3>Heat boundary condition</h3>${chips(FS.HEAT_TYPES, bc.heat, "heat", HN)}${heatIn}`}
+      <h3>Mesh</h3><div class="row">${inpU("eh", "Edge element size (blank = global)", e.h == null ? "" : e.h, "length")}</div>
       ${geom}
       <div class="btnrow"><button class="btn danger" id="bDel">Delete</button><button class="btn primary" id="bDone">Done</button></div>`, (root) => {
       const apply = (fn, geomChange) => { snapshot(); for (const x of st.sel) fn(x); changed(geomChange === true); bcSheet(); };
       root.querySelectorAll("[data-flow]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flow = b.dataset.flow; if (b.dataset.flow === "moving" && !x.bc.flowVal[0] && !x.bc.flowVal[1]) x.bc.flowVal = [1, 0]; if (b.dataset.flow === "inlet" && !x.bc.flowVal[0]) x.bc.flowVal = [1, 0]; }, false));
       root.querySelectorAll("[data-heat]").forEach((b) => b.onclick = () => apply((x) => { x.bc.heat = b.dataset.heat; }, false));
       root.querySelectorAll("[data-prof]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flowVal = [x.bc.flowVal[0], +b.dataset.prof]; }, false));
-      const bind = (id, fn) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = num(el.value); if (v != null) { snapshot(); for (const x of st.sel) fn(x, v); changed(false); } }; };
-      bind("fv0", (x, v) => { x.bc.flowVal[0] = v; }); bind("fv1", (x, v) => { x.bc.flowVal[1] = v; });
+      const bind = (id, q, fn) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v != null) { snapshot(); for (const x of st.sel) fn(x, v); changed(false); } }; };
+      bind("fv0", "velocity", (x, v) => { x.bc.flowVal[0] = v; }); bind("fv1", "velocity", (x, v) => { x.bc.flowVal[1] = v; });
+      root.querySelectorAll("[data-ifc]").forEach((b) => b.onclick = () => { snapshot(); for (const x of st.sel) st.sk.ifaces[x.id] = b.dataset.ifc; changed(false); bcSheet(); });
       const vm = root.querySelector("#vm"), va = root.querySelector("#va");
-      const setPolar = () => { const m = num(vm.value), a = num(va.value); if (m == null || a == null) return; snapshot(); for (const x of st.sel) x.bc.flowVal = [m * Math.cos(a * D2R), m * Math.sin(a * D2R)]; changed(false); };
+      const setPolar = () => { const m = numU(vm.value, "velocity"), a = num(va.value); if (m == null || a == null) return; snapshot(); for (const x of st.sel) x.bc.flowVal = [m * Math.cos(a * D2R), m * Math.sin(a * D2R)]; changed(false); };
       if (vm) { vm.onchange = setPolar; va.onchange = setPolar; }
       root.querySelectorAll("[data-vmode]").forEach((b) => b.onclick = () => { st.vecMode = b.dataset.vmode; bcSheet(); });
       root.querySelectorAll("[data-idir]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flowVal[2] = b.dataset.idir === "a" ? Math.round(Math.atan2(-edgeNormal(x)[1], -edgeNormal(x)[0]) * R2D) : null; }, false));
-      bind("ia", (x, v) => { x.bc.flowVal[2] = v; });
-      bind("hv0", (x, v) => (x.bc.heatVal = [v, x.bc.heatVal[1]])); bind("hv1", (x, v) => (x.bc.heatVal = [x.bc.heatVal[0], v]));
+      bind("ia", "angle", (x, v) => { x.bc.flowVal[2] = v; });
+      const hq = { temperature: "temperature", flux: "heatflux", convection: "htc" }[bc.heat] || "temperature";
+      bind("hv0", hq, (x, v) => (x.bc.heatVal = [v, x.bc.heatVal[1]])); bind("hv1", "temperature", (x, v) => (x.bc.heatVal = [x.bc.heatVal[0], v]));
       const eh = root.querySelector("#eh");
-      eh.onchange = () => { const v = num(eh.value); snapshot(); for (const x of st.sel) x.h = v != null && v > 0 ? v : null; changed(true); };
+      eh.onchange = () => { const v = numU(eh.value, "length"); snapshot(); for (const x of st.sel) x.h = v != null && v > 0 ? v : null; changed(true); };
       const bg = root.querySelector("#bGeom");
       if (bg) bg.onclick = () => {
-        const vals = e.params().map((_, i) => num(root.querySelector("#g" + i).value));
+        const vals = e.params().map((_, i) => numU(root.querySelector("#g" + i).value, pq(i)));
         if (vals.some((v) => v == null)) return toast("Enter all geometry values", true);
         snapshot();
         const old = e.endpoints(); e.setParams(vals); const nw = e.endpoints();
@@ -762,20 +819,21 @@
     const mode = st.xyMode || "abs";
     const modes = [["abs", "x, y"], ["polar", "r, θ from origin"]].concat(last ? [["rel", "Length & angle"], ["delta", "Δx, Δy"]] : []).concat([["interp", "Between 2 points"]]);
     const m = modes.some(([k]) => k === mode) ? mode : "abs";
-    const L = last ? `(${fmtN(last[0])}, ${fmtN(last[1])})` : "";
+    const L = last ? pt2(last) : "";
     const body = {
-      abs: `<div class="row">${inp("ax", "x", "")}${inp("ay", "y", "")}</div>`,
-      polar: `<div class="row">${inp("pr", "Radius r", "")}${inp("pt", "Angle θ°", "0", "from +x, counter-clockwise")}</div>`,
-      rel: `<div class="sub">From the last point ${L}</div><div class="row">${inp("rl", "Length", "")}${inp("ra", "Angle θ°", "0", "from +x, counter-clockwise")}</div>`,
-      delta: `<div class="sub">From the last point ${L}</div><div class="row">${inp("dx", "Δx", "")}${inp("dy", "Δy", "")}</div>`,
-      interp: `<div class="sub">Point P = A + t·(B − A); t = 0.5 gives the midpoint</div><div class="row">${inp("ix0", "A x", last ? last[0] : "")}${inp("iy0", "A y", last ? last[1] : "")}</div><div class="row">${inp("ix1", "B x", "")}${inp("iy1", "B y", "")}</div><div class="row">${inp("it", "Fraction t", "0.5", "0 = A, 1 = B")}</div>`,
+      abs: `<div class="row">${inpU("ax", "x", "", "length")}${inpU("ay", "y", "", "length")}</div>`,
+      polar: `<div class="row">${inpU("pr", "Radius r", "", "length")}${inpU("pt", "Angle θ", 0, "angle", "from +x, counter-clockwise")}</div>`,
+      rel: `<div class="sub">From the last point ${L}</div><div class="row">${inpU("rl", "Length", "", "length")}${inpU("ra", "Angle θ", 0, "angle", "from +x, counter-clockwise")}</div>`,
+      delta: `<div class="sub">From the last point ${L}</div><div class="row">${inpU("dx", "Δx", "", "length")}${inpU("dy", "Δy", "", "length")}</div>`,
+      interp: `<div class="sub">Point P = A + t·(B − A); t = 0.5 gives the midpoint</div><div class="row">${inpU("ix0", "A x", last ? last[0] : "", "length")}${inpU("iy0", "A y", last ? last[1] : "", "length")}</div><div class="row">${inpU("ix1", "B x", "", "length")}${inpU("iy1", "B y", "", "length")}</div><div class="row">${inpU("it", "Fraction t", 0.5, "ratio", "0 = A, 1 = B")}</div>`,
     }[m];
     openSheet(`<h2>Type a point</h2><div class="sub">Tool: ${TOOL_NAMES[st.tool]} · step ${st.pts.length + 1}</div>
       <h3>Enter as</h3>${chipRow("xm", modes, m)}${body}<button class="btn primary block" id="bPlace" style="margin-top:10px">Place point</button>
-      ${circR ? `<h3>Circle radius</h3><div class="row">${inp("rr", "r", "")}</div><button class="btn primary block" id="bRad">Create circle</button>` : ""}`, (root) => {
+      ${circR ? `<h3>Circle radius</h3><div class="row">${inpU("rr", "r", "", "length")}</div><button class="btn primary block" id="bRad">Create circle</button>` : ""}`, (root) => {
       root.querySelectorAll("[data-xm]").forEach((b) => b.onclick = () => { st.xyMode = b.dataset.xm; xySheet(); });
-      const g = (id) => num(root.querySelector("#" + id).value);
-      const go = (p) => { p = p.map((v) => +v.toPrecision(12)); closeSheet(); st.lastPlaced = p; addPoint(p); toast(`Point (${fmtN(p[0])}, ${fmtN(p[1])}) placed`); };
+      const QX = { pt: "angle", ra: "angle", it: "ratio" };
+      const g = (id) => numU(root.querySelector("#" + id).value, QX[id] || "length");
+      const go = (p) => { p = p.map((v) => +v.toPrecision(12)); closeSheet(); st.lastPlaced = p; addPoint(p); toast(`Point ${pt2(p)} placed`); };
       root.querySelector("#bPlace").onclick = () => {
         if (m === "abs") { const x = g("ax"), y = g("ay"); if (x == null || y == null) return toast("Enter x and y", true); go([x, y]); }
         else if (m === "polar") { const r = g("pr"), t = g("pt") || 0; if (r == null) return toast("Enter a radius", true); go([r * Math.cos(t * D2R), r * Math.sin(t * D2R)]); }
@@ -800,20 +858,21 @@
     const mode = st.probeMode || "abs", lp = st.probe;
     const modes = [["abs", "x, y"], ["polar", "r, θ from origin"]].concat(lp ? [["rel", "Length & angle from last"]] : []);
     const body = {
-      abs: `<div class="row">${inp("qx", "x", lp ? +lp[0].toPrecision(6) : "")}${inp("qy", "y", lp ? +lp[1].toPrecision(6) : "")}</div>`,
-      polar: `<div class="row">${inp("qr", "Radius r", "")}${inp("qt", "Angle θ°", "0", "from +x, counter-clockwise")}</div>`,
-      rel: `<div class="sub">From (${lp ? fmtN(lp[0]) + ", " + fmtN(lp[1]) : ""})</div><div class="row">${inp("ql", "Length", "")}${inp("qa", "Angle θ°", "0")}</div>`,
+      abs: `<div class="row">${inpU("qx", "x", lp ? lp[0] : "", "length")}${inpU("qy", "y", lp ? lp[1] : "", "length")}</div>`,
+      polar: `<div class="row">${inpU("qr", "Radius r", "", "length")}${inpU("qt", "Angle θ", 0, "angle", "from +x, counter-clockwise")}</div>`,
+      rel: `<div class="sub">From ${lp ? pt2(lp) : ""}</div><div class="row">${inpU("ql", "Length", "", "length")}${inpU("qa", "Angle θ", 0, "angle")}</div>`,
     }[modes.some(([k]) => k === mode) ? mode : "abs"];
     let table = "";
     if (res) {
-      const r = res.v, vel = s.flow ? `<tr><td>Velocity direction</td><td>${fmtN(Math.atan2(r.v, r.u) * R2D)}°</td></tr>` : "";
-      table = `<h3>Interpolated at (${fmtN(res.p[0])}, ${fmtN(res.p[1])})</h3><table class="kv">${PROBE_FIELDS.filter(([f]) => f in r).map(([f, l]) => `<tr><td>${l}</td><td>${fmtN(r[f])}</td></tr>`).join("")}${vel}</table>`;
+      const r = res.v, vel = s.flow && isFinite(r.u) ? `<tr><td>Velocity direction</td><td>${fU(Math.atan2(r.v, r.u) * R2D, "angle")}</td></tr>` : "";
+      const fi = st.sk._reg ? st.sk._reg.face(res.p[0], res.p[1]) : -1, mat = fi >= 0 ? st.sk._reg.faces[fi].mat.name : "";
+      table = `<h3>Interpolated at ${pt2(res.p)}</h3><table class="kv">${mat ? `<tr><td>Material</td><td style="font-family:inherit">${mat}</td></tr>` : ""}${PROBE_FIELDS.filter(([f]) => f in r && isFinite(r[f])).map(([f, l]) => `<tr><td>${l}</td><td>${fF(r[f], f)}</td></tr>`).join("")}${vel}</table>`;
     }
     openSheet(`<h2>Probe XY</h2><div class="sub">Values are interpolated with the element shape functions.</div>
       <h3>Point</h3>${chipRow("pm", modes, mode)}${body}<button class="btn primary block" id="bProbe" style="margin-top:10px">Interpolate</button>${table}
       <div class="btnrow"><button class="btn" id="bClose">Close</button></div>`, (root) => {
       root.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => { st.probeMode = b.dataset.pm; probeSheet(res); });
-      const g = (id) => { const e = root.querySelector("#" + id); return e ? num(e.value) : null; };
+      const g = (id) => { const e = root.querySelector("#" + id); return e ? numU(e.value, id === "qt" || id === "qa" ? "angle" : "length") : null; };
       root.querySelector("#bProbe").onclick = () => {
         let p;
         if (root.querySelector("#qx")) { const x = g("qx"), y = g("qy"); if (x == null || y == null) return toast("Enter x and y", true); p = [x, y]; }
@@ -837,20 +896,20 @@
       const ok = res.rows.filter((r) => isFinite(r[3]));
       const lab = (fields.find(([f]) => f === res.f) || [0, res.f])[1];
       out = `<h3>${lab} along A → B (${ok.length}/${res.rows.length} points inside)</h3><canvas id="lplot" style="width:100%;height:170px;border:1px solid #e3e8ee;border-radius:10px"></canvas>
-        <table class="kv"><tr><td>min / max</td><td>${fmtN(res.min)} / ${fmtN(res.max)}</td></tr><tr><td>mean along line</td><td>${fmtN(res.mean)}</td></tr>
-        ${res.flux != null ? `<tr><td>Flow rate ∫u·n ds (n to the left of A→B)</td><td>${fmtN(res.flux)}</td></tr>` : ""}<tr><td>Line length</td><td>${fmtN(res.len)}</td></tr></table>
+        <table class="kv"><tr><td>min / max</td><td>${fF(res.min, res.f)} / ${fF(res.max, res.f)}</td></tr><tr><td>mean along line</td><td>${fF(res.mean, res.f)}</td></tr>
+        ${res.flux != null ? `<tr><td>Flow rate ∫u·n ds per unit depth (n to the left of A→B)</td><td>${fU(res.flux, "flowline")}</td></tr>` : ""}<tr><td>Line length</td><td>${fU(res.len, "length")}</td></tr></table>
         <details style="margin-top:8px"><summary>Sample table (s, x, y, value)</summary><pre id="lcsv" style="font-size:11.5px;max-height:180px;overflow:auto;background:#f3f6f9;border-radius:8px;padding:8px">${res.csv}</pre></details>
         <div class="btnrow"><button class="btn" id="bCopy">Copy CSV</button></div>`;
     }
     openSheet(`<h2>Line probe</h2><div class="sub">Interpolate a field at evenly spaced points from A to B.</div>
-      <h3>Start point A</h3><div class="row">${inp("la0", "A x", L.a[0])}${inp("la1", "A y", L.a[1])}</div>
+      <h3>Start point A</h3><div class="row">${inpU("la0", "A x", L.a[0], "length")}${inpU("la1", "A y", L.a[1], "length")}</div>
       <h3>End point B</h3>${chipRow("lm", [["end", "B as x, y"], ["vec", "Length & direction"]], L.mode)}
-      ${L.mode === "vec" ? `<div class="row">${inp("ll", "Length", dl)}${inp("lt", "Direction θ°", da, "from +x, counter-clockwise")}</div>` : `<div class="row">${inp("lb0", "B x", L.b[0])}${inp("lb1", "B y", L.b[1])}</div>`}
+      ${L.mode === "vec" ? `<div class="row">${inpU("ll", "Length", dl, "length")}${inpU("lt", "Direction θ", da, "angle", "from +x, counter-clockwise")}</div>` : `<div class="row">${inpU("lb0", "B x", L.b[0], "length")}${inpU("lb1", "B y", L.b[1], "length")}</div>`}
       <div class="row">${inp("ln", "Number of points", L.n)}</div>
       <h3>Field</h3>${chipRow("lf", fields, L.f)}
       <button class="btn primary block" id="bLine" style="margin-top:12px">Sample line</button>${out}
       <div class="btnrow"><button class="btn" id="bClr">Clear line</button><button class="btn" id="bClose">Close</button></div>`, (root) => {
-      const g = (id) => { const e = root.querySelector("#" + id); return e ? num(e.value) : null; };
+      const g = (id) => { const e = root.querySelector("#" + id); return e ? (id === "ln" ? num(e.value) : numU(e.value, id === "lt" ? "angle" : "length")) : null; };
       const keep = () => {
         const a = [g("la0"), g("la1")]; let b;
         if (L.mode === "vec") { const l = g("ll"), t = g("lt") || 0; b = (a[0] != null && l != null) ? [a[0] + l * Math.cos(t * D2R), a[1] + l * Math.sin(t * D2R)] : L.b; }
@@ -905,7 +964,7 @@
       <h3>Colour bands</h3>${chips("bd", [[0, "Smooth"], [8, "8"], [12, "12"], [16, "16"], [24, "24"]], D.bands)}
       <h3>${f === "T" ? "Isotherms" : "Contour lines"}</h3>${chips("is", [[0, "Off"], [6, "6"], [10, "10"], [16, "16"]], D.iso)}
       <h3>Range</h3>${chips("rg", [["auto", "Auto"], ["sym", "Symmetric ±"], ["custom", "Custom"]], r.mode)}
-      ${r.mode === "custom" ? `<div class="row">${inp("rlo", "Min", lo)}${inp("rhi", "Max", hi)}</div>` : `<div class="sub">Now ${fmtN(lo)} … ${fmtN(hi)}</div>`}
+      ${r.mode === "custom" ? `<div class="row">${inpU("rlo", "Min", lo, FIELD_Q[f])}${inpU("rhi", "Max", hi, FIELD_Q[f])}</div>` : `<div class="sub">Now ${fF(lo, f)} … ${fF(hi, f)}</div>`}
       <div class="btnrow"><button class="btn" id="bReset">Reset</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
       const set = (fn, redraw) => { fn(); saveDisp(); st.raster = null; st.rasterFull = null; st.iso = null; buildToolbar(); render(); displaySheet(); };
       const on = (grp, fn) => root.querySelectorAll(`[data-${grp}]`).forEach((b) => b.onclick = () => set(() => fn(b.dataset[grp])));
@@ -913,7 +972,7 @@
       on("sc", (v) => { D.scale = +v; }); on("am", (v) => { D.mode = v; }); on("ac", (v) => { D.arrowColor = v; });
       on("cm", (v) => { D.cmap[f] = v; }); on("vb", (v) => { D.vibrance = +v; }); on("bg", (v) => { D.background = v; }); on("q", (v) => { D.quality = v; }); on("bd", (v) => { D.bands = +v; }); on("is", (v) => { D.iso = +v; });
       on("rg", (v) => { D.range[f] = Object.assign({}, D.range[f], { mode: v, lo: lo, hi: hi }); });
-      for (const id of ["rlo", "rhi"]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const a = num(root.querySelector("#rlo").value), b = num(root.querySelector("#rhi").value); if (a == null || b == null || !(b > a)) return toast("Max must be larger than min", true); set(() => { D.range[f] = { mode: "custom", lo: a, hi: b }; }); }; }
+      for (const id of ["rlo", "rhi"]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const a = numU(root.querySelector("#rlo").value, FIELD_Q[f]), b = numU(root.querySelector("#rhi").value, FIELD_Q[f]); if (a == null || b == null || !(b > a)) return toast("Max must be larger than min", true); set(() => { D.range[f] = { mode: "custom", lo: a, hi: b }; }); }; }
       root.querySelector("#bReset").onclick = () => set(() => { st.disp = Object.assign({}, DISP0, { cmap: {}, range: {} }); });
       root.querySelector("#bOk").onclick = closeSheet;
     });
@@ -948,7 +1007,7 @@
     if (D.picTitle) {
       g.fillStyle = ink; g.font = `700 ${Math.round(fs * 1.25)}px system-ui, sans-serif`; g.textBaseline = "middle";
       const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", T: "Temperature T" }[st.field];
-      g.fillText(`${name}${s.nframes > 1 ? `  ·  t = ${fmtN(s.t)}` : ""}`, fs, top / 2);
+      g.fillText(`${name} ${U.label(FIELD_Q[st.field])}${s.nframes > 1 ? `  ·  t = ${fU(s.t, "time")}` : ""}`, fs, top / 2);
       g.font = `400 ${Math.round(fs * 0.75)}px system-ui, sans-serif`; g.textAlign = "right"; g.globalAlpha = 0.7;
       g.fillText("FluidSim 2D", W - fs, top / 2); g.globalAlpha = 1; g.textAlign = "left";
     }
@@ -958,8 +1017,8 @@
       for (let x = Math.floor(x0); x < x1; x++) { const i = Math.round((x - x0) / (x1 - x0) * 255); g.fillStyle = `rgb(${lut[3 * i]},${lut[3 * i + 1]},${lut[3 * i + 2]})`; g.fillRect(x, y, 1.5, bh); }
       g.fillStyle = ink; g.textBaseline = "top"; const ty = y + bh + fs * 0.35;
       g.font = `500 ${Math.round(fs * 0.8)}px ui-monospace, monospace`;
-      g.textAlign = "left"; g.fillText(fmtN(opts.range[0]), x0, ty);
-      g.textAlign = "right"; g.fillText(fmtN(opts.range[1]), x1, ty);
+      g.textAlign = "left"; g.fillText(fF(opts.range[0], st.field), x0, ty);
+      g.textAlign = "right"; g.fillText(fF(opts.range[1], st.field), x1, ty);
       g.textAlign = "center"; g.font = `700 ${Math.round(fs * 0.85)}px system-ui, sans-serif`; g.fillText(info.label, (x0 + x1) / 2, ty); g.textAlign = "left";
     }
     return c;
@@ -1016,7 +1075,7 @@
       else ctx.rect(V.sx(Math.min(z.a[0], z.b[0])), V.sy(Math.max(z.a[1], z.b[1])), Math.abs(z.b[0] - z.a[0]) * V.s, Math.abs(z.b[1] - z.a[1]) * V.s);
       ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
       const lx = z.type === "circle" ? V.sx(z.c[0]) + z.r * V.s * 0.72 : V.sx(Math.max(z.a[0], z.b[0])) + 4, ly = z.type === "circle" ? V.sy(z.c[1]) - z.r * V.s * 0.72 : V.sy(Math.max(z.a[1], z.b[1]));
-      label(lx, ly, `R${i + 1} h=${fmtN(z.h)}`);
+      label(lx, ly, `R${i + 1} h=${fU(z.h, "length", 3)}`);
     });
     const pt = (p, h0, g, tag) => {
       const X = V.sx(p[0]), Y = V.sy(p[1]); ctx.strokeStyle = col; ctx.lineWidth = 2;
@@ -1025,10 +1084,10 @@
       if (rg > 0) { ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(X, Y, rg * V.s, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
       if (tag) label(X + 9, Y - 12, tag);
     };
-    mc.points.forEach((q, i) => pt(q.p, +q.h0, +(q.g == null ? mc.growth : q.g), `P${i + 1} h0=${fmtN(q.h0)}`));
+    mc.points.forEach((q, i) => pt(q.p, +q.h0, +(q.g == null ? mc.growth : q.g), `P${i + 1} h0=${fU(q.h0, "length", 3)}`));
     if (mc.autoCorners && st.sk.entities.length) {
       try {
-        const cs = FS.singularCorners(st.sk, st.sk.loops().loops), h0 = hg * mc.cornerRatio;
+        const cs = FS.singularCorners(st.sk), h0 = hg * mc.cornerRatio;
         cs.forEach((c) => pt(c, h0, mc.cornerGrowth, ""));
       } catch (e) { /* open sketch: no corners */ }
     }
@@ -1061,28 +1120,28 @@
   function refineSheet() {
     const mc = MC(), p = st.sk.physics, hg = p.h;
     const chips = (grp, opts, cur) => `<div class="chips">${opts.map(([k, l]) => `<button class="chip ${String(k) === String(cur) ? "on" : ""}" data-${grp}="${k}">${l}</button>`).join("")}</div>`;
-    const rows = mc.zones.map((z, i) => `<button data-zone="${i}"><span class="swatch" style="background:#ef6c00"></span><span>R${i + 1} · ${z.type === "circle" ? "circle" : "rectangle"}</span><span class="meta">h = ${fmtN(z.h)}</span></button>`).join("") +
-      mc.points.map((q, i) => `<button data-pt="${i}"><span class="swatch" style="background:#ef6c00"></span><span>P${i + 1} · singularity point</span><span class="meta">h0 = ${fmtN(q.h0)}, g = ${fmtN(q.g == null ? mc.growth : q.g)}</span></button>`).join("");
+    const rows = mc.zones.map((z, i) => `<button data-zone="${i}"><span class="swatch" style="background:#ef6c00"></span><span>R${i + 1} · ${z.type === "circle" ? "circle" : "rectangle"}</span><span class="meta">h = ${fU(z.h, "length")}</span></button>`).join("") +
+      mc.points.map((q, i) => `<button data-pt="${i}"><span class="swatch" style="background:#ef6c00"></span><span>P${i + 1} · singularity point</span><span class="meta">h0 = ${fU(q.h0, "length")}, g = ${fU(q.g == null ? mc.growth : q.g, "ratio")}</span></button>`).join("");
     const edges = st.sk.entities.filter((e) => e.h);
-    let corners = 0; try { corners = FS.singularCorners(st.sk, st.sk.loops().loops).length; } catch (e) { }
+    let corners = 0; try { corners = FS.singularCorners(st.sk).length; } catch (e) { }
     const est = (() => { try { const [lo, hi] = st.sk.bbox(); return Math.round(1.2 * (hi[0] - lo[0]) * (hi[1] - lo[1]) / (0.433 * hg * hg)); } catch (e) { return 0; } })();
     openSheet(`<h2>Mesh refinement</h2><div class="sub">Element size everywhere is the smallest of the rules below; sizes grow smoothly at the growth rate.</div>
-      <h3>Global</h3><div class="row">${inp("mh", "Element size h", hg, "largest elements")}${inp("mg", "Growth rate", mc.growth, "size gain per unit distance")}</div>
+      <h3>Global</h3><div class="row">${inpU("mh", "Element size h", hg, "length", "largest elements")}${inpU("mg", "Growth rate", mc.growth, "ratio", "size gain per unit distance")}</div>
       ${chips("mgc", [[0.15, "Gentle 0.15"], [0.3, "Normal 0.3"], [0.5, "Fast 0.5"]], mc.growth)}
       <h3>Singular corners (automatic)</h3>
       <label class="switch">Refine re-entrant corners radially (${corners} found)<input type="checkbox" id="mac" ${mc.autoCorners ? "checked" : ""}></label>
       <div class="sub">Size at the corner = ratio × h, growing as h0 + g·r with the distance r.</div>
       ${chips("mcr", [[0.5, "½ h"], [0.25, "¼ h"], [0.125, "⅛ h"], [0.0625, "1⁄16 h"]], mc.cornerRatio)}
-      <div class="row">${inp("mcg", "Corner growth g", mc.cornerGrowth)}</div>
+      <div class="row">${inpU("mcg", "Corner growth g", mc.cornerGrowth, "ratio")}</div>
       <h3>Refinement regions & points</h3>
       <div class="btnrow" style="margin-top:4px"><button class="btn" id="addC">+ Circle</button><button class="btn" id="addR">+ Box</button><button class="btn" id="addP">+ Point</button></div>
       <div class="sub">Tap the canvas to place it (snaps to corners and points), then set its size. A point grades the mesh with the radius: h(r) = h0 + g·r.</div>
       <div class="list">${rows || '<p class="sub">None yet.</p>'}</div>
-      <h3>Edge sizes</h3><div class="sub">${edges.length ? edges.map((e) => `#${e.id} ${e.kind}: h = ${fmtN(e.h)}`).join(" · ") : "None. Set an edge size in the Boundary tab (tap an edge → Mesh)."}</div>
-      <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${st.mesh.minAngle.toFixed(1)}° · ${cellText()}` : "Not meshed yet."} Uniform h alone would give ≈ ${est.toLocaleString()} elements.</div>
+      <h3>Edge sizes</h3><div class="sub">${edges.length ? edges.map((e) => `#${e.id} ${e.kind}: h = ${fU(e.h, "length")}`).join(" · ") : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
+      <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)} · ${cellText()}` : "Not meshed yet."} Uniform h alone would give ≈ ${est.toLocaleString()} elements.</div>
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bMesh">Mesh now</button></div>`, (root) => {
       const set = (fn) => { snapshot(); fn(); changed(true); refineSheet(); };
-      root.querySelector("#mh").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { p.h = v; }); };
+      root.querySelector("#mh").onchange = (e) => { const v = numU(e.target.value, "length"); if (v > 0) set(() => { p.h = v; }); };
       root.querySelector("#mg").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { mc.growth = Math.min(2, Math.max(0.05, v)); }); };
       root.querySelectorAll("[data-mgc]").forEach((b) => b.onclick = () => set(() => { mc.growth = +b.dataset.mgc; }));
       root.querySelector("#mac").onchange = (e) => set(() => { mc.autoCorners = e.target.checked; });
@@ -1100,15 +1159,17 @@
   function zoneSheet(kind, i) {
     const mc = MC(), z = mc[kind][i]; if (!z) return refineSheet();
     let body, fields;
-    if (kind === "points") { body = `<div class="row">${inp("zx", "x", z.p[0])}${inp("zy", "y", z.p[1])}</div><div class="row">${inp("zh0", "Size at point h0", z.h0)}${inp("zg", "Growth g", z.g == null ? mc.growth : z.g)}${inp("zR", "Radius R", z.R == null ? "" : z.R, "blank = unlimited")}</div>`; fields = ["zx", "zy", "zh0", "zg", "zR"]; }
-    else if (z.type === "circle") { body = `<div class="row">${inp("zx", "Centre x", z.c[0])}${inp("zy", "Centre y", z.c[1])}${inp("zr", "Radius", z.r)}</div><div class="row">${inp("zh", "Element size inside", z.h)}</div>`; fields = ["zx", "zy", "zr", "zh"]; }
-    else { body = `<div class="row">${inp("zx0", "x min", z.a[0])}${inp("zy0", "y min", z.a[1])}</div><div class="row">${inp("zx1", "x max", z.b[0])}${inp("zy1", "y max", z.b[1])}</div><div class="row">${inp("zh", "Element size inside", z.h)}</div>`; fields = ["zx0", "zy0", "zx1", "zy1", "zh"]; }
+    const blend = `${inpU("zb", "Blend rate", z.blend == null ? "" : z.blend, "ratio", "blank = global growth")}`;
+    if (kind === "points") { body = `<div class="row">${inpU("zx", "x", z.p[0], "length")}${inpU("zy", "y", z.p[1], "length")}</div><div class="row">${inpU("zh0", "Size at point h0", z.h0, "length")}${inpU("zg", "Growth g", z.g == null ? mc.growth : z.g, "ratio")}${inpU("zR", "Radius R", z.R == null ? "" : z.R, "length", "blank = unlimited")}</div>`; fields = ["zx", "zy", "zh0", "zg", "zR"]; }
+    else if (z.type === "circle") { body = `<div class="row">${inpU("zx", "Centre x", z.c[0], "length")}${inpU("zy", "Centre y", z.c[1], "length")}${inpU("zr", "Radius", z.r, "length")}</div><div class="row">${inpU("zh", "Element size inside", z.h, "length")}${blend}</div>`; fields = ["zx", "zy", "zr", "zh", "zb"]; }
+    else { body = `<div class="row">${inpU("zx0", "x min", z.a[0], "length")}${inpU("zy0", "y min", z.a[1], "length")}</div><div class="row">${inpU("zx1", "x max", z.b[0], "length")}${inpU("zy1", "y max", z.b[1], "length")}</div><div class="row">${inpU("zh", "Element size inside", z.h, "length")}${blend}</div>`; fields = ["zx0", "zy0", "zx1", "zy1", "zh", "zb"]; }
     const title = kind === "points" ? `Singularity point P${i + 1}` : `Refinement region R${i + 1} (${z.type === "circle" ? "circle" : "rectangle"})`;
     openSheet(`<h2>${title}</h2><div class="sub">${kind === "points" ? "Elements grow with the distance r from the point: h(r) = h0 + g·r, up to the global size; R limits the reach." : "Inside: the given size. Outside: the size grows at the global growth rate."}</div>${body}
       <div class="btnrow"><button class="btn danger" id="bDel">Delete</button><button class="btn" id="bBack">Back</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
-      const g = (id) => num(root.querySelector("#" + id).value);
+      const g = (id) => { const el = root.querySelector("#" + id); return el ? numU(el.value, id === "zg" || id === "zb" ? "ratio" : "length") : null; };
       fields.forEach((id) => root.querySelector("#" + id).onchange = () => {
         snapshot();
+        if (fields.includes("zb")) { const b = g("zb"); z.blend = b > 0 ? Math.min(2, b) : null; }
         if (kind === "points") { z.p = [g("zx"), g("zy")]; if (g("zh0") > 0) z.h0 = g("zh0"); if (g("zg") > 0) z.g = g("zg"); const R = g("zR"); z.R = R > 0 ? R : null; }
         else if (z.type === "circle") { z.c = [g("zx"), g("zy")]; if (g("zr") > 0) z.r = g("zr"); if (g("zh") > 0) z.h = g("zh"); }
         else { const v = ["zx0", "zy0", "zx1", "zy1"].map(g); z.a = [Math.min(v[0], v[2]), Math.min(v[1], v[3])]; z.b = [Math.max(v[0], v[2]), Math.max(v[1], v[3])]; if (g("zh") > 0) z.h = g("zh"); }
@@ -1130,29 +1191,34 @@
     const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
     c.width = W * dpr; c.height = H * dpr; const g = c.getContext("2d"); g.scale(dpr, dpr);
     const ok = res.rows.filter((r) => isFinite(r[3])); if (!ok.length) return;
-    const ml = 46, mr = 10, mt = 10, mb = 26, s0 = 0, s1 = res.len, lo = res.min, hi = res.max === res.min ? res.min + 1 : res.max;
+    const ml = 52, mr = 10, mt = 10, mb = 26, s0 = 0, s1 = res.len, lo = res.min, hi = res.max === res.min ? res.min + 1 : res.max;
     const X = (v) => ml + (v - s0) / (s1 - s0) * (W - ml - mr), Y = (v) => H - mb - (v - lo) / (hi - lo) * (H - mt - mb);
     g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
     g.strokeStyle = "#e3e8ee"; g.lineWidth = 1; g.fillStyle = "#5d6b7a"; g.font = "11px system-ui";
-    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(fmtN(v), 2, y + 4); }
-    g.fillText("s = 0", ml, H - 8); g.textAlign = "right"; g.fillText("s = " + fmtN(s1), W - mr, H - 8); g.textAlign = "left";
+    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(U.num(U.toDisp(v, FIELD_Q[res.f] || "ratio"), 3), 2, y + 4); }
+    g.fillText(`s = 0 · ${FS.FIELD_INFO[res.f] ? FS.FIELD_INFO[res.f].label : res.f} ${U.label(FIELD_Q[res.f] || "ratio")}`, ml, H - 8); g.textAlign = "right"; g.fillText("s = " + fU(s1, "length"), W - mr, H - 8); g.textAlign = "left";
     g.strokeStyle = "#1e88e5"; g.lineWidth = 2; g.beginPath(); let pen = false;
     for (const r of res.rows) { if (!isFinite(r[3])) { pen = false; continue; } const x = X(r[0]), y = Y(r[3]); if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; } }
     g.stroke();
   }
 
+  // round grid steps in the current length unit, scaled to the drawing
+  function gridChoices() {
+    const sc = U.toDisp(st.sk.entities.length ? st.sk.scale() : 1 / V.s * 300, "length"), base = FS.niceStep(sc / 200);
+    return [1, 2, 5, 10, 20, 50].map((k) => +U.fromDisp(+(base * k).toPrecision(6), "length").toPrecision(12));
+  }
   function snapSheet() {
     const g = st.snapGrid;
     openSheet(`<h2>Snapping</h2>
       <label class="switch">Snap to end / mid / centre points<input type="checkbox" id="sp" ${st.snapPts ? "checked" : ""}></label>
       <label class="switch">Lock horizontal / vertical lines<input type="checkbox" id="hv" ${st.hv ? "checked" : ""}></label>
-      <h3>Grid snap</h3><div class="chips">${["off", "auto", "0.01", "0.05", "0.1", "0.25", "0.5", "1"].map((k) => `<button class="chip ${String(g) === k ? "on" : ""}" data-g="${k}">${k === "auto" ? "Auto (zoom)" : k === "off" ? "Off" : k}</button>`).join("")}</div>
-      <div class="row">${inp("gc", "Custom grid step", "")}</div>
+      <h3>Grid snap</h3><div class="chips">${["off", "auto"].concat(gridChoices()).map((k) => `<button class="chip ${String(g) === String(k) ? "on" : ""}" data-g="${k}">${k === "auto" ? "Auto (zoom)" : k === "off" ? "Off" : fU(+k, "length")}</button>`).join("")}</div>
+      <div class="row">${inpU("gc", "Custom grid step", "", "length")}</div>
       <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
       root.querySelector("#sp").onchange = (e) => (st.snapPts = e.target.checked);
       root.querySelector("#hv").onchange = (e) => (st.hv = e.target.checked);
       root.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => { st.snapGrid = b.dataset.g; render(); snapSheet(); });
-      root.querySelector("#gc").onchange = (e) => { const v = num(e.target.value); if (v > 0) { st.snapGrid = String(v); render(); snapSheet(); } };
+      root.querySelector("#gc").onchange = (e) => { const v = numU(e.target.value, "length"); if (v > 0) { st.snapGrid = String(v); render(); snapSheet(); } };
       root.querySelector("#bOk").onclick = closeSheet;
     });
   }
@@ -1166,30 +1232,170 @@
   }
 
   function physicsSheet() {
-    const p = st.sk.physics;
+    const p = st.sk.physics, nd = st.sk.units && st.sk.units.system === "nd";
     const tr = p.transient = Object.assign({ on: false, dt: 0.02, tEnd: 2, every: 5 }, p.transient || {});
-    const Pr = p.nu / p.kappa;
-    openSheet(`<h2>Physics</h2><div class="sub">Use any consistent units (e.g. non-dimensional: ν = 1/Re).</div>
+    let R = null; try { R = FS.regions(st.sk); } catch (e) { }
+    const mats = R ? Array.from(new Map(R.faces.filter((f) => f.kind !== "void").map((f) => [f.mat.name, f.mat])).values()) : [];
+    const mrow = (m) => { const q = FS.matProps(m, p.Tref, p.pref); return `<tr><td><span class="swatch" style="display:inline-block;background:${FS.matColor(m)}"></span> ${m.name}</td><td>${q.kind === "fluid" ? `ν ${fU(q.mu / q.rho, "kinvisc", 3)}<br>Pr ${fU(q.mu * q.cp / q.k, "ratio", 3)}` : `k ${fU(q.k, "conductivity", 3)}`}</td></tr>`; };
+    openSheet(`<h2>Physics</h2><div class="sub">Materials are set per area: tap inside an area in the Setup tab. ${nd ? "This benchmark is non-dimensional: all values are [–]." : "All values in the units chosen under ☰ → Units."}</div>
       <label class="switch">Solve flow (Navier–Stokes)<input type="checkbox" id="sf" ${p.solveFlow ? "checked" : ""}></label>
-      <label class="switch">Solve heat (energy equation)<input type="checkbox" id="sh" ${p.solveHeat ? "checked" : ""}></label>
-      <div class="row">${inp("nu", "Viscosity ν", p.nu, "kinematic, μ/ρ")}${inp("ka", "Diffusivity κ", p.kappa, "k/(ρc_p)")}</div>
-      <div class="row">${inp("be", "Buoyancy β", p.beta, "g·β_T (0 = off)")}${inp("Q", "Heat source Q", p.Q, "q‴/(ρc_p)")}</div>
-      <div class="row">${inp("gx", "Gravity dir x", p.gdir[0])}${inp("gy", "Gravity dir y", p.gdir[1])}${inp("ga", "or angle θ°", Math.atan2(p.gdir[1], p.gdir[0]) * R2D, "−90 = down")}</div>
-      <div class="row">${inp("h", "Mesh element size h", p.h, "smaller = finer & slower")}</div>
-      ${FS.CAPS.transient ? `<h3>Analysis</h3>${chipRow("an", [["0", "Steady"], ["1", "Transient (BDF2)"]], tr.on ? "1" : "0")}${tr.on ? `<div class="row">${inp("dt", "Time step Δt", tr.dt)}${inp("te", "End time", tr.tEnd)}${inp("ev", "Save every", tr.every, "steps")}</div>` : ""}` : ""}
-      <div class="sub">Pr = ν/κ = ${isFinite(Pr) ? fmtN(Pr) : "–"} · Natural convection (L=1, ΔT=1): ν = Pr, κ = 1, β = Ra·Pr</div>
+      <label class="switch">Solve heat (energy equation, conjugate)<input type="checkbox" id="sh" ${p.solveHeat ? "checked" : ""}></label>
+      <h3>Gravity & buoyancy</h3>
+      <div class="row">${inpU("gg", "Gravity g", p.g == null ? 9.81 : p.g, "accel", nd ? "ρβg of the custom fluid = β × g" : "0 = no buoyancy")}${inpU("ga", "Direction θ", Math.atan2(p.gdir[1], p.gdir[0]) * R2D, "angle", "−90° = down")}</div>
+      <h3>Reference state</h3>
+      <div class="row">${inpU("tr", "Reference temperature T_ref", p.Tref || 0, "temperature", "properties of air, water and gases are evaluated here")}${nd ? "" : inpU("pa", "Pressure (gases)", p.pref || 101325, "pressure", "ideal-gas density")}</div>
+      <h3>Mesh</h3><div class="row">${inpU("h", "Element size h", p.h, "length", "smaller = finer & slower; see Refine")}</div>
+      ${FS.ENGINES ? `<h3>Solver engine</h3>${chipRow("eng", [["local", "In-browser P2 (all features)"], ["server", "Server P1 (adds transient)"]], FS.engine)}<div class="sub">The server engine solves one non-dimensional fluid without solid areas.</div>` : ""}
+      ${FS.CAPS.transient ? `<h3>Analysis</h3>${chipRow("an", [["0", "Steady"], ["1", "Transient (BDF2)"]], tr.on ? "1" : "0")}${tr.on ? `<div class="row">${inpU("dt", "Time step Δt", tr.dt, "time")}${inpU("te", "End time", tr.tEnd, "time")}${inp("ev", "Save every (steps)", tr.every)}</div>` : ""}` : ""}
+      ${mats.length ? `<h3>Materials in this model</h3><table class="kv">${mats.map(mrow).join("")}</table>` : ""}
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSolve">Solve ▶</button></div>`, (root) => {
-      const setv = (id, key) => { root.querySelector("#" + id).onchange = (e) => { const v = num(e.target.value); if (v == null) return; p[key] = v; changed(key === "h"); }; };
-      setv("nu", "nu"); setv("ka", "kappa"); setv("be", "beta"); setv("Q", "Q"); setv("h", "h");
-      const gset = () => { const gx = num(root.querySelector("#gx").value) || 0, gy = num(root.querySelector("#gy").value) || 0, n = Math.hypot(gx, gy); p.gdir = n ? [gx / n, gy / n] : [0, -1]; changed(false); root.querySelector("#ga").value = fmtIn(Math.atan2(p.gdir[1], p.gdir[0]) * R2D); };
-      root.querySelector("#gx").onchange = gset; root.querySelector("#gy").onchange = gset;
-      root.querySelector("#ga").onchange = () => { const a = num(root.querySelector("#ga").value); if (a == null) return; p.gdir = [Math.cos(a * D2R), Math.sin(a * D2R)].map((v) => +v.toPrecision(12)); changed(false); root.querySelector("#gx").value = fmtIn(p.gdir[0]); root.querySelector("#gy").value = fmtIn(p.gdir[1]); };
+      const setv = (id, key, q, geom) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v == null) return; snapshot(); p[key] = v; changed(!!geom); }; };
+      setv("gg", "g", "accel"); setv("tr", "Tref", "temperature"); setv("pa", "pref", "pressure"); setv("h", "h", "length", true);
+      root.querySelector("#ga").onchange = (e) => { const a = num(e.target.value); if (a == null) return; snapshot(); p.gdir = [Math.cos(a * D2R), Math.sin(a * D2R)].map((v) => +v.toPrecision(12)); changed(false); };
       root.querySelector("#sf").onchange = (e) => { p.solveFlow = e.target.checked; changed(false); };
       root.querySelector("#sh").onchange = (e) => { p.solveHeat = e.target.checked; changed(false); };
       root.querySelectorAll("[data-an]").forEach((b) => b.onclick = () => { tr.on = b.dataset.an === "1"; changed(false); physicsSheet(); });
-      for (const [id, key] of [["dt", "dt"], ["te", "tEnd"], ["ev", "every"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = (e) => { const v = num(e.target.value); if (v > 0) { tr[key] = v; changed(false); } }; }
+      root.querySelectorAll("[data-eng]").forEach((b) => b.onclick = () => { FS.useEngine(b.dataset.eng); LS.set("fsm.engine", b.dataset.eng); try { localStorage.setItem("fsm.engine", b.dataset.eng); } catch (e) { } st.mesh = null; changed(false); buildToolbar(); physicsSheet(); });
+      for (const [id, key, q] of [["dt", "dt", "time"], ["te", "tEnd", "time"], ["ev", "every", "count"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = (e) => { const v = q === "count" ? num(e.target.value) : numU(e.target.value, q); if (v > 0) { tr[key] = v; changed(false); } }; }
       root.querySelector("#bClose").onclick = closeSheet;
       root.querySelector("#bSolve").onclick = () => { closeSheet(); doSolve(); };
+    });
+  }
+
+  // ---------------------------------------------------------- areas & materials
+  const MY_MATS = () => LS.get("fsm.mats", []);
+  function setAreaMaterial(fi, mat, q) {
+    const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
+    snapshot();
+    const entry = { seed: f.pt.slice(), mat: FS.matCopy(mat), q: q == null ? (+f.q || 0) : q };
+    if (f.assigned >= 0) { entry.seed = st.sk.regions[f.assigned].seed; st.sk.regions[f.assigned] = entry; } else st.sk.regions.push(entry);
+    changed(false); st.mesh && (st.mesh.regions = FS.regions(st.sk));
+  }
+  function matPropsRows(m) {
+    if (m.kind === "void") return `<tr><td>Empty</td><td>not meshed (cut-out)</td></tr>`;
+    const q = FS.matProps(m, st.sk.physics.Tref, st.sk.physics.pref), r = [];
+    r.push(["Density ρ", fU(q.rho, "density")], ["Specific heat c_p", fU(q.cp, "cp")], ["Conductivity k", fU(q.k, "conductivity")], ["Diffusivity α = k/(ρc_p)", fU(q.k / (q.rho * q.cp), "diffusivity")]);
+    if (q.kind === "fluid") r.push(["Viscosity μ", fU(q.mu, "dynvisc")], ["Kinematic ν = μ/ρ", fU(q.mu / q.rho, "kinvisc")], ["Expansion β", fU(q.beta, "expansion")], ["Prandtl Pr", fU(q.mu * q.cp / q.k, "ratio", 3)]);
+    return r.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
+  }
+  function regionSheet(fi) {
+    const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
+    st.selFace = fi; render();
+    const m = f.mat, src = FS.MAT_SOURCES[m.src] || m.src || "";
+    const fluidish = m.kind === "fluid";
+    openSheet(`<h2>Area ${fi + 1}: ${m.name}</h2><div class="sub">${m.kind === "void" ? "Empty: cut out of the model" : (fluidish ? "Fluid: flow + heat" : "Solid: heat conduction only")} · ${fU(Math.abs(f.area), "area")}${(m.fn || m.gas) && !(st.sk.units.system === "nd") ? ` · properties at ${fU(st.sk.physics.Tref, "temperature")}${m.gas || m.fn === "air" ? `, ${fU(st.sk.physics.pref || 101325, "pressure")}` : ""}` : ""}</div>
+      <table class="kv">${matPropsRows(m)}</table>${src ? `<div class="sub" style="margin-top:6px">Source: ${src}</div>` : ""}
+      ${m.kind === "void" ? "" : `<h3>Heat generated in this area</h3><div class="row">${inpU("aq", "Volumetric heat source q‴", f.q || 0, "volheat", "0 = none; e.g. a chip or a resistor")}</div>`}
+      <div class="btnrow"><button class="btn" id="bVoid">Make empty (cut out)</button><button class="btn" id="bCustom">Edit / custom</button></div>
+      <div class="btnrow"><button class="btn" id="bDone">Done</button><button class="btn primary" id="bPick">Change material</button></div>`, (root) => {
+      const aq = root.querySelector("#aq"); if (aq) aq.onchange = () => { const v = numU(aq.value, "volheat"); if (v == null) return; setAreaMaterial(fi, m, v); regionSheet(fi); };
+      root.querySelector("#bPick").onclick = () => matPicker(fi);
+      root.querySelector("#bCustom").onclick = () => customMatSheet(fi, m);
+      root.querySelector("#bVoid").onclick = () => { setAreaMaterial(fi, FS.matById("void")); regionSheet(fi); };
+      root.querySelector("#bDone").onclick = () => { st.selFace = null; closeSheet(); render(); };
+    });
+  }
+  function matPicker(fi, cat, query) {
+    cat = cat || st.matCat || "All"; st.matCat = cat;
+    const mine = MY_MATS().map((m) => Object.assign({}, m, { cat: "My materials" }));
+    const all = FS.MATERIALS.concat(mine);
+    const cats = ["All"].concat(mine.length ? ["My materials"] : []).concat(FS.MAT_CATS);
+    const rowsFor = (qs) => {
+      const q = (qs || "").toLowerCase().trim();
+      const list = all.filter((m) => (cat === "All" || m.cat === cat) && (!q || m.name.toLowerCase().includes(q) || (m.cat || "").toLowerCase().includes(q)));
+      return list.map((m) => { const pr = m.kind === "void" ? null : FS.matProps(m, st.sk.physics.Tref, st.sk.physics.pref); return `<button data-mid="${encodeURIComponent(m.id)}" data-mine="${m.cat === "My materials" ? 1 : 0}"><span class="swatch" style="background:${FS.matColor(m) || "#fff"}"></span><span>${m.name}</span><span class="meta">${pr ? (pr.kind === "fluid" ? fU(pr.mu / pr.rho, "kinvisc", 3) : fU(pr.k, "conductivity", 3)) : "cut-out"}</span></button>`; }).join("") || '<p class="sub">No match. Try the online search.</p>';
+    };
+    openSheet(`<h2>Choose a material</h2><div class="sub">${all.length} materials: handbook values with sources; air, water and gases depend on the reference temperature and pressure (Physics).</div>
+      <div class="field"><label for="ms">Search</label><input id="ms" type="search" placeholder="e.g. copper, glycol, helium" value="${query || ""}"></div>
+      <div class="chips" style="margin-top:8px">${cats.map((c) => `<button class="chip ${c === cat ? "on" : ""}" data-mcat="${c}">${c}</button>`).join("")}</div>
+      <div class="list" id="mlist">${rowsFor(query)}</div>
+      <div class="btnrow"><button class="btn" id="bBack">Back</button><button class="btn" id="bCustom">Custom…</button><button class="btn" id="bOnline">Search online</button></div>`, (root) => {
+      const bindRows = () => root.querySelectorAll("[data-mid]").forEach((b) => b.onclick = () => {
+        const id = decodeURIComponent(b.dataset.mid), m = all.find((x) => x.id === id && ((x.cat === "My materials") === (b.dataset.mine === "1")));
+        setAreaMaterial(fi, m); toast(`Area ${fi + 1}: ${m.name}`); regionSheet(fi);
+      });
+      bindRows();
+      const ms = root.querySelector("#ms");
+      ms.oninput = () => { root.querySelector("#mlist").innerHTML = rowsFor(ms.value); bindRows(); };
+      root.querySelectorAll("[data-mcat]").forEach((b) => b.onclick = () => matPicker(fi, b.dataset.mcat, ms.value));
+      root.querySelector("#bBack").onclick = () => regionSheet(fi);
+      root.querySelector("#bCustom").onclick = () => customMatSheet(fi, null);
+      root.querySelector("#bOnline").onclick = () => onlineSheet(fi, ms.value);
+    });
+  }
+  function customMatSheet(fi, base, note) {
+    const b = base && base.kind !== "void" ? FS.matProps(base, st.sk.physics.Tref, st.sk.physics.pref) : { kind: "solid", rho: "", cp: "", k: "", mu: "", beta: "" };
+    const kind = st.customKind || b.kind || "solid";
+    openSheet(`<h2>Custom material</h2><div class="sub">${note || "Constant properties. Saved to “My materials” on this device and stored in the sketch."}</div>
+      <div class="field"><label for="cn">Name</label><input id="cn" type="text" value="${base && base.kind !== "void" ? (base.name || "").replace(/"/g, "") + (base.cat === "Custom" || base.src === "U" ? "" : " (custom)") : "My material"}"></div>
+      ${chipRow("ck", [["solid", "Solid"], ["fluid", "Fluid (liquid or gas)"]], kind)}
+      <div class="row">${inpU("cr", "Density ρ", b.rho, "density")}${inpU("cc", "Specific heat c_p", b.cp, "cp")}</div>
+      <div class="row">${inpU("ckk", "Conductivity k", b.k, "conductivity")}</div>
+      ${kind === "fluid" ? `<div class="row">${inpU("cm", "Viscosity μ", b.mu, "dynvisc")}${inpU("cb", "Expansion β", b.beta, "expansion", "0 = no buoyancy")}</div>` : ""}
+      <div class="btnrow"><button class="btn" id="bBack">Back</button><button class="btn primary" id="bSave">Save & apply</button></div>`, (root) => {
+      root.querySelectorAll("[data-ck]").forEach((x) => x.onclick = () => { st.customKind = x.dataset.ck; customMatSheet(fi, readM() || base, note); });
+      const g = (id, q) => { const el = root.querySelector("#" + id); return el ? numU(el.value, q) : null; };
+      const readM = () => ({ id: "my-" + Date.now().toString(36), name: root.querySelector("#cn").value.trim() || "My material", cat: "Custom", kind, rho: g("cr", "density"), cp: g("cc", "cp"), k: g("ckk", "conductivity"), mu: kind === "fluid" ? g("cm", "dynvisc") : undefined, beta: kind === "fluid" ? (g("cb", "expansion") || 0) : undefined, src: base && base.src === "W" ? "W" : "U" });
+      root.querySelector("#bBack").onclick = () => regionSheet(fi);
+      root.querySelector("#bSave").onclick = () => {
+        const m = readM();
+        if (!(m.rho > 0 && m.cp > 0 && m.k > 0) || (kind === "fluid" && !(m.mu > 0))) return toast(`Enter ρ, c_p, k${kind === "fluid" ? " and μ" : ""} (all > 0)`, true);
+        const mine = MY_MATS().filter((x) => x.name !== m.name); mine.push(m); LS.set("fsm.mats", mine);
+        st.customKind = null; setAreaMaterial(fi, m); toast(`Saved “${m.name}”`); regionSheet(fi);
+      };
+    });
+  }
+  function onlineSheet(fi, term, results, err) {
+    openSheet(`<h2>Search online</h2><div class="sub">Looks up density, conductivity and specific heat in Wikidata (query.wikidata.org). Only your search word is sent, and only when you tap Search. Fluids also need a viscosity, which you enter.</div>
+      <div class="field"><label for="ot">Material</label><input id="ot" type="search" value="${(term || "").replace(/"/g, "")}" placeholder="e.g. tungsten carbide"></div>
+      <button class="btn primary block" id="bGo" style="margin-top:8px">Search</button>
+      ${err ? `<p class="sub" style="color:#c62828">${err}</p>` : ""}
+      ${results ? `<div class="list">${results.map((r, i) => `<button data-wr="${i}"><span>${r.name}</span><span class="meta">${[r.rho != null ? fU(r.rho, "density", 3) : "", r.k != null ? fU(r.k, "conductivity", 3) : "", r.cp != null ? fU(r.cp, "cp", 3) : ""].filter(Boolean).join(" · ")}${r.missing.length ? " · missing " + r.missing.join(", ") : ""}</span></button>`).join("") || '<p class="sub">Nothing with thermal properties found.</p>'}</div>` : ""}
+      <div class="btnrow"><button class="btn" id="bBack">Back</button></div>`, (root) => {
+      root.querySelector("#bBack").onclick = () => matPicker(fi);
+      root.querySelector("#bGo").onclick = async () => {
+        const t = root.querySelector("#ot").value.trim(); if (!t) return toast("Enter a material name", true);
+        busy(true, "Searching Wikidata…");
+        try { const r = await FS.searchWikidata(t); busy(false); onlineSheet(fi, t, r); }
+        catch (e) { busy(false); onlineSheet(fi, t, null, "Online search failed: " + (e.message || "no connection") + ". The built-in library works offline."); }
+      };
+      root.querySelectorAll("[data-wr]").forEach((b) => b.onclick = () => {
+        const r = results[+b.dataset.wr];
+        customMatSheet(fi, { id: r.id, name: r.name, kind: "solid", rho: r.rho, cp: r.cp, k: r.k, src: "W" }, `From Wikidata (${r.id.replace("wd:", "")})${r.missing.length ? ": fill in " + r.missing.join(", ") : ""}. Check the values before using them.`);
+      });
+    });
+  }
+
+  // ---------------------------------------------------------- units
+  function unitsSheet() {
+    const u = st.sk.units, nd = u.system === "nd";
+    const QS = ["length", "velocity", "pressure", "temperature", "density", "dynvisc", "kinvisc", "conductivity", "cp", "heatflux", "htc", "volheat", "heatline", "forceline", "flowline", "accel", "time"];
+    openSheet(`<h2>Units</h2><div class="sub">Values are stored in SI; units only change how numbers are shown and typed. Every number is shown with its unit.</div>
+      ${nd ? `<p class="sub"><b>This sketch is a non-dimensional benchmark</b>: all values are [–]. Start a new sketch (☰ → New blank) for real units.</p>` :
+      `<h3>System</h3>${chipRow("us", [["mm", "Engineering (mm, °C)"], ["si", "SI (m, K)"], ["imp", "Imperial (in, °F)"]], u.system)}
+      <h3>Per quantity</h3>${QS.map((q) => `<div class="row" style="align-items:center"><div style="flex:1">${U.QNAME[q]}</div><select data-uq="${q}" style="flex:1;min-height:40px">${U.choices(q).map((c) => `<option ${c === U.unit(q) ? "selected" : ""}>${c}</option>`).join("")}</select></div>`).join("")}`}
+      <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-us]").forEach((b) => b.onclick = () => { st.sk.units = { system: b.dataset.us, over: {} }; LS.set("fsm.units", st.sk.units); autosave(); applyUnits(); buildToolbar(); render(); unitsSheet(); });
+      root.querySelectorAll("[data-uq]").forEach((sel) => sel.onchange = () => { st.sk.units.over = Object.assign({}, st.sk.units.over, { [sel.dataset.uq]: sel.value }); LS.set("fsm.units", st.sk.units); autosave(); applyUnits(); render(); });
+      root.querySelector("#bOk").onclick = closeSheet;
+    });
+  }
+
+  // fluid|fluid interfaces need a decision (thin wall or open) before solving
+  function unsetInterfaces() {
+    let R; try { R = FS.regions(st.sk); } catch (e) { return []; }
+    const ids = new Set(); for (const p of R.pieces) if (p.role === "ff" && !p.iface) ids.add(p.e.id);
+    return st.sk.entities.filter((e) => ids.has(e.id));
+  }
+  function interfaceAsk(then) {
+    const es = unsetInterfaces(); if (!es.length) return then();
+    st.sel = es.slice(); render();
+    openSheet(`<h2>Interfaces between fluids</h2><div class="sub">These edges separate two different fluids (highlighted). Choose for each one: a <b>thin wall</b> (no flow across, heat conducts) or <b>open</b> (flow crosses; for similar densities only).</div>
+      <div class="list">${es.map((e) => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div>${describeEnt(e)}</div>${chipRow("fi" + e.id, [["wall", "Thin wall"], ["open", "Open"]], st.sk.ifaces[e.id] || "")}</div>`).join("")}</div>
+      <div class="btnrow"><button class="btn" id="bAllW">All thin walls</button><button class="btn primary" id="bGo">Solve ▶</button></div>`, (root) => {
+      for (const e of es) root.querySelectorAll(`[data-fi${e.id}]`).forEach((b) => b.onclick = () => { st.sk.ifaces[e.id] = b.dataset["fi" + e.id]; root.querySelectorAll(`[data-fi${e.id}]`).forEach((x) => x.classList.toggle("on", x === b)); });
+      root.querySelector("#bAllW").onclick = () => { for (const e of es) st.sk.ifaces[e.id] = "wall"; changed(false); closeSheet(); st.sel = []; then(); };
+      root.querySelector("#bGo").onclick = () => { if (es.some((e) => !st.sk.ifaces[e.id])) return toast("Choose thin wall or open for every interface", true); changed(false); closeSheet(); st.sel = []; then(); };
     });
   }
 
@@ -1197,20 +1403,22 @@
     const s = st.solver; if (!s) return toast("Solve first", true);
     const d = st.diag || (st.diag = s.diagnostics()), cc = FS.classCounts(s.m);
     const ok = (x, lim) => `<span class="${Math.abs(x) <= lim ? "good" : "bad"}">${fmtN(x)}</span>`;
-    let rows = `<tr><td>Unknowns (DOF)</td><td>${s.ndof}</td></tr><tr><td>Solve time</td><td>${s.info.time.toFixed(2)} s</td></tr>
-      <tr><td>Elements (${FS.ELEMENT} triangles)</td><td>${s.m.nt}</td></tr>${s.nframes > 1 ? `<tr><td>Time shown</td><td>t = ${fmtN(s.t)} (${s.frame + 1}/${s.nframes})</td></tr>` : ""}<tr><td>middle / wall / corner cells</td><td>${cc.middle} / ${cc.wall} / ${cc.corner}</td></tr>
-      <tr><td>Min. mesh angle</td><td>${s.m.minAngle.toFixed(1)}°</td></tr>`;
-    if (s.flow) rows += `<tr><td>Net mass outflow ∮u·n</td><td>${ok(d.netOutflow, 1e-8 * Math.max(1, d.inflow))}</td></tr><tr><td>Inflow rate</td><td>${fmtN(d.inflow)}</td></tr><tr><td>‖∇·u‖ / ‖∇u‖ (weak)</td><td>${fmtN(d.divRel)}</td></tr>`;
-    if (s.heat) rows += `<tr><td>Energy balance error</td><td>${ok(d.energyRel, 1e-2)}</td></tr><tr><td>Heat advected out</td><td>${fmtN(d.advOut || 0)}</td></tr>`;
+    const okU = (x, lim, q) => `<span class="${Math.abs(x) <= lim ? "good" : "bad"}">${fU(x, q)}</span>`;
+    let rows = `<tr><td>Unknowns (DOF)</td><td>${s.ndof}</td></tr><tr><td>Solve time</td><td>${fU(s.info.time, "time", 3)}</td></tr>
+      <tr><td>Elements (${FS.ELEMENT} triangles)</td><td>${s.m.nt}</td></tr>${s.nframes > 1 ? `<tr><td>Time shown</td><td>t = ${fU(s.t, "time")} (${s.frame + 1}/${s.nframes})</td></tr>` : ""}<tr><td>middle / wall / corner cells</td><td>${cc.middle} / ${cc.wall} / ${cc.corner}</td></tr>
+      <tr><td>Min. mesh angle</td><td>${fU(s.m.minAngle, "angle", 3)}</td></tr>`;
+    if (s.flow) rows += `<tr><td>Net mass outflow ∮u·n (per unit depth)</td><td>${okU(d.netOutflow, 1e-8 * Math.max(1e-12, d.inflow) + 1e-14, "flowline")}</td></tr><tr><td>Inflow rate (per unit depth)</td><td>${fU(d.inflow, "flowline")}</td></tr><tr><td>‖∇·u‖ / ‖∇u‖ (weak)</td><td>${fU(d.divRel, "ratio")}</td></tr>`;
+    if (s.heat) rows += `<tr><td>Energy balance error</td><td>${okU(d.energyRel * 100, 1, "ratio")} %</td></tr><tr><td>Heat advected out (per unit depth)</td><td>${fU(d.advOut || 0, "heatline")}</td></tr>${d.heatSource ? `<tr><td>Heat generated in areas</td><td>${fU(d.heatSource, "heatline")}</td></tr>` : ""}`;
     let ent = "";
     for (const e of st.sk.entities) {
       const parts = [];
-      if (s.flow && (e.bc.flow === "wall" || e.bc.flow === "moving")) { const [fx, fy] = s.force(e.id); parts.push(`F = (${fmtN(fx)}, ${fmtN(fy)})`); }
-      if (s.heat && e.bc.heat !== "insulated") parts.push(`heat in ${fmtN(d.heatPer[e.id])}`);
+      if (s.flow && (e.bc.flow === "wall" || e.bc.flow === "moving")) { const [fx, fy] = s.force(e.id); if (fx || fy) parts.push(`F = (${fU(fx, "forceline")}, ${fU(fy, "forceline")})`); }
+      if (s.heat && e.bc.heat !== "insulated") parts.push(`heat in ${fU(d.heatPer[e.id], "heatline")}`);
       if (parts.length) ent += `<tr><td><span class="swatch" style="display:inline-block;background:${FS.FLOW_COLOR[e.bc.flow]}"></span> #${e.id} ${e.kind}</td><td>${parts.join("<br>")}</td></tr>`;
     }
-    openSheet(`<h2>Results summary</h2><div class="sub">Conservation checks verify the physics of this run.</div>
-      <h3>Run & checks</h3><table class="kv">${rows}</table>
+    let areas = ""; try { const R = st.sk._reg || FS.regions(st.sk); areas = R.faces.map((f, i) => `<tr><td><span class="swatch" style="display:inline-block;background:${FS.matColor(f.mat) || "#fff"}"></span> Area ${i + 1}: ${f.mat.name}</td><td>${fU(Math.abs(f.area), "area")}${f.q ? "<br>" + fU(f.q, "volheat") : ""}</td></tr>`).join(""); } catch (e) { }
+    openSheet(`<h2>Results summary</h2><div class="sub">Conservation checks verify the physics of this run. Forces and heat rates are per unit depth (2-D).</div>
+      <h3>Run & checks</h3><table class="kv">${rows}</table>${areas ? `<h3>Areas & materials</h3><table class="kv">${areas}</table>` : ""}
       ${ent ? `<h3>Per edge (force by fluid, heat into fluid)</h3><table class="kv">${ent}</table>` : ""}
       <div class="btnrow"><button class="btn primary" id="bOk">Close</button></div>`, (root) => { root.querySelector("#bOk").onclick = closeSheet; });
   }
@@ -1225,8 +1433,9 @@
       <button class="btn primary block" id="bSave">Save</button>
       <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
       <h3>Sketch</h3><div class="btnrow"><button class="btn" id="bNew">New blank</button><button class="btn" id="bJson">Import / export</button></div>
+      <h3>Settings</h3><div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bKeys2">Keyboard & mouse</button></div>
       <h3>About</h3>
-      <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + energy (Boussinesq), Newton–Raphson with continuation. Runs entirely on your phone: works offline, no account, no ads, collects no data.</p>
+      <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
       <p class="sub"><b>Open-source notice.</b> Includes Delaunator (github.com/mapbox/delaunator), which bundles robust-predicates (Unlicense).<br><br>ISC License<br><br>Copyright (c) 2026, Mapbox<br><br>Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.<br><br>THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>`, (root) => {
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(FS.EXAMPLES[+b.dataset.ex].make()); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
@@ -1236,7 +1445,9 @@
         if (ev.target.dataset.del) { delete saved[n]; LS.set("fsm.saved", saved); menuSheet(); return; }
         snapshot(); loadSketch(FS.Sketch.fromJSON(saved[n])); closeSheet(); toast("Opened “" + n + "”");
       });
-      root.querySelector("#bNew").onclick = () => { snapshot(); loadSketch(new FS.Sketch()); closeSheet(); setTab("sketch"); };
+      root.querySelector("#bNew").onclick = () => { snapshot(); loadSketch(FS.newSketch(LS.get("fsm.units", null))); closeSheet(); setTab("sketch"); };
+      root.querySelector("#bUnits").onclick = unitsSheet;
+      root.querySelector("#bKeys2").onclick = () => shortcutsSheet();
       root.querySelector("#bJson").onclick = jsonSheet;
     });
   }
@@ -1261,8 +1472,8 @@
   function helpSheet() {
     openSheet(`<div class="help"><h2>How to use FluidSim</h2><ol>
       <li><b>Sketch</b>: pick Line, Rectangle, Circle or an arc tool and tap. Press and drag to aim with the magnifier; points snap to corners, mid/centre points and the grid. Lines chain: tap the first point (or <i>Close shape</i>) to close. <b>Type XY</b> enters exact points: x, y · polar r, θ · length & angle · Δx, Δy · between two points. Red rings mark open ends.</li>
-      <li><b>Boundary</b>: tap an edge and choose its flow BC (wall, moving wall, inlet, outlet, slip) and heat BC (insulated, temperature, flux, convection). Use <i>Edge list</i> if an edge is hard to tap.</li>
-      <li><b>Solve</b>: set ν, κ, buoyancy and mesh size in <i>Physics</i>, then tap <i>Solve</i>. The mesh view colours wall cells orange and corner cells red.</li>
+      <li><b>Setup</b>: every closed area is detected automatically and filled with a material (outer areas air, enclosed areas aluminium). Tap inside an area to pick its material from the library (solids, liquids, gases) or make it empty (a hole). Tap an edge for its flow BC (wall, moving wall, inlet, outlet, slip) and heat BC (insulated, temperature, flux, convection). A line across an area splits it into two areas.</li>
+      <li><b>Solve</b>: set gravity, reference temperature and mesh size in <i>Physics</i>; refine the mesh in <i>Refine</i>; then tap <i>Solve</i>. Solids conduct heat, fluids flow (conjugate heat transfer).</li>
       <li><b>Results</b>: switch fields, toggle streamlines, tap to probe values. <i>Probe XY</i> interpolates at typed coordinates; <i>Line</i> plots a field along A→B with its flow rate. <i>Summary</i> shows forces, heat flows and conservation checks.</li></ol>
       <p>Two fingers: pan &amp; zoom. ↶ undoes, ↷ redoes. ☰ has examples and saved sketches. With a keyboard and mouse, press <b>?</b> for all shortcuts.</p>
       <p><b>Start here:</b> the electronics-cooling duct example is loaded — tap the green <b>Solve ▶</b> button, then explore the Results tab.</p>
@@ -1273,9 +1484,9 @@
 
   // ---------------------------------------------------------- keyboard (tablet / desktop)
   const SHORTCUTS = [
-    ["General", [["1 – 4", "Sketch / Boundary / Solve / Results tab"], ["Ctrl+Z / Ctrl+Y", "Undo / redo (also Ctrl+Shift+Z)"], ["Esc · right-click", "Cancel, close sheet, deselect"], ["Enter", "Confirm the open sheet · finish a line · Solve (Solve tab)"], ["F", "Fit view"], ["+ / −", "Zoom in / out"], ["Arrow keys", "Pan (Shift = faster)"], ["Space + drag · middle/right drag", "Pan with any mouse"], ["Wheel · pinch", "Zoom at the cursor"], ["Ctrl+S / Ctrl+O", "Save sketch / open menu"], ["? or F1", "This list"]]],
+    ["General", [["1 – 4", "Sketch / Setup / Solve / Results tab"], ["Ctrl+Z / Ctrl+Y", "Undo / redo (also Ctrl+Shift+Z)"], ["Esc · right-click", "Cancel, close sheet, deselect"], ["Enter", "Confirm the open sheet · finish a line · Solve (Solve tab)"], ["F", "Fit view"], ["+ / −", "Zoom in / out"], ["Arrow keys", "Pan (Shift = faster)"], ["Space + drag · middle/right drag", "Pan with any mouse"], ["Wheel · pinch", "Zoom at the cursor"], ["Ctrl+S / Ctrl+O", "Save sketch / open menu"], ["? or F1", "This list"]]],
     ["Sketch", [["S L R C A T", "Select, Line, Rectangle, Circle, Centre arc, 3-point arc"], ["X", "Type exact point"], ["G", "Snapping options"], ["Del / Backspace", "Delete selection"], ["Ctrl+A", "Select all"], ["Shift+click · drag box", "Add to selection · window (→) / crossing (←) select"], ["Double-click", "Finish a line chain"]]],
-    ["Boundary", [["Click edge", "Edit its conditions (Shift+click: several)"], ["E", "Edit selection / edge list"], ["Ctrl+A", "Select all edges"]]],
+    ["Setup", [["Click edge", "Edit its conditions (Shift+click: several)"], ["Click inside an area", "Choose its material"], ["Middle click", "Hand tool on/off (drag to move)"], ["E", "Edit selection / edge list"], ["Ctrl+A", "Select all edges"]]],
     ["Solve", [["P", "Physics"], ["M", "Mesh refinement"], ["Shift+M", "Generate mesh"], ["Enter", "Solve"]]],
     ["Results", [["[ / ]", "Previous / next field"], ["W", "Arrows on/off"], ["D", "Display settings"], ["I", "Save picture"], ["X / N", "Probe XY / Line probe"], ["U", "Summary"], ["Shift+M", "Mesh overlay"]]],
   ];
@@ -1360,16 +1571,24 @@
   let current = null;
   $("btnCancel").onclick = () => { if (current) current.cancel = true; };
 
+  function engineOK() {
+    if (FS.engine !== "server") return true;
+    let R = null; try { R = FS.regions(st.sk); } catch (e) { }
+    const live = R ? R.faces.filter((f) => f.kind !== "void") : [];
+    if (live.length === 1 && live[0].kind === "fluid" && st.sk.units && st.sk.units.system === "nd") return true;
+    toast("The server engine handles one non-dimensional fluid only: switch Physics → Solver engine to In-browser", true, 6000);
+    return false;
+  }
   async function doMesh(show) {
     if (!st.sk.entities.length) { toast("Draw a closed shape first", true); return false; }
-    const { errors, bad } = st.sk.loops();
-    if (errors.length) { toast("Shape not closed: " + errors[0] + ". Red rings show open ends.", true, 5000); setTab("sketch"); if (bad.length) { V.cx = bad[0][0]; V.cy = bad[0][1]; render(); } return false; }
+    if (!engineOK()) return false;
     busy(true, "Meshing…"); await sleep(30);
     try {
       const t0 = performance.now();
       const msh = await FS.meshSketch(st.sk, st.sk.physics.h);   // sync on the phone, async with a server
       st.mesh = FS.buildFEMesh(st.sk, msh);
-      blog(`${st.mesh.nt} elements, min angle ${msh.minAngle.toFixed(1)}°, ${((performance.now() - t0) / 1000).toFixed(2)} s`);
+      blog(`${st.mesh.nt} elements, min angle ${fU(msh.minAngle, "angle", 3)}, ${fU((performance.now() - t0) / 1000, "time", 3)}`);
+      if (msh.warnings && msh.warnings.length) setTimeout(() => toast(msh.warnings[0], true, 4500), 2400);
       st.solver = null;
       if (show) { busy(false); if (st.tab !== "solve") setTab("solve"); else render(); toast(`Mesh: ${st.mesh.nt} elements · ${cellText()}`); }
       return true;
@@ -1381,6 +1600,7 @@
   }
 
   async function doSolve() {
+    if (unsetInterfaces().length) return interfaceAsk(doSolve);
     if (!st.mesh) { if (!(await doMesh(false))) return; }
     busy(true, "Solving…");
     await sleep(30);
@@ -1395,9 +1615,9 @@
       st.field = s.flow ? (s.heat && st.sk.physics.showField === "T" ? "T" : "speed") : "T";
       setTab("results"); fit();
       const d = st.diag;
-      let msg = `Solved in ${s.info.time.toFixed(1)} s`;
+      let msg = `Solved in ${fU(s.info.time, "time", 3)}`;
       if (s.heat) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
-      if (s.flow) msg += ` · mass ${Math.abs(d.netOutflow) < 1e-8 * Math.max(1, d.inflow) ? "✓" : "⚠"}`;
+      if (s.flow) msg += ` · mass ${Math.abs(d.netOutflow) <= 1e-8 * Math.max(1e-12, d.inflow) + 1e-14 ? "✓" : "⚠"}`;
       toast(msg, false, 3500);
       if (s.warnings.length) setTimeout(() => toast(s.warnings[0], true, 5000), 3600);
     } catch (e) {

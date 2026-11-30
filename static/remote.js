@@ -13,6 +13,8 @@
 var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
+  // the in-browser engine (same as the phone) is loaded first; keep it and register this one beside it
+  const LOCAL = { meshSketch: FS.meshSketch, buildFEMesh: FS.buildFEMesh, classCounts: FS.classCounts, Solver: FS.Solver, p2: FS.p2, ELEMENT: FS.ELEMENT || "P2", CAPS: { transient: false } };
 
   // ----------------------------------------------------------- P2 basis (used by render.js)
   function p2(xi, eta) {
@@ -223,4 +225,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
   }
   FS.Solver = Solver;
+  /* engines: "local" = in-browser P2-P1 (materials, conjugate heat transfer, all features);
+     "server" = fem2d Python (stabilised P1, adds transient BDF2; one fluid, no solid areas) */
+  const SERVER = { meshSketch: FS.meshSketch, buildFEMesh: FS.buildFEMesh, classCounts: FS.classCounts, Solver: FS.Solver, p2: FS.p2, ELEMENT: "P1", CAPS: { transient: true, server: true } };
+  FS.ENGINES = { local: LOCAL, server: SERVER };
+  FS.useEngine = function (name) {
+    const E = FS.ENGINES[name] || LOCAL;
+    Object.assign(FS, { meshSketch: E.meshSketch, buildFEMesh: E.buildFEMesh, classCounts: E.classCounts, Solver: E.Solver, p2: E.p2, ELEMENT: E.ELEMENT });
+    FS.CAPS = Object.assign({ engines: true }, E.CAPS); FS.engine = name in FS.ENGINES ? name : "local";
+  };
+  let saved = "local"; try { saved = localStorage.getItem("fsm.engine") || "local"; } catch (e) { }
+  FS.useEngine(saved === "server" ? "server" : "local");
 })(FS);

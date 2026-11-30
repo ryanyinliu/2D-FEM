@@ -105,9 +105,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     ctx.strokeStyle = "#9fb0bf"; ctx.lineWidth = 1.2; ctx.beginPath();
     ctx.moveTo(v.sx(0), 0); ctx.lineTo(v.sx(0), v.H); ctx.moveTo(0, v.sy(0)); ctx.lineTo(v.W, v.sy(0)); ctx.stroke();
     ctx.fillStyle = "#8696a5"; ctx.font = "11px system-ui";
-    const lab = (x) => (Math.abs(x) < major * 1e-6 ? 0 : +x.toPrecision(6)) + "";
+    const lab = (x) => (Math.abs(x) < major * 1e-6 ? 0 : +FS.U.toDisp(x, "length").toPrecision(6)) + "";
     for (let x = Math.ceil(x0 / major) * major; x <= x1; x += major) ctx.fillText(lab(x), v.sx(x) + 3, v.H - 4);
     for (let y = Math.ceil(y0 / major) * major; y <= y1; y += major) ctx.fillText(lab(y), 3, v.sy(y) - 3);
+    { const u = FS.U.label("length"); ctx.font = "600 11px system-ui"; const w = ctx.measureText(u).width; ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fillRect(v.W - w - 10, v.H - 32, w + 8, 15); ctx.fillStyle = "#5d6b7a"; ctx.fillText(u, v.W - w - 6, v.H - 20); }
   };
 
   function entPath(ctx, v, e) {
@@ -116,6 +117,45 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   }
   FS.entPath = entPath;
 
+  /* closed areas filled with their material colour, named at their interior point */
+  FS.matColor = function (mat) {
+    if (!mat || mat.kind === "void") return null;
+    let h = 0; const s = (mat.id || "") + (mat.name || ""); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    const pal = FS.MAT_COLORS[mat.kind] || FS.MAT_COLORS.solid;
+    if (mat.id === "air") return "#d6ecff"; if (mat.id === "water") return "#a9d8ff";
+    return pal[h % pal.length];
+  };
+  FS.drawRegions = function (ctx, v, sk, opt) {
+    opt = opt || {};
+    let R; try { R = FS.regions(sk); } catch (e) { return null; }
+    const path = (P) => { P.forEach((q, i) => { const X = v.sx(q[0]), Y = v.sy(q[1]); if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }); ctx.closePath(); };
+    R.faces.forEach((f, i) => {
+      const c = FS.matColor(f.mat);
+      ctx.beginPath(); path(f.outer); for (const h of f.holes) path(h);
+      if (c) { ctx.fillStyle = c; ctx.globalAlpha = opt.alpha == null ? 0.55 : opt.alpha; ctx.fill("evenodd"); ctx.globalAlpha = 1; }
+      else { ctx.save(); ctx.clip("evenodd"); ctx.strokeStyle = "rgba(120,130,140,.35)"; ctx.lineWidth = 1; ctx.beginPath(); const [x0, y0, x1, y1] = [0, 0, v.W, v.H]; for (let k = -v.H; k < v.W; k += 10) { ctx.moveTo(x0 + k, y1); ctx.lineTo(x0 + k + v.H, y0); } ctx.stroke(); ctx.restore(); }
+      if (opt.selFace === i) { ctx.beginPath(); path(f.outer); for (const h of f.holes) path(h); ctx.fillStyle = "rgba(255,152,0,.28)"; ctx.fill("evenodd"); }
+    });
+    if (opt.labels !== false) FS.drawRegionLabels(ctx, v, R, opt.avoid || []);
+    return R;
+  };
+  FS.drawRegionLabels = function (ctx, v, R, avoid) {
+    {
+      ctx.font = "600 11px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const boxes = avoid.slice();
+      R.faces.forEach((f) => {
+        const X = v.sx(f.pt[0]), Y = v.sy(f.pt[1]), name = f.mat.kind === "void" ? "Empty" : f.mat.name.replace(/ \(.*\)$/, "");
+        const txt = name + (f.q ? " · " + FS.U.fmt(f.q, "volheat", 3) : ""), w = ctx.measureText(txt).width + 8;
+        if (Math.abs(f.area) * v.s * v.s < w * 14 * 1.6) return;          // too small on screen to label
+        const b = [X - w / 2, Y - 8, X + w / 2, Y + 8];
+        if (boxes.some((q) => b[0] < q[2] && q[0] < b[2] && b[1] < q[3] && q[1] < b[3])) return;
+        boxes.push(b);
+        ctx.fillStyle = "rgba(255,255,255,.82)"; ctx.fillRect(b[0], b[1], w, 16);
+        ctx.fillStyle = "#33414f"; ctx.fillText(txt, X, Y);
+      });
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+    }
+  };
   FS.drawSketch = function (ctx, v, sk, opt) {
     opt = opt || {};
     const sel = opt.sel || [];
@@ -139,19 +179,27 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       let c = 0; for (let j = 0; j < ends.length; j++) if (Math.hypot(ends[i][0] - ends[j][0], ends[i][1] - ends[j][1]) <= tol) c++;
       const X = v.sx(ends[i][0]), Y = v.sy(ends[i][1]);
       ctx.fillStyle = "#1a2330"; ctx.beginPath(); ctx.arc(X, Y, 3.5, 0, 7); ctx.fill();
-      if (c !== 2) { ctx.strokeStyle = "#e53935"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(X, Y, 10, 0, 7); ctx.stroke(); }
+      void c;
+    }
+    // open ends: free ends of pieces that bound no area (from the arrangement), not T-junctions
+    let R = null; try { R = FS.regions(sk); } catch (e) { }
+    if (R) {
+      const deg = new Map(); for (const p of R.pieces.concat(R.dangling)) for (const q of [p.a, p.b]) deg.set(q, (deg.get(q) || 0) + 1);
+      for (const p of R.dangling) for (const q of [p.a, p.b]) if (deg.get(q) === 1) { const P = R.verts[q], X = v.sx(P[0]), Y = v.sy(P[1]); ctx.strokeStyle = "#e53935"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(X, Y, 10, 0, 7); ctx.stroke(); }
     }
     for (const e of sk.entities) if (e.kind !== "line") { const X = v.sx(e.c[0]), Y = v.sy(e.c[1]); ctx.strokeStyle = "#8696a5"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X - 5, Y); ctx.lineTo(X + 5, Y); ctx.moveTo(X, Y - 5); ctx.lineTo(X, Y + 5); ctx.stroke(); }
     drawLabels(ctx, v, sk, opt);
   };
   function drawLabels(ctx, v, sk, opt) {
     if (opt.labels) {
-      const placed = [];
+      const placed = opt.placed || [];
       ctx.font = "600 12px system-ui"; ctx.textBaseline = "middle";
       for (const e of sk.entities) {
         let t = "";
-        if (e.bc.flow !== "wall") t += e.bc.flow + (e.bc.flow === "moving" || e.bc.flow === "inlet" ? " " + e.bc.flowVal[0] + (e.bc.flow === "moving" ? "," + e.bc.flowVal[1] : "") : "");
-        if (e.bc.heat !== "insulated") t += (t ? " · " : "") + ({ temperature: "T=" + e.bc.heatVal[0], flux: "q=" + e.bc.heatVal[0], convection: "h=" + e.bc.heatVal[0] + ",T∞=" + e.bc.heatVal[1] })[e.bc.heat];
+        const U = FS.U, V3 = (x, q) => U.fmt(+x, q, 3);
+        if (opt.internal && opt.internal.has(e.id)) continue;           // interfaces between areas carry no BC label
+        if (e.bc.flow !== "wall") t += e.bc.flow + (e.bc.flow === "inlet" ? " " + V3(e.bc.flowVal[0], "velocity") : e.bc.flow === "moving" ? " " + V3(Math.hypot(+e.bc.flowVal[0], +e.bc.flowVal[1]), "velocity") : "");
+        if (e.bc.heat !== "insulated") t += (t ? " · " : "") + ({ temperature: "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature") })[e.bc.heat];
         if (!t) continue;
         const p = e.point(e.kind === "circle" ? 0.125 : 0.5), X = v.sx(p[0]) + 8, Y = v.sy(p[1]) - 12;
         const w = ctx.measureText(t).width + 10;
@@ -198,7 +246,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const X = m.X, sc = 255 / (hi - lo);
     const SUB = [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]];
     const px = new Float64Array(3), py = new Float64Array(3), pv = new Float64Array(3);
+    const solidMask = name !== "T" && s.E && s.E.fluid, solid32 = (255 << 24) | (opt.solidColor || 0x9aa3ad);
     for (let e = 0; e < m.nt; e++) for (const sub of SUB) {
+      const isSolid = solidMask && !s.E.fluid[e];
       for (let k = 0; k < 3; k++) { const n = m.conn[6 * e + sub[k]]; px[k] = v.sx(X[2 * n]) * dpr; py[k] = v.sy(X[2 * n + 1]) * dpr; pv[k] = (f[n] - lo) * sc; }
       const minx = Math.max(0, Math.floor(Math.min(px[0], px[1], px[2]))), maxx = Math.min(W - 1, Math.ceil(Math.max(px[0], px[1], px[2])));
       const miny = Math.max(0, Math.floor(Math.min(py[0], py[1], py[2]))), maxy = Math.min(H - 1, Math.ceil(Math.max(py[0], py[1], py[2])));
@@ -214,6 +264,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const l1 = ((py[2] - py[0]) * (xc - px[2]) + (px[0] - px[2]) * (yc - py[2])) * id;
           const l2 = 1 - l0 - l1;
           if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6) continue;
+          if (isSolid) { buf[y * W + x] = solid32; continue; }        // flow fields: solids drawn plain
           let c = l0 * pv[0] + l1 * pv[1] + l2 * pv[2];
           c = c < 0 ? 0 : c > 255 ? 255 : c;
           buf[y * W + x] = lut32[c | 0];
@@ -271,7 +322,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.vectorAt = function (s, kind, x, y, eps) {
     if (!s.locate(x, y)) return null;
     if (kind === "heat") {
-      const T = (a, b) => s.evaluate(a, b, "T"), k = (s.ph && s.ph.kappa) || (s.sk && s.sk.physics.kappa) || 1;
+      const T = (a, b) => s.evaluate(a, b, "T"), kl = s.evaluate(x, y, "k"), k = isFinite(kl) && kl > 0 ? kl : ((s.ph && s.ph.kappa) || 1);
       let gx, gy;
       const tx1 = T(x + eps, y), tx0 = T(x - eps, y), ty1 = T(x, y + eps), ty0 = T(x, y - eps), t0 = T(x, y);
       gx = isFinite(tx1) && isFinite(tx0) ? (tx1 - tx0) / (2 * eps) : isFinite(tx1) ? (tx1 - t0) / eps : (t0 - tx0) / eps;

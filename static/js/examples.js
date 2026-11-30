@@ -75,9 +75,42 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return { sk, chip, sink, caps };
   };
 
+  /* Real-unit conjugate showcase: a silicon chip (15 W per metre depth) under a finned aluminium heat
+     sink, cooled by air flowing through a 30 mm duct over an FR-4 circuit board. Laminar mixed
+     convection: Re = U_mean H / nu ~ 330, gravity on. Heat conducts through chip, sink and board
+     (solids) and is carried away by the air (fluid); board and duct lid lose heat to the room. */
+  FS.chipCooling = function () {
+    const sk = FS.newSketch({ system: "mm", over: {} }), L = (a, b) => sk.add(new FS.Line(a, b));
+    const W = 0.16, H = 0.03, tb = 0.0016;
+    const bottom = L([0, 0], [W, 0]), right = L([W, 0], [W, H]), top = L([W, H], [0, H]), left = L([0, H], [0, 0]);
+    const bl = L([0, 0], [0, -tb]), bb = L([0, -tb], [W, -tb]), br = L([W, -tb], [W, 0]);      // circuit board below the duct
+    // chip on the board
+    const c1 = L([0.07, 0], [0.07, 0.002]), c2 = L([0.07, 0.002], [0.09, 0.002]), c3 = L([0.09, 0.002], [0.09, 0]);
+    // heat sink: base 36 mm x 3 mm on the chip, five 2 mm fins, 15 mm tall
+    const P = [[0.062, 0.002], [0.098, 0.002], [0.098, 0.005]];
+    for (let i = 4; i >= 0; i--) { const x0 = 0.063 + 0.008 * i, x1 = x0 + 0.002; P.push([x1, 0.005], [x1, 0.020], [x0, 0.020], [x0, 0.005]); }
+    P.push([0.062, 0.005]);
+    const sinkEdges = P.map((p, i) => L(p, P[(i + 1) % P.length]));
+    left.bc.flow = "inlet"; left.bc.flowVal = [0.25, 1]; left.bc.heat = "temperature"; left.bc.heatVal = [293.15, 0];
+    right.bc.flow = "outlet";
+    for (const e of [top, bb]) { e.bc.heat = "convection"; e.bc.heatVal = [5, 293.15]; }
+    const m = (id) => FS.matCopy(FS.matById(id));
+    sk.regions.push({ seed: [0.02, 0.015], mat: m("air"), q: 0 }, { seed: [0.02, -0.0008], mat: m("fr4"), q: 0 },
+      { seed: [0.08, 0.001], mat: m("si"), q: 15 / (0.02 * 0.002) }, { seed: [0.08, 0.0035], mat: m("al"), q: 0 });
+    Object.assign(sk.physics, { h: 0.003, Tref: 303.15, showField: "T" });
+    sk.mesh.zones.push({ type: "rect", a: [0.06, 0], b: [0.1, 0.021], h: 0.001 });
+    void c1; void c2; void c3; void sinkEdges; void bl; void br; void bottom;
+    return sk;
+  };
+
   FS.EXAMPLES = [
     {
-      name: "Electronics cooling duct (showcase)",
+      name: "Chip + heat sink, air cooling (real units, conjugate)",
+      about: "15 W/m silicon chip under an aluminium heat sink on an FR-4 board, air at 0.17 m/s in a 30 mm duct.",
+      make() { return FS.chipCooling(); }
+    },
+    {
+      name: "Electronics cooling duct (non-dimensional)",
       about: "Air cools a chip, two capacitors and a finned heat sink through a curved duct (Re 100, Pr 0.71).",
       make() { return FS.coolingDuct().sk; }
     },

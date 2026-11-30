@@ -3,7 +3,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.1.0";
+  FS.VERSION = "1.2.0";
   FS.CAPS = FS.CAPS || { transient: false };   // a server-backed numerics layer may add transient runs
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "inlet", "outlet", "slip"];
@@ -115,10 +115,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      points = singularity refinement {p,h0,g,R}: h(r) = h0 + g r for r < R;
      autoCorners = radial refinement at re-entrant (singular) corners, h0 = cornerRatio * h */
   FS.defaultMeshControls = () => ({ growth: 0.3, zones: [], points: [], autoCorners: true, cornerRatio: 0.25, cornerGrowth: 0.25 });
-  FS.DEFAULT_PHYSICS = { nu: 0.01, kappa: 0.01, beta: 0, gdir: [0, -1], Tref: 0, Q: 0, solveFlow: true, solveHeat: true, h: 0.05 };
+  FS.DEFAULT_PHYSICS = { nu: 0.01, kappa: 0.01, beta: 0, gdir: [0, -1], Tref: 0, Q: 0, g: 1, solveFlow: true, solveHeat: true, h: 0.05 };
+  /* real-unit physics for new sketches: gravity g [m/s2], reference temperature Tref [K], mesh size h [m] */
+  FS.REAL_PHYSICS = { gdir: [0, -1], g: 9.81, Tref: 293.15, pref: 101325, Q: 0, solveFlow: true, solveHeat: true, h: 0.002 };
 
   class Sketch {
-    constructor() { this.entities = []; this.physics = JSON.parse(JSON.stringify(FS.DEFAULT_PHYSICS)); this.nextId = 0; this.mesh = FS.defaultMeshControls(); }
+    constructor() {
+      this.entities = []; this.physics = JSON.parse(JSON.stringify(FS.DEFAULT_PHYSICS)); this.nextId = 0; this.mesh = FS.defaultMeshControls();
+      this.regions = [];        // material assignments: {seed:[x,y], mat:{...}, q: W/m3}
+      this.ifaces = {};         // entity id -> "wall" | "open" for fluid|fluid interfaces
+      this.regionDefaults = null; this.units = null;   // null: legacy non-dimensional model (see FS.ensureModel)
+    }
     add(e) { e.id = this.nextId++; this.entities.push(e); return e; }
     remove(e) { this.entities = this.entities.filter((x) => x !== e); }
     byId(i) { return this.entities.find((e) => e.id === i) || null; }
@@ -168,17 +175,43 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return { loops, errors, bad };
     }
-    toJSON() { return { physics: this.physics, mesh: this.mesh, entities: this.entities.map((e) => e.toJSON()) }; }
+    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, entities: this.entities.map((e) => e.toJSON()) }; }
     static fromJSON(d) {
       const s = new Sketch();
       Object.assign(s.physics, d.physics || {});
       s.mesh = Object.assign(FS.defaultMeshControls(), d.mesh || {});
+      s.regions = (d.regions || []).map((r) => ({ seed: r.seed.slice(), mat: Object.assign({}, r.mat), q: +r.q || 0 }));
+      s.ifaces = Object.assign({}, d.ifaces || {});
+      s.regionDefaults = d.regionDefaults ? JSON.parse(JSON.stringify(d.regionDefaults)) : null;
+      s.units = d.units ? Object.assign({}, d.units) : null;
       for (const ed of d.entities || []) s.add(FS.entityFromJSON(ed));
       return s;
     }
     clone() { return Sketch.fromJSON(JSON.parse(JSON.stringify(this.toJSON()))); }
   }
   FS.Sketch = Sketch;
+  /* Sketches without a material model (older files, the benchmark examples) are non-dimensional:
+     one custom fluid with rho = cp = 1, mu = nu, k = kappa, rho*beta*g = beta, holes for inner areas,
+     and the heat source Q applied in every fluid area. */
+  FS.ensureModel = function (sk) {
+    if (sk.regionDefaults) { if (!sk.units) sk.units = { system: "mm", over: {} }; return sk; }
+    const p = sk.physics;
+    sk.regionDefaults = {
+      outer: { id: "custom", name: "Custom fluid (ν, κ)", cat: "Custom", kind: "fluid", rho: 1, cp: 1, k: +p.kappa, mu: +p.nu, beta: +p.beta || 0, src: "U" },
+      inner: { id: "void", name: "Empty (cut-out / hole)", cat: "Special", kind: "void", src: "U" },
+    };
+    p.g = 1; if (p.Tref == null) p.Tref = 0;
+    if (!sk.units) sk.units = { system: "nd", over: {} };
+    return sk;
+  };
+  /* a new, empty real-unit sketch */
+  FS.newSketch = function (units) {
+    const sk = new Sketch();
+    sk.physics = JSON.parse(JSON.stringify(FS.REAL_PHYSICS));
+    sk.regionDefaults = FS.defaultRegionDefaults();
+    sk.units = units ? JSON.parse(JSON.stringify(units)) : { system: "mm", over: {} };
+    return sk;
+  };
 
   FS.rectangle = function (sk, x0, y0, x1, y1) {
     const P = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];

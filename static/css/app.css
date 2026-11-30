@@ -164,3 +164,5 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid #c9d3dc; border
   body.side-open #app { height: 58%; }
   .grab { display: none; }
 }
+#stage.hand #cv { cursor: grab; }
+#stage.probing #hint { visibility: hidden; }
