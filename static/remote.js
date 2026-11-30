@@ -14,7 +14,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   // the in-browser engine (same as the phone) is loaded first; keep it and register this one beside it
-  const LOCAL = { meshSketch: FS.meshSketch, buildFEMesh: FS.buildFEMesh, classCounts: FS.classCounts, Solver: FS.Solver, p2: FS.p2, ELEMENT: FS.ELEMENT || "P2", CAPS: { transient: false } };
+  const LOCAL = { meshSketch: FS.meshSketch, buildFEMesh: FS.buildFEMesh, classCounts: FS.classCounts, Solver: FS.Solver, p2: FS.p2, ELEMENT: FS.ELEMENT || "P2", CAPS: { transient: true } };
 
   // ----------------------------------------------------------- P2 basis (used by render.js)
   function p2(xi, eta) {

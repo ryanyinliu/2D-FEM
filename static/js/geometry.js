@@ -3,8 +3,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.5.0";
-  FS.CAPS = FS.CAPS || { transient: false };   // a server-backed numerics layer may add transient runs
+  FS.VERSION = "1.6.0";
+  FS.CAPS = FS.CAPS || { transient: true };    // the in-browser solver runs transient analyses (BDF2)
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "rotating", "inlet", "flowrate", "pressure", "outlet", "slip", "periodic"];
   FS.HEAT_TYPES = ["insulated", "temperature", "flux", "convection", "radiation", "convrad"];

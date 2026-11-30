@@ -408,6 +408,7 @@
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") + btn("edgeplot", "lines", "Edge plot", !!st.edgePick) +
         (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
+      if (s && s.history && s.heat) h += btn("thist", "lines", "T vs time");
       if (s && s.nframes > 1) h += '<div class="sep"></div>' + btn("fprev", "prev", "Back") + btn("fplay", st.playing ? "pause" : "play", st.playing ? "Pause" : "Play", st.playing) + btn("fnext", "next", "Step");
     }
     tb.innerHTML = h;
@@ -441,7 +442,7 @@
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet, edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
+      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
       mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
       mpdone() { finishPoly(); }, mfine: finenessSheet, marcs: radiiSheet, mcorners: cornersSheet, mquality: qualitySheet,
       msize() { st.showSize = !st.showSize; buildToolbar(); render(); },
@@ -1556,6 +1557,40 @@
     else fallback();
     function fallback() { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) { toast("Select the table text to copy", true); } ta.remove(); }
   }
+  /* temperature against time for every heated / solid area (transient analysis) */
+  const SERIES_COL = ["#e53935", "#1e88e5", "#43a047", "#fb8c00", "#8e24aa", "#00897b", "#6d4c41", "#3949ab", "#c0ca33", "#d81b60", "#546e7a", "#00acc1"];
+  function historySheet() {
+    const s = st.solver, H = s && s.history; if (!H || !s.heat) return toast("Run a transient analysis first (Solve tab → Physics → Analysis)", true);
+    const last = H.t.length - 1, A = H.areas;
+    const t63 = (a) => { if (a.steady == null) return null; const T0 = a.T[0], tgt = T0 + 0.632 * (a.steady - T0); for (let k = 1; k <= last; k++) if (a.T[k] >= tgt) return H.t[k - 1] + (H.t[k] - H.t[k - 1]) * (tgt - a.T[k - 1]) / (a.T[k] - a.T[k - 1] || 1); return null; };
+    const rows = A.map((a, k) => `<tr><td><span class="swatch" style="display:inline-block;background:${SERIES_COL[k % 12]}"></span> ${a.name}</td><td>${fU(a.T[last], "temperature")}</td><td>${a.steady != null ? fU(a.steady, "temperature") : "–"}</td><td>${t63(a) != null ? fU(t63(a), "time") : "–"}</td></tr>`).join("");
+    const csv = "t," + A.map((a) => a.name.replace(/,/g, " ")).join(",") + "\n" + H.t.map((t, k) => [t].concat(A.map((a) => a.T[k])).map((v) => +(+v).toPrecision(8)).join(",")).join("\n");
+    openSheet(`<h2>Temperature vs time</h2><div class="sub">Highest temperature in each area, ${H.t.length - 1} time steps to t = ${fU(H.t[last], "time")}${s.info.transient === "thermal" ? "; flow frozen at the steady state" : ""}. Dashed: steady state.</div>
+      <canvas id="hplot" style="width:100%;height:220px;border:1px solid var(--line);border-radius:10px"></canvas>
+      <table class="kv"><tr><td><b>Area</b></td><td><b>T at end</b></td><td><b>Steady</b></td><td><b>τ (63 %)</b></td></tr>${rows}</table>
+      <div class="btnrow"><button class="btn" id="bCopy">Copy CSV</button><button class="btn primary" id="bOk">Close</button></div>`, (root) => {
+      root.querySelector("#bCopy").onclick = () => copyText(csv);
+      root.querySelector("#bOk").onclick = closeSheet;
+      plotSeries(root.querySelector("#hplot"), H.t, A.map((a, k) => ({ v: a.T, steady: a.steady, col: SERIES_COL[k % 12] })), "temperature");
+    });
+  }
+  function plotSeries(c, t, S, q) {
+    const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+    c.width = W * dpr; c.height = H * dpr; const g = c.getContext("2d"); g.scale(dpr, dpr);
+    let lo = Infinity, hi = -Infinity; for (const x of S) { for (const v of x.v) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } if (isFinite(x.steady)) hi = Math.max(hi, x.steady); }
+    if (!(hi > lo)) hi = lo + 1;
+    const ml = 52, mr = 10, mt = 10, mb = 26, t1 = t[t.length - 1] || 1;
+    const X = (v) => ml + v / t1 * (W - ml - mr), Y = (v) => H - mb - (v - lo) / (hi - lo) * (H - mt - mb);
+    g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+    g.strokeStyle = "#e3e8ee"; g.lineWidth = 1; g.fillStyle = "#5d6b7a"; g.font = "11px system-ui";
+    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(U.num(U.toDisp(v, q), 3), 2, y + 4); }
+    g.fillText(`t = 0 · T ${U.label(q)}`, ml, H - 8); g.textAlign = "right"; g.fillText("t = " + fU(t1, "time"), W - mr, H - 8); g.textAlign = "left";
+    for (const x of S) {
+      g.strokeStyle = x.col; g.lineWidth = 2; g.setLineDash([]); g.beginPath();
+      x.v.forEach((v, k) => { const px = X(t[k]), py = Y(v); if (k) g.lineTo(px, py); else g.moveTo(px, py); }); g.stroke();
+      if (isFinite(x.steady)) { g.lineWidth = 1; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(ml, Y(x.steady)); g.lineTo(W - mr, Y(x.steady)); g.stroke(); g.setLineDash([]); }
+    }
+  }
   function plotLine(c, res) {
     const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
     c.width = W * dpr; c.height = H * dpr; const g = c.getContext("2d"); g.scale(dpr, dpr);
@@ -1602,7 +1637,8 @@
 
   function physicsSheet() {
     const p = st.sk.physics, nd = st.sk.units && st.sk.units.system === "nd";
-    const tr = p.transient = Object.assign({ on: false, dt: 0.02, tEnd: 2, every: 5 }, p.transient || {});
+    const tr = p.transient = Object.assign(nd ? { on: false, dt: 0.02, tEnd: 2, every: 5 } : { on: false, dt: 10, tEnd: 1200, every: 3, mode: "thermal", T0: p.Tref || 293.15 }, p.transient || {});
+    const local = !FS.CAPS.server;
     let R = null; try { R = FS.regions(st.sk); } catch (e) { }
     const mats = R ? Array.from(new Map(R.faces.filter((f) => f.kind !== "void").map((f) => [f.mat.name, f.mat])).values()) : [];
     const mrow = (m) => { const q = FS.matProps(m, p.Tref, p.pref); return `<tr><td><span class="swatch" style="display:inline-block;background:${FS.matColor(m)}"></span> ${m.name}</td><td>${q.kind === "fluid" ? `ν ${fU(q.mu / q.rho, "kinvisc", 3)}<br>Pr ${fU(q.mu * q.cp / q.k, "ratio", 3)}` : `k ${fU(q.k, "conductivity", 3)}`}</td></tr>`; };
@@ -1617,7 +1653,7 @@
       ${nd ? "" : sliderU("pa", "Pressure (gases)", p.pref || 101325, "pressure", 1e4, 1e7, "ideal-gas density", true)}
       <h3>Mesh</h3>${sliderU("h", "Element size h", p.h, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "smaller = finer & slower; more control in the Mesh tab", true)}
       ${FS.ENGINES ? `<h3>Solver engine</h3>${chipRow("eng", [["local", "In-browser P2 (all features)"], ["server", "Server P1 (adds transient)"]], FS.engine)}<div class="sub">The server engine solves one non-dimensional fluid without solid areas.</div>` : ""}
-      ${FS.CAPS.transient ? `<h3>Analysis</h3>${chipRow("an", [["0", "Steady"], ["1", "Transient (BDF2)"]], tr.on ? "1" : "0")}${tr.on ? `<div class="row">${inpU("dt", "Time step Δt", tr.dt, "time")}${inpU("te", "End time", tr.tEnd, "time")}${inp("ev", "Save every (steps)", tr.every)}</div>` : ""}` : ""}
+      ${FS.CAPS.transient ? `<h3>Analysis</h3>${chipRow("an", [["0", "Steady"], ["1", "Transient (BDF2)"]], tr.on ? "1" : "0")}${tr.on ? `${local ? `${chipRow("tm", [["thermal", "Thermal (flow frozen)"], ["coupled", "Flow + heat coupled"]], tr.mode || "thermal")}<div class="sub">${(tr.mode || "thermal") === "thermal" ? "Solves the steady state first, then marches the temperature from the initial temperature with the steady flow frozen: right when the flow settles much faster than the solids heat up (heat sinks, electronics)." : "Marches velocity, pressure and temperature together from rest: for start-up flows and unsteady wakes."}</div><div class="row">${inpU("t0", "Initial temperature T₀", tr.T0 != null ? tr.T0 : p.Tref, "temperature")}</div>` : ""}<div class="row">${inpU("dt", "Time step Δt", tr.dt, "time")}${inpU("te", "End time", tr.tEnd, "time")}${inp("ev", "Save every (steps)", tr.every)}</div>` : ""}` : ""}
       ${mats.length ? `<h3>Materials in this model</h3><table class="kv">${mats.map(mrow).join("")}</table>` : ""}
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSolve">Solve ▶</button></div>`, (root) => {
       const setv = (id, key, q, geom) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v == null) return; snapshot(); p[key] = v; changed(!!geom); }; };
@@ -1627,6 +1663,8 @@
       root.querySelector("#sh").onchange = (e) => { p.solveHeat = e.target.checked; changed(false); };
       root.querySelectorAll("[data-an]").forEach((b) => b.onclick = () => { tr.on = b.dataset.an === "1"; changed(false); physicsSheet(); });
       root.querySelectorAll("[data-eng]").forEach((b) => b.onclick = () => { FS.useEngine(b.dataset.eng); LS.set("fsm.engine", b.dataset.eng); try { localStorage.setItem("fsm.engine", b.dataset.eng); } catch (e) { } st.mesh = null; changed(false); buildToolbar(); physicsSheet(); });
+      root.querySelectorAll("[data-tm]").forEach((b) => b.onclick = () => { tr.mode = b.dataset.tm; changed(false); physicsSheet(); });
+      const t0e = root.querySelector("#t0"); if (t0e) t0e.onchange = (e) => { const v = numU(e.target.value, "temperature"); if (v != null) { tr.T0 = v; changed(false); } };
       for (const [id, key, q] of [["dt", "dt", "time"], ["te", "tEnd", "time"], ["ev", "every", "count"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = (e) => { const v = q === "count" ? num(e.target.value) : numU(e.target.value, q); if (v > 0) { tr[key] = v; changed(false); } }; }
       root.querySelector("#bClose").onclick = closeSheet;
       root.querySelector("#bSolve").onclick = () => { closeSheet(); doSolve(); };
@@ -2101,7 +2139,7 @@
       <li><b>Solve</b>: set gravity, reference temperature and mesh size in <i>Physics</i>; refine the mesh in <i>Refine</i>; then tap <i>Solve</i>. Solids conduct heat, fluids flow (conjugate heat transfer).</li>
       <li><b>Results</b>: switch fields, toggle streamlines, tap to probe values. <i>Probe XY</i> interpolates at typed coordinates; <i>Line</i> plots a field along A→B with its flow rate. <i>Summary</i> shows forces, heat flows and conservation checks.</li></ol>
       <p>Two fingers: pan &amp; zoom. ↶ undoes, ↷ redoes. ☰ has examples and saved sketches. With a keyboard and mouse, press <b>?</b> for all shortcuts.</p>
-      <p><b>Start here:</b> the electronics-cooling duct example is loaded — tap the green <b>Solve ▶</b> button, then explore the Results tab.</p>
+      <p><b>Start here:</b> the vented electronics enclosure is loaded — tap the green <b>Solve ▶</b> button (steady state, then a 1 h warm-up), then explore the Results tab and <b>T vs time</b>.</p>
       <div class="legend"><span><i class="swatch" style="background:#1a2330"></i>wall</span><span><i class="swatch" style="background:#2e7d32"></i>moving</span><span><i class="swatch" style="background:#1565c0"></i>inlet</span><span><i class="swatch" style="background:#c62828"></i>outlet</span><span><i class="swatch" style="background:#7b1fa2"></i>slip</span><span><i class="swatch" style="background:#ff7043;height:8px"></i>T fixed</span><span><i class="swatch" style="background:#fbc02d;height:8px"></i>flux</span><span><i class="swatch" style="background:#26c6da;height:8px"></i>convection</span></div>
       <div class="btnrow"><button class="btn" id="bKeys">Keyboard & mouse</button><button class="btn primary" id="bOk">Got it</button></div></div>`, (root) => { root.querySelector("#bOk").onclick = closeSheet; root.querySelector("#bKeys").onclick = shortcutsSheet; });
   }
@@ -2240,13 +2278,14 @@
       current = s;
       blog(`${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
       if (s.ndof > 60000) blog("Large problem — this may take a while on a phone.");
-      await s.solve();
+      const trn = st.sk.physics.transient;
+      if (trn && trn.on && s.transient) await s.transient(); else await s.solve();
       st.solver = s; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics();
       busy(false);
       st.field = s.flow ? (s.heat && st.sk.physics.showField === "T" ? "T" : "speed") : "T";
       setTab("results"); fit();
       const d = st.diag;
-      let msg = `Solved in ${fU(s.info.time, "cputime", 3)}`;
+      let msg = `Solved in ${fU(s.info.time, "cputime", 3)}` + (s.history ? ` · ${s.info.steps} time steps` : "");
       if (s.heat) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
       if (s.flow) msg += ` · mass ${Math.abs(d.netOutflow) <= 1e-8 * Math.max(1e-12, d.inflow) + 1e-14 ? "✓" : "⚠"}`;
       toast(msg, false, 3500);
@@ -2259,7 +2298,7 @@
 
   // ---------------------------------------------------------- start up
   function loadSketch(sk) {
-    st.sk = sk; st.sel = []; st.pts = []; st.chainStart = null; st.mesh = null; st.solver = null; st.raster = null; st.lines = null; st.line = null; st.probe = null;
+    st.sk = sk; st.sel = []; st.pts = []; st.chainStart = null; st.mesh = null; st.solver = null; st.raster = null; st.lines = null; st.line = null; st.probe = null; st.edgeSel = null; st.edgePick = false;
     autosave(); fit(); buildToolbar(); render();
   }
   window.addEventListener("resize", () => { const flip = (innerWidth > innerHeight) !== (V.W > V.H); resize(); if (flip) { fit(); drawColorbarIfAny(); } toolbarCues(); });

@@ -198,7 +198,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const Tref = +this.ph.Tref || 0, g = this.ph.g == null ? 1 : +this.ph.g;
       this.legacy = !!(sk.units && sk.units.system === "nd");
       const cache = new Map();
-      const E = { rho: new Float64Array(nt), mu: new Float64Array(nt), k: new Float64Array(nt), rc: new Float64Array(nt), bg: new Float64Array(nt), q: new Float64Array(nt), fluid: new Uint8Array(nt), kinv: new Float64Array(nt), fch: new Float64Array(nt) };
+      const E = { rho: new Float64Array(nt), mu: new Float64Array(nt), k: new Float64Array(nt), rc: new Float64Array(nt), bg: new Float64Array(nt), q: new Float64Array(nt), fluid: new Uint8Array(nt), kinv: new Float64Array(nt), fch: new Float64Array(nt), tref: new Float64Array(nt) };
       let nF = 0;
       for (let e = 0; e < nt; e++) {
         const f = R.faces[m.reg[e]] || R.faces[0];
@@ -206,6 +206,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         E.rho[e] = pr.rho || 0; E.mu[e] = pr.mu || 0; E.k[e] = pr.k; E.rc[e] = pr.rho * pr.cp;
         E.bg[e] = (pr.rho || 0) * (pr.beta || 0) * g; E.q[e] = +f.q || 0;
         E.fluid[e] = pr.kind === "fluid" && this.ph.solveFlow ? 1 : 0; nF += E.fluid[e];
+        const ra = f.assigned >= 0 ? sk.regions[f.assigned] : null;          // buoyancy reference: per area (e.g. the supply temperature), else T_ref
+        E.tref[e] = ra && ra.Tb != null && isFinite(+ra.Tb) ? +ra.Tb : Tref;
         const por = f.assigned >= 0 && sk.regions[f.assigned] && sk.regions[f.assigned].porous;     // Darcy-Forchheimer zone
         if (por && +por.K > 0) { E.kinv[e] = 1 / +por.K; E.fch[e] = (+por.CF || 0) * E.rho[e] / Math.sqrt(+por.K); }
         if (!(E.k[e] > 0) || !(E.rc[e] > 0) || (E.fluid[e] && !(E.mu[e] > 0 && E.rho[e] > 0))) throw new Error(`Material “${f.mat.name}” is missing a property (k, ρ, c_p${E.fluid[e] ? ", μ" : ""} must be > 0)`);
@@ -256,7 +258,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     bcs() {
       const m = this.m, sk = this.sk, dv = new Map(), E = this.E;
       this.warnings = (m.warnings || []).slice(); this.slip = []; this.flux = []; this.robin = []; this.hasOutlet = false; this.pinned = [];
-      this.pbc = []; this.rad = []; this.cons = []; const perEdges = [];
+      this.pbc = []; this.openB = []; this.rad = []; this.cons = []; const perEdges = [];
       const cache = new Map();
       const expr = (e, key) => { const src = e.bc[key]; if (!src) return null; const k = e.id + key; if (cache.has(k)) return cache.get(k); let f = null; try { f = FS.compileExpr(src); } catch (err) { this.warnings.push(`#${e.id}: ${err.message}`); } cache.set(k, f); return f; };
       if (this.flow) {
@@ -264,8 +266,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         for (let b = 0; b < m.nb; b++) {
           if (!E.fluid[m.bElem[b]]) continue;                       // outer edge of a solid: no flow condition
           const e = sk.byId(m.bTag[b]), f = e.bc.flow;
-          if (f === "outlet") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); continue; }
-          if (f === "pressure") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); this.pbc.push([b, +e.bc.flowVal[0] || 0]); continue; }
+          if (f === "outlet") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); this.openB.push(b); continue; }
+          if (f === "pressure") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); this.pbc.push([b, +e.bc.flowVal[0] || 0]); this.openB.push(b); continue; }
           if (f === "periodic") { this.hasOutlet = true; outletZones.add(this.zone[m.bElem[b]]); perEdges.push(b); const per = e.bc.per || {}; if (!per.partner && +per.dp) this.pbc.push([b, +per.dp]); continue; }
           if (f === "slip") {          // symmetry / slip: exact for axis-aligned straight edges, penalty otherwise
             const nx = [0, 1, 2].map((g) => m.bnx[3 * b + g]), ny = [0, 1, 2].map((g) => m.bny[3 * b + g]);
@@ -426,8 +428,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
        rho cp u.grad T = div(k grad T) + q_vol.   Solid elements: conduction only. */
     element(e, U, s, jac, ke, re) {
       const m = this.m, ph = this.ph, c = m.conn, E = this.E;
-      const gx = +ph.gdir[0], gy = +ph.gdir[1], Tr = +(ph.Tref || 0);
-      const fluid = this.flow && E.fluid[e], mu = E.mu[e], rho = E.rho[e], kc = E.k[e], rc = E.rc[e], bg = E.bg[e], Q = E.q[e];
+      const gx = +ph.gdir[0], gy = +ph.gdir[1], Tr = E.tref ? E.tref[e] : +(ph.Tref || 0);
+      const fluid = this.flow && E.fluid[e], mu = E.mu[e], rho = E.rho[e], kc = E.k[e], rc = E.rc[e], bg = E.bg[e] * (this.pDriven && !this.tr ? s : 1), Q = E.q[e];   // pressure-driven: buoyancy ramps with the continuation
       const nde = this.nde, flow = this.flow, heat = this.heat;
       const iu = 0, iv = 6, iT = flow ? 12 : 0, ip = flow ? (heat ? 18 : 12) : -1;
       const ue = new Float64Array(6), ve = new Float64Array(6), Te = new Float64Array(6), pe = new Float64Array(3);
@@ -486,7 +488,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           }
         }
         if (fluid && heat && bg && Tr) { re[iu + i] -= bg * gx * Tr * m.Fe[e * 6 + i]; re[iv + i] -= bg * gy * Tr * m.Fe[e * 6 + i]; }
-        if (heat && Q) re[iT + i] -= Q * m.Fe[e * 6 + i];
+        if (heat && Q) re[iT + i] -= Q * this.hScale() * m.Fe[e * 6 + i];
+      }
+      const tr = this.tr;             // transient: BDF inertia  M (a0 x - H), H from earlier time levels
+      if (tr) for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+        const mm = M[o36 + i * 6 + j], n = c[6 * e + j];
+        if (fluid && !tr.frozen) {
+          const a = rho * mm; re[iu + i] += a * (tr.a0 * ue[j] - tr.H[this.ou + n]); re[iv + i] += a * (tr.a0 * ve[j] - tr.H[this.ov + n]);
+          if (jac) { put(iu + i, iu + j, a * tr.a0); put(iv + i, iv + j, a * tr.a0); }
+        }
+        if (heat) { const a = rc * mm; re[iT + i] += a * (tr.a0 * Te[j] - tr.H[this.oT + n]); if (jac) put(iT + i, iT + j, a * tr.a0); }
       }
       if (fluid && E.kinv[e]) {       // Darcy-Forchheimer: + (mu/K) u + (C_F rho / sqrt K) |u| u
         const dk = mu * E.kinv[e];
@@ -532,7 +543,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         return this.pos[(e * nde + li) * nde + lj];
       };
       if (this.heat) {
-        for (const [b, q] of this.flux) for (let a = 0; a < 3; a++) R[this.oT + m.bNodes[3 * b + a]] -= q * m.bF[3 * b + a];
+        const hs = this.hScale();
+        for (const [b, q] of this.flux) for (let a = 0; a < 3; a++) R[this.oT + m.bNodes[3 * b + a]] -= q * hs * m.bF[3 * b + a];
         for (const [b, h, Tinf] of this.robin) for (let a = 0; a < 3; a++) {
           const na = m.bNodes[3 * b + a];
           R[this.oT + na] -= h * Tinf * m.bF[3 * b + a];
@@ -544,8 +556,30 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         }
       }
       if (this.flow) for (const [b, p0] of this.pbc) for (let g = 0; g < 3; g++) {     // traction -p0 n (pressure inlet/outlet)
-        const w = p0 * m.bw[3 * b + g];
+        const w = p0 * (this.pDriven && !this.tr ? this.sNow : 1) * m.bw[3 * b + g];
         for (let a = 0; a < 3; a++) { const na = m.bNodes[3 * b + a]; R[this.ou + na] += w * NE[g][a] * m.bnx[3 * b + g]; R[this.ov + na] += w * NE[g][a] * m.bny[3 * b + g]; }
+      }
+      // open edges (pressure / outlet) are openings to a reservoir at rest: fluid that enters loses its
+      // dynamic pressure, p = p0 - rho/2 |u|^2 (Bernoulli), added as - 1/2 rho (u.n)_- u. This also cancels
+      // the kinetic energy carried in by backflow, so the boundary cannot feed an instability
+      // (directional do-nothing condition, cf. Bazilevs et al. 2009, Braack & Mucha 2014).
+      if (this.flow && !this.legacy) for (const b of this.openB) {
+        const rho = 0.5 * this.E.rho[m.bElem[b]] * s;
+        for (let g = 0; g < 3; g++) {
+          let u = 0, v = 0; for (let a = 0; a < 3; a++) { const n = m.bNodes[3 * b + a]; u += NE[g][a] * U[this.ou + n]; v += NE[g][a] * U[this.ov + n]; }
+          const nx = m.bnx[3 * b + g], ny = m.bny[3 * b + g], un = u * nx + v * ny;
+          if (un >= 0) continue;
+          const w = rho * m.bw[3 * b + g];
+          for (let a = 0; a < 3; a++) {
+            const na = m.bNodes[3 * b + a], wa = w * NE[g][a];
+            R[this.ou + na] -= wa * un * u; R[this.ov + na] -= wa * un * v;
+            if (jac) for (let c = 0; c < 3; c++) {
+              const k = wa * NE[g][c];
+              Ax[edgePos(b, "u", a, "u", c)] -= k * (un + u * nx); Ax[edgePos(b, "u", a, "v", c)] -= k * u * ny;
+              Ax[edgePos(b, "v", a, "u", c)] -= k * v * nx; Ax[edgePos(b, "v", a, "v", c)] -= k * (un + v * ny);
+            }
+          }
+        }
       }
       if (this.heat) for (const [b, eps, Ts] of this.rad) for (let g = 0; g < 3; g++) {   // grey radiation to surroundings at Ts
         let T = 0; for (let a = 0; a < 3; a++) T += NE[g][a] * U[this.oT + m.bNodes[3 * b + a]];
@@ -580,16 +614,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return R;
     }
+    hScale() { return this.flow && !this.legacy && !this.tr && this.sNow != null ? this.sNow : 1; }   // heat sources and fluxes ramp with the continuation (no flow at s = 0 to carry them)
     fieldIndex(f) { if (f === "u") return 0; if (f === "v") return 1; return this.flow ? 2 : 0; }
 
     applyDir(R, U) { for (const i of this.dirIdx) R[i] = U[i] - this.gFull[i]; return R; }
     norm(v) { let s = 0; for (let i = 0; i < v.length; i++) s += v[i] * v[i]; return Math.sqrt(s); }
 
-    async newton(U0, s, tol, maxit, hist) {
+    async newton(U0, s, tol, maxit, hist, keep) {
+      this.sNow = s;
       let U = U0.slice();
       let R = this.applyDir(this.assemble(U, s, false), U), rn = this.norm(R);
       const r0 = Math.max(rn, 1e-30);
-      let F = null, refactor = true;
+      let F = (keep && keep.F) || null, refactor = !F;
       for (let it = 0; it < maxit; it++) {
         if (this.cancel) throw new Error("cancelled");
         hist.push(rn);
@@ -607,7 +643,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           for (let i = 0; i < n; i++) rs[i] = rs[i] > 0 ? 1 / rs[i] : 1;
           for (let c = 0; c < n; c++) { let mx = 0; for (let k = Ap[c]; k < Ap[c + 1]; k++) { Ax[k] *= rs[Ai[k]]; mx = Math.max(mx, Math.abs(Ax[k])); } cs[c] = mx > 0 ? 1 / mx : 1; for (let k = Ap[c]; k < Ap[c + 1]; k++) Ax[k] *= cs[c]; }
           this.rs = rs; this.cs = cs;
-          try { F = FS.luFactor(this.A, this.q, 0.001); this.info.luNnz = F.nnz; this.info.nfact = (this.info.nfact || 0) + 1; }
+          try { F = FS.luFactor(this.A, this.q, 0.001); this.info.luNnz = F.nnz; this.info.nfact = (this.info.nfact || 0) + 1; if (keep) keep.F = F; }
           catch (err) { this.log("  linear solve failed: " + err.message); return [false, U]; }
         }
         const b = new Float64Array(R.length); for (let i = 0; i < R.length; i++) b[i] = -R[i] * this.rs[i];
@@ -623,7 +659,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (!fresh && ls >= 1) break;   // stale Jacobian: refactor instead of backtracking further
         }
         if (!fresh && !(rnn < rn)) { refactor = true; this.log("    (refreshing Jacobian)"); continue; }
-        if (fresh && !(rnn < rn) && rn > 1e-11 * Math.max(r0, 1)) { this.log("    no descent: smaller continuation step"); return [false, U]; }
+        if (fresh && !(rnn < rn) && rn > 1e-11 * Math.max(r0, 1)) {
+          let dm = 0, um = 1; for (let i = 0; i < U.length; i++) { dm = Math.max(dm, Math.abs(dU[i])); um = Math.max(um, Math.abs(U[i])); }
+          if (dm / um < Math.max(tol, 1e-9) * 10) { hist.push(rn); return [true, U]; }     // at round-off: the correction is negligible
+          this.log("    no descent: smaller continuation step"); return [false, U];
+        }
         let dmax = 0, umax = 1;
         for (let i = 0; i < U.length; i++) { dmax = Math.max(dmax, Math.abs(dU[i])); umax = Math.max(umax, Math.abs(Un[i])); }
         const ratio = rnn / Math.max(rn, 1e-300);
@@ -640,19 +680,28 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       tol = tol || 1e-9;
       const t0 = Date.now(), hist = [];
       let U = this.U.slice();
+      this.pDriven = this.flow && !this.legacy && this.pbc.some(([, p]) => p !== 0);   // pressure-driven: the driving pressure ramps with s
       this.log("  Stokes/conduction start (s = 0)");
       let [ok, Us] = await this.newton(U, 0, tol, this.flow ? 3 : 40, hist);     // heat only: converge fully (radiation is nonlinear)
       U = Us;
       if (this.flow) {
-        let sd = 0, ds = this.heat && this.E.bg.some((v) => v !== 0) && !this.legacy ? 0.5 : 1;   // mixed convection: start gently
+        let fails = 0, sd = 0, ds = this.pDriven ? 0.25 : this.heat && this.E.bg.some((v) => v !== 0) && !this.legacy ? 0.5 : 1;   // mixed convection: start gently
         while (sd < 1) {
           const st = Math.min(1, sd + ds);
           this.log(`  convection s = ${st.toFixed(4)}`);
           const [ok2, Un] = await this.newton(U, st, tol, 15, hist);
           if (ok2) { U = Un; sd = st; ds = Math.min(1, 2 * ds); }
-          else { ds *= 0.5; this.log(`  not converged -> step ${ds}`); if (ds < 1 / 512) throw new Error("Newton continuation failed (try a finer mesh, or larger viscosity/diffusivity)"); }
+          else {
+            ds *= 0.5; this.log(`  not converged -> step ${ds}`); fails++;
+            if (fails >= 3 && !this.legacy) { this.log("  switching to pseudo-transient continuation"); U = await this.ptc(U, hist, tol); break; }
+            if (ds < 1 / 512) throw new Error("Newton continuation failed (try a finer mesh, or larger viscosity/diffusivity)");
+          }
         }
       }
+      return this.finishSolve(U, t0, hist);
+    }
+    finishSolve(U, t0, hist) {
+      this.sNow = 1;
       if (this.flow) for (const z of this.pinned) {             // closed zones: zero mean pressure
         const m = this.m; let s = 0, A = 0; const ds = new Set();
         for (let e = 0; e < m.nt; e++) if (this.zone[e] === z) for (let q = 0; q < NQ; q++) { A += m.wdet[e * NQ + q]; for (let k = 0; k < 3; k++) { s += m.wdet[e * NQ + q] * N1[q][k] * U[this.op + this.pmap[3 * e + k]]; ds.add(this.pmap[3 * e + k]); } }
@@ -663,6 +712,127 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.info.time = (Date.now() - t0) / 1000; this.info.ndof = this.ndof; this.info.hist = hist;
       this.cache = {};
       return U;
+    }
+
+    /* relative change between two states: velocity against the largest speed, temperature against
+       the temperature range */
+    change(U, Un) {
+      const n2 = this.m.n2; let du = 0, um = 1e-12, dT = 0, Tlo = Infinity, Thi = -Infinity;
+      if (this.flow) for (let i = 0; i < 2 * n2; i++) { du = Math.max(du, Math.abs(Un[i] - U[i])); um = Math.max(um, Math.abs(Un[i])); }
+      if (this.heat) for (let i = this.oT; i < this.oT + n2; i++) { dT = Math.max(dT, Math.abs(Un[i] - U[i])); Tlo = Math.min(Tlo, Un[i]); Thi = Math.max(Thi, Un[i]); }
+      return Math.max(this.flow ? du / um : 0, this.heat ? dT / Math.max(Thi - Tlo, 1e-6) : 0);
+    }
+
+    /* Pseudo-transient continuation (backward Euler in a fictitious time with a growing step) for
+       steady states that the Reynolds-number continuation finds hard, typically strong buoyancy at
+       low speed. Each pseudo step is damped by the inertia term; as the step grows the iteration
+       becomes Newton's method on the steady equations, which finishes the solve. */
+    async ptc(U, hist, tol) {
+      const m = this.m, E = this.E, tv = [];
+      for (let e = 0; e < m.nt; e++) if (E.fluid[e]) { let A = 0; for (let q = 0; q < NQ; q++) A += m.wdet[e * NQ + q]; tv.push(E.rho[e] * A / E.mu[e]); }
+      tv.sort((a, b) => a - b);
+      const tau = tv[tv.length >> 1] || 1;           // viscous time across a typical element
+      let dt = 0.05 * tau;
+      for (let step = 1; step <= 120; step++) {
+        if (this.cancel) throw new Error("cancelled");
+        const H = new Float64Array(this.ndof); for (let i = 0; i < H.length; i++) H[i] = U[i] / dt;
+        this.tr = { a0: 1 / dt, H, frozen: false };
+        const [ok, Un] = await this.newton(U, 1, 1e-7, 8, hist);
+        this.tr = null;
+        if (!ok) { dt *= 0.3; this.log(`  pseudo-time step failed -> dt = ${dt.toExponential(1)} s`); if (dt < 1e-6 * tau) break; continue; }
+        const ch = this.change(U, Un); U = Un;
+        let vm = 0; if (this.flow) for (let i = 0; i < this.m.n2; i++) vm = Math.max(vm, Math.hypot(U[i], U[this.m.n2 + i]));
+        this.log(`  pseudo-time step ${step}: dt = ${dt.toExponential(1)} s, change ${ch.toExponential(1)}, max speed ${vm.toPrecision(3)} m/s`);
+        if (dt > 1e4 * tau || ch < 1e-4) { const [ok2, Uf] = await this.newton(U, 1, tol, 12, hist); if (ok2) return Uf; }
+        dt *= ch < 0.01 ? 4 : ch < 0.1 ? 2 : 1.25;
+      }
+      throw new Error("Steady solve failed: the flow may have no steady state (try a transient analysis, a finer mesh, or lower speeds)");
+    }
+
+    /* Transient analysis with BDF2 (first step backward Euler), constant time step.
+       mode "thermal": the steady state is solved first (it is the answer at t -> infinity); then the
+         flow is frozen at that steady flow and the temperature is marched from the initial
+         temperature T0 (heat switched on at t = 0). Accurate when the flow settles much faster than
+         the solids heat up (heat sinks, electronics), and cheap: the system is linear in T, so one
+         factorisation serves every step.
+       mode "coupled": velocity, pressure and temperature are marched together from rest at T0. */
+    async transient() {
+      const o = Object.assign({ dt: 1, tEnd: 60, every: 1, mode: "thermal" }, this.ph.transient || {});
+      const dt = +o.dt, nstep = Math.max(1, Math.round(+o.tEnd / dt));
+      if (!(dt > 0)) throw new Error("Time step must be > 0");
+      const thermal = o.mode !== "coupled" || !this.flow;
+      if (thermal && !this.heat) throw new Error("A thermal transient needs “Solve heat” switched on");
+      const every = Math.max(1, Math.round(+o.every || 1), Math.ceil(nstep / 150));     // at most ~150 saved frames
+      const t0 = Date.now(), hist = [], n2 = this.m.n2;
+      const T0 = o.T0 != null && isFinite(+o.T0) ? +o.T0 : this.legacy ? 0 : +this.ph.Tref || 0;
+      let U;
+      const saveDir = [this.dirIdx, this.isDir, this.gFull];
+      if (thermal) {
+        await this.solve();                                  // steady state
+        this.steady = this.U.slice(); this.steadyDiag = this.diagnostics();
+        this.log(`  steady state found; marching the temperature from ${T0} K (flow frozen)`);
+        U = this.steady.slice();
+        if (this.flow) {                                     // freeze u, v, p as Dirichlet values
+          const isDir = this.isDir.slice(), gFull = this.gFull.slice(), idx = Array.from(this.dirIdx);
+          for (let i = 0; i < this.ndof; i++) if ((i < this.oT || i >= this.op) && !isDir[i]) { isDir[i] = 1; gFull[i] = U[i]; idx.push(i); }
+          this.isDir = isDir; this.gFull = gFull; this.dirIdx = Int32Array.from(idx);
+        }
+      } else {
+        U = new Float64Array(this.ndof);
+      }
+      if (this.heat) for (let i = 0; i < n2; i++) U[this.oT + i] = T0;
+      for (const i of this.dirIdx) U[i] = this.gFull[i];
+      const frames = [], keep = {};
+      this.history = { t: [], Tmax: [], areas: this.areaList() };
+      if (this.steady && this.heat) { const sv = this.areaTmax(this.steady); this.history.areas.forEach((ar, k) => (ar.steady = sv[k])); let T = -Infinity; for (let i = 0; i < n2; i++) T = Math.max(T, this.steady[this.oT + i]); this.history.steadyMax = T; }
+      const record = (t, U) => {
+        this.history.t.push(t);
+        if (this.heat) { const mx = this.areaTmax(U); let T = -Infinity; for (let i = 0; i < n2; i++) T = Math.max(T, U[this.oT + i]); this.history.Tmax.push(T); this.history.areas.forEach((a, k) => a.T.push(mx[k])); }
+      };
+      const save = (t, U, k) => { this.U = U; this._R = null; frames.push({ t, U: U.slice(), step: k, diag: this.diagnostics() }); };
+      this.tr = null; save(0, U, 0); record(0, U);
+      let Uold = U, Uolder = null;
+      try {
+        for (let k = 1; k <= nstep; k++) {
+          if (this.cancel) throw new Error("cancelled");
+          const H = new Float64Array(this.ndof), bdf2 = k > 1, a0 = bdf2 ? 1.5 / dt : 1 / dt;
+          for (let i = 0; i < this.ndof; i++) H[i] = bdf2 ? (2 * Uold[i] - 0.5 * Uolder[i]) / dt : Uold[i] / dt;
+          if (k === 2) keep.F = null;                        // a0 changed
+          this.tr = { a0, H, frozen: thermal };
+          let [ok, Un] = await this.newton(Uold, 1, 1e-8, 12, hist, keep);
+          if (!ok) { keep.F = null; [ok, Un] = await this.newton(Uold, 1, 1e-8, 20, hist, keep); }
+          if (!ok) throw new Error(`time step ${k} (t = ${(k * dt).toPrecision(4)} s) did not converge: use a smaller time step`);
+          Uolder = Uold; Uold = Un;
+          const t = k * dt; record(t, Un);
+          if (k % every === 0 || k === nstep) { this.log(`  t = ${t.toPrecision(4)}  (step ${k}/${nstep})`); save(t, Un, k); }
+          if (k % 5 === 0) await new Promise((r) => setTimeout(r, 0));
+        }
+      } finally {
+        [this.dirIdx, this.isDir, this.gFull] = saveDir;
+      }
+      this.tr = null; this.frames = frames; this.nframes = frames.length; this.times = frames.map((f) => f.t);
+      this.info.time = (Date.now() - t0) / 1000; this.info.ndof = this.ndof; this.info.hist = hist; this.info.steps = nstep; this.info.transient = o.mode;
+      await this.loadFrame(frames.length - 1);
+      return this.U;
+    }
+    async loadFrame(k) {
+      const f = this.frames[k]; this.frame = k; this.t = f.t; this.U = f.U; this._R = null; this.cache = {}; this.frameDiag = f.diag;
+    }
+    /* heated / solid areas tracked over time: every area that has a heat source or is solid */
+    areaList() {
+      const R = this.regions, out = [];
+      R.faces.forEach((f, i) => {
+        if (f.mat.kind === "void" || !(f.q || f.mat.kind === "solid")) return;
+        const ra = f.assigned >= 0 ? this.sk.regions[f.assigned] : null, mat = f.mat.name.split(" (")[0];
+        out.push({ face: i, name: ra && ra.label ? `${ra.label} (${mat})` : mat + (f.q ? " (heated)" : ""), q: +f.q || 0, T: [] });
+      });
+      if (!out.length) R.faces.forEach((f, i) => { if (f.mat.kind === "fluid") out.push({ face: i, name: f.mat.name.split(" (")[0] + " (hottest point)", q: 0, T: [] }); });
+      return out.slice(0, 12);
+    }
+    areaTmax(U) {
+      const m = this.m, A = this.history.areas, idx = new Map(A.map((a, k) => [a.face, k])), mx = A.map(() => -Infinity);
+      for (let e = 0; e < m.nt; e++) { const k = idx.get(m.reg[e]); if (k == null) continue; for (let j = 0; j < 6; j++) { const T = U[this.oT + m.conn[6 * e + j]]; if (T > mx[k]) mx[k] = T; } }
+      return mx;
     }
 
     field(name) {
@@ -768,6 +938,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return q;
     }
     diagnostics() {
+      if (this.frameDiag && !this.tr) return this.frameDiag;
       const m = this.m, U = this.U, d = {};
       let flux = 0, inflow = 0, adv = 0;
       if (this.flow) {
@@ -803,8 +974,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           per[e.id] = q; tot += q; abs += Math.abs(q);
         }
         let src = 0; for (let e = 0; e < m.nt; e++) if (this.E.q[e]) { let a = 0; for (let q = 0; q < NQ; q++) a += m.wdet[e * NQ + q]; src += this.E.q[e] * a; }
-        d.heatPer = per; d.advOut = adv; d.heatSource = src;
-        d.energyRel = Math.abs(tot + src - adv) / Math.max(abs + Math.abs(src) + Math.abs(adv), 1e-30);
+        let stor = 0;                                        // transient: heat stored per second, int rho cp dT/dt
+        if (this.tr) for (let e = 0; e < m.nt; e++) for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) { const n = m.conn[6 * e + j]; stor += this.E.rc[e] * m.M[e * 36 + i * 6 + j] * (this.tr.a0 * U[this.oT + n] - this.tr.H[this.oT + n]); }
+        d.heatPer = per; d.advOut = adv; d.heatSource = src; d.stored = stor;
+        d.energyRel = Math.abs(tot + src - adv - stor) / Math.max(abs + Math.abs(src) + Math.abs(adv) + Math.abs(stor), 1e-30);
       }
       return d;
     }
