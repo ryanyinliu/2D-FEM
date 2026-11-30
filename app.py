@@ -204,14 +204,16 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path
         if path in ("/", "/index.html"):
             path = "/static/index.html"
-        if path.startswith("/static/"):
-            fn = os.path.normpath(os.path.join(STATIC, path[len("/static/"):]))
+        if not path.startswith("/api/"):                  # GUI files (index uses relative js/, css/ paths)
+            rel = path[len("/static/"):] if path.startswith("/static/") else path.lstrip("/")
+            fn = os.path.normpath(os.path.join(STATIC, rel))
             if not fn.startswith(STATIC) or not os.path.isfile(fn):
                 return self._send(404, {"error": "not found"})
-            ctype = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
-                     ".svg": "image/svg+xml"}.get(os.path.splitext(fn)[1], "application/octet-stream")
+            ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"
+                     }.get(os.path.splitext(fn)[1], "application/octet-stream")
             with open(fn, "rb") as fh:
-                return self._send(200, fh.read(), ctype + "; charset=utf-8")
+                return self._send(200, fh.read(), ctype)
         if path == "/api/presets":
             return self._send(200, {k: presets.get(k) for k in presets.PRESETS})
         job = JOBS.get(q.get("job", ""))

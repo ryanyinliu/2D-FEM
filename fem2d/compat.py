@@ -9,7 +9,7 @@ GUI JSON (``Sketch.toJSON`` plus explicit ids)::
     bc = {"flow": wall|moving|inlet|outlet|slip, "flowVal": [a, b],
           "heat": insulated|temperature|flux|convection, "heatVal": [a, b]}
 
-flowVal: moving -> wall velocity (Ux, Uy); inlet -> (U, 1 = parabolic / 0 = uniform).
+flowVal: moving -> wall velocity (Ux, Uy); inlet -> (U, 1 = parabolic / 0 = uniform[, angle deg]).
 heatVal: temperature -> (T,); flux -> (q,); convection -> (h, T_inf).
 """
 import math
@@ -28,6 +28,9 @@ def _bc(bc):
         flow["U"] = [float(fv[0]), float(fv[1])]
     elif ft == "inlet":
         flow.update(speed=float(fv[0]), profile="parabolic" if float(fv[1]) == 1 else "uniform")
+        raw = (bc.get("flowVal") or bc.get("flow_val") or [])
+        if len(raw) > 2 and raw[2] is not None and raw[2] != "":
+            flow["angle"] = float(raw[2])                 # explicit inflow direction (deg from +x)
     heat = {"type": ht}
     if ht == "temperature":
         heat["T"] = float(hv[0])

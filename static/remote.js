@@ -24,6 +24,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return [N, dN];
   }
   FS.p2 = p2;
+  FS.CAPS = { transient: true };     // the server also runs BDF2 transient analyses (frames)
+  FS.ELEMENT = "P1";
 
   // ----------------------------------------------------------------- server I/O
   FS.guiDoc = function (sk, h) {

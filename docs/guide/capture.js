@@ -33,21 +33,22 @@ const OUT = __dirname + '/shots';
   // 1 help sheet
   await shot('01_help', [await box('#sheet #bOk')]); await page.click('#sheet #bOk');
   // 2 clear the default example
-  await shot('02_clear', [await box(act('clear'))]); await page.click(act('clear'));
+  await page.click('#tabs [data-tab="sketch"]');
+  await shot('02_clear', [await box('#tabs [data-tab="sketch"]'), await box(act('clear'))]); await page.click(act('clear'));
   await shot('03_confirm', [await box('#bYes')]); await page.click('#bYes');
   // 3 rectangle with typed corners
   await shot('04_rect_tool', [await box(act('tool:rect'))]); await page.click(act('tool:rect'));
   await shot('05_typexy', [await box(act('xy'))]); await page.click(act('xy'));
   await fill('#ax', 0); await fill('#ay', 0);
-  await shot('06_corner1', [await box('#ax'), await box('#ay'), await box('#bAbs')]); await page.click('#bAbs');
+  await shot('06_corner1', [await box('#ax'), await box('#ay'), await box('#bPlace')]); await page.click('#bPlace');
   await page.click(act('xy')); await fill('#ax', 2); await fill('#ay', 1);
-  await shot('07_corner2', [await box('#ax'), await box('#ay'), await box('#bAbs')]); await page.click('#bAbs');
+  await shot('07_corner2', [await box('#ax'), await box('#ay'), await box('#bPlace')]); await page.click('#bPlace');
   await page.waitForTimeout(300);
   await shot('08_fit', [await box('#btnFit')]); await page.click('#btnFit');
   // 4 circle
   await shot('09_circle_tool', [await box(act('tool:circle')), await box(act('xy'))]);
   await page.click(act('tool:circle')); await page.click(act('xy')); await fill('#ax', 0.6); await fill('#ay', 0.5);
-  await shot('10_centre', [await box('#ax'), await box('#ay'), await box('#bAbs')]); await page.click('#bAbs');
+  await shot('10_centre', [await box('#ax'), await box('#ay'), await box('#bPlace')]); await page.click('#bPlace');
   await page.click(act('xy')); await page.waitForTimeout(200); await fill('#rr', 0.15);
   await page.locator('#bRad').scrollIntoViewIfNeeded(); await shotSel('11_radius', ['#rr', '#bRad']); await page.click('#bRad');
   await page.click(act('tool:select')); await page.waitForTimeout(300);
@@ -95,6 +96,19 @@ const OUT = __dirname + '/shots';
   await page.click(act('field:T')); await page.waitForTimeout(500);
   const pr = await pt(1.1, 0.5); await page.mouse.click(pr.at[0], pr.at[1]); await page.waitForTimeout(400);
   await shot('30_probe', [pr, await box('#probe')]);
+  // interpolation: Probe XY at a typed point, then a line probe across the channel
+  await shot('30b_probexy_btn', [await box(act('probexy'))]); await page.click(act('probexy')); await page.waitForTimeout(300);
+  await fill('#qx', 1.2); await fill('#qy', 0.5);
+  await shotSel('30c_probexy', ['#qx', '#qy', '#bProbe']); await page.click('#bProbe'); await page.waitForTimeout(400);
+  await shotSel('30d_probexy_result', ['#sheetBody table.kv']); await page.click('#sheet #bClose');
+  await shot('30e_line_btn', [await box(act('lineprobe'))]); await page.click(act('lineprobe')); await page.waitForTimeout(300);
+  await page.click('#sheet [data-lf="u"]'); await page.waitForTimeout(200);
+  await fill('#la0', 1.2); await fill('#la1', 0); await fill('#lb0', 1.2); await fill('#lb1', 1); await fill('#ln', 101);
+  await shotSel('30f_line', ['#la0', '#la1', '#lb0', '#lb1', '#ln', '#sheet [data-lf="u"]', '#bLine']);
+  await page.click('#bLine'); await page.waitForTimeout(600);
+  await page.locator('#lplot').scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+  await shot('30g_line_result', [await box('#lplot')]); await page.click('#sheet #bClose'); await page.waitForTimeout(300);
+  await page.evaluate(() => { const t = document.getElementById('toolbar'); t.scrollLeft = t.scrollWidth; });
   await shot('31_summary_btn', [await box(act('summary'))]); await page.click(act('summary')); await page.waitForTimeout(400);
   await shot('32_summary', [await box('#sheetBody table.kv')]);
   await page.click('#sheet #bOk');

@@ -48,6 +48,13 @@ The interface is a touch-first single page (`static/index.html`) with four tabs:
 
 The ☰ menu has examples, named saves (browser storage), JSON import/export and the help sheet.
 
+**Entering points, vectors and interpolating results:**
+- **Type XY** places a point as *x, y*, polar *r, θ*, length & angle, Δx/Δy, or *between two points* (fraction t).
+- **Vectors:** moving-wall velocity as components or magnitude & direction; inlet flow normal to the edge or at an angle θ; gravity by direction vector or angle.
+- **Results:** **Probe XY** interpolates all fields at typed coordinates. **Line** samples a field along A→B, with a plot, statistics, the flow rate ∫u·n ds and a CSV copy.
+
+The GUI files (`static/js/{geometry,examples,render,app}.js`, `static/css/app.css`) are shared verbatim with the Android app (`fluidsim2d-android/www`). Run `python3 tools/sync_gui.py ../fluidsim2d-android` to update them. Only `static/remote.js` differs: it connects the GUI to this Python solver and adds transient analysis.
+
 The GUI's numerics run in the Python server. `static/remote.js` sends the sketch to `app.py`. `fem2d/compat.py` translates it, and fem2d meshes it with Triangle and solves the stabilised P1 FEM (`fem2d/case.py`).
 
 ## Verification

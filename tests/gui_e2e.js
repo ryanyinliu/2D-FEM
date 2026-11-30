@@ -20,7 +20,7 @@ const W = (page, x, y) => page.evaluate(([x, y]) => { const a = window.__app, r 
 const tap = async (page, x, y) => { const [a, b] = await W(page, x, y); await page.mouse.click(a, b); await page.waitForTimeout(60); };
 const act = (page, a) => page.click(`#toolbar [data-act="${a}"]`);
 const tab = (page, t) => page.click(`#tabs [data-tab="${t}"]`);
-async function typeXY(page, x, y) { await act(page, 'xy'); await page.fill('#ax', String(x)); await page.fill('#ay', String(y)); await page.click('#bAbs'); await page.waitForTimeout(80); }
+async function typeXY(page, x, y) { await act(page, 'xy'); await page.fill('#ax', String(x)); await page.fill('#ay', String(y)); await page.click('#bPlace'); await page.waitForTimeout(80); }
 async function waitSolved(page) {
   await page.waitForFunction(() => window.__app.st.solver && window.__app.st.tab === 'results', null, { timeout: 600000 });
   await page.waitForTimeout(700);
@@ -29,7 +29,7 @@ async function waitSolved(page) {
 (async () => {
   const browser = await chromium.launch();
   await session(browser, { viewport: { width: 1280, height: 800 } }, 'desktop', async (page) => {
-    await act(page, 'clear'); await page.click('#bYes');
+    await tab(page, 'sketch'); await act(page, 'clear'); await page.click('#bYes');
     await act(page, 'tool:rect'); await typeXY(page, 0, 0); await typeXY(page, 2, 1);
     await act(page, 'tool:circle'); await typeXY(page, 0.6, 0.5);
     await act(page, 'xy'); await page.fill('#rr', '0.15'); await page.click('#bRad');

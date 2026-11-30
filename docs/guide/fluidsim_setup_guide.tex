@@ -90,8 +90,9 @@ A closed contour inside another contour becomes a hole.
 \step{Close the welcome help}{01_help}{The first time you open the app, a help sheet appears.  Click
 \ui{Got it}.  You can reopen it later with the \ui{?} button at the top right.}
 
-\step{Clear the example sketch}{02_clear}{The app starts with an example (a square cavity).  In the
-bottom toolbar, click \ui{Clear all}.}
+\step{Clear the example sketch}{02_clear}{The app opens with the heat-sink showcase on the
+\emph{Solve} tab.  Click \badge{1} tab \ui{1 Sketch}, then \badge{2} \ui{Clear all} in the bottom
+toolbar.}
 
 \step{Confirm}{03_confirm}{Click the red \ui{Clear all} button to confirm.  If you change your mind
 later, the undo arrow at the top right brings the sketch back.}
@@ -215,7 +216,31 @@ gives the scale.}
 A readout shows the coordinates, velocity $(u,v)$, speed, pressure $p$ and temperature $T$ at that
 point.  The hot wake behind the cylinder and its recirculation bubble are visible.}
 
-\step{Open the Summary}{31_summary_btn}{Click \ui{Summary} in the toolbar.}
+\step{Interpolate at a typed point}{30b_probexy_btn}{Click \ui{Probe XY} in the toolbar to read the
+fields at exact coordinates instead of tapping.}
+
+\step{Enter the point}{30c_probexy}{Type \badge{1} $x=1.2$ and \badge{2} $y=0.5$, then click
+\badge{3} \ui{Interpolate}.  The chips above the fields offer other ways to enter the point: polar
+($r,\theta$ from the origin) or a length and angle from the last probe.}
+
+\step{Read the interpolated values}{30d_probexy_result}{The table lists $u$, $v$, $|\mathbf u|$, $p$,
+$T$, $\omega$ and the velocity direction at the point.  The values are interpolated with the
+element shape functions, and a marker shows the point on the plot.  Click \ui{Close}.}
+
+\step{Open the line probe}{30e_line_btn}{Click \ui{Line} to sample a field along a straight line.}
+
+\step{Define the line A\textrightarrow B}{30f_line}{Enter \badge{1}\badge{2} A $=(1.2,\,0)$ and
+\badge{3}\badge{4} B $=(1.2,\,1)$, a vertical cut across the channel behind the cylinder.  Set
+\badge{5} 101 points, choose the field \badge{6} \ui{u}, and click \badge{7} \ui{Sample line}.
+\emph{Length \& direction} lets you give B as a vector from A instead.}
+
+\step{Read the profile}{30g_line_result}{The plot shows $u$ along the cut, with its minimum, maximum
+and mean.  The \emph{flow rate} $\int\mathbf u\cdot\mathbf n\,\mathrm ds$ should equal the inflow
+(width $1\times U=1$), which checks mass conservation.  \emph{Copy CSV} copies the sampled table.  Click
+\ui{Close}.}
+
+\step{Open the Summary}{31_summary_btn}{Scroll the toolbar if needed (the \ui{\textrightarrow} arrow at its
+edge) and click \ui{Summary}.}
 
 \step{Check the run}{32_summary}{The summary lists the unknowns, solve time and cell counts.
 \emph{Net mass outflow} and \emph{Energy balance error} should be green and tiny (about

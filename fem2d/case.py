@@ -12,7 +12,7 @@ Weak-form treatment on an edge Gamma_e (n = outward unit normal):
 
     wall      u = 0                              (Dirichlet)
     moving    u = U t                            (Dirichlet, t = edge tangent)
-    inlet     u = -U f(s) n                      (Dirichlet, f = 1 or 4s(1-s))
+    inlet     u = -U f(s) n  or  U f(s) (cos a, sin a)   (Dirichlet, f = 1 or 4s(1-s))
     outlet    nu du/dn - p n = 0                 (natural, "do nothing")
     slip      u.n = 0, zero shear                (penalty  gamma int (w.n)(u.n))
     temperature  T = T_w                         (Dirichlet; reaction = heat in)
@@ -145,7 +145,7 @@ class Case:
             elif f["type"] == "inlet":
                 U = float(f["speed"])
                 speeds.append(abs(U))
-                self.velocity_bc.append((e["id"], self._inlet(e, U, f["profile"])))
+                self.velocity_bc.append((e["id"], self._inlet(e, U, f["profile"], f.get("angle"))))
         for eid, _ in self.velocity_bc:        # later entries win at shared corner nodes
             for nd in m.walls[eid]:
                 self.V_owner[nd] = eid
@@ -201,11 +201,16 @@ class Case:
             return U * t[:, 0], U * t[:, 1]
         return f
 
-    def _inlet(self, e, U, profile):
+    def _inlet(self, e, U, profile, angle=None):
+        """Inflow u = U f(s) d, with d = -n (normal into the domain) or the unit vector at `angle` deg."""
         m = self.mesh
         nrm = self._node_normals(e["id"])
         nodes = m.walls[e["id"]]
-        lut_n = {nd: nrm[nd] / (np.linalg.norm(nrm[nd]) or 1) for nd in nodes}
+        if angle is not None:
+            d = np.array([np.cos(np.radians(angle)), np.sin(np.radians(angle))])
+            lut_n = {nd: -d for nd in nodes}          # value below is -mag * lut_n
+        else:
+            lut_n = {nd: nrm[nd] / (np.linalg.norm(nrm[nd]) or 1) for nd in nodes}
         lut_s = {}
         if e["type"] == "line":
             p1, p2 = np.asarray(e["p1"], float), np.asarray(e["p2"], float)
