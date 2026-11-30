@@ -166,3 +166,6 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid #c9d3dc; border
 }
 #stage.hand #cv { cursor: grab; }
 #stage.probing #hint { visibility: hidden; }
+.rlist .rrow { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.rlist .rrow span { flex: 1; min-width: 0; }
+.rlist .rrow .chip { flex: 0 0 auto; }

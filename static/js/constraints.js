@@ -1,0 +1,189 @@
+/* constraints.js - persistent sketch relations and dimensions (SolidWorks style)
+   Unknowns: the entity parameters (line x0 y0 x1 y1; circle cx cy r; arc cx cy r a0 sweep).
+   Points:   line p0 p1 · arc c s(start) t(end) · circle c.
+   Relations (sk.rel): {type, a, b, pa:{e,k}, pb:{e,k}, v}
+     horizontal, vertical (line or two points) · parallel, perpendicular, collinear (2 lines) ·
+     coincident (2 points) · onEntity (point, entity) · midpoint (point, line) · tangent (line|arc|circle, arc|circle) ·
+     concentric, equal (2 lines, or 2 arcs/circles) · fix (point or entity) ·
+     dimensions: length (line), radius, diameter (arc/circle), distance (2 points, or point/line, or 2 parallel lines), angle (2 lines, deg).
+   Connectivity is kept automatically: endpoints that coincide stay together, endpoints lying on an edge stay on it.
+   Solve: damped Gauss-Newton (Levenberg-Marquardt) on  sum w r^2 + eps |x - x0|^2  (relations weight 1, closeness 1e-8),
+   numerical Jacobian. A drag adds a soft target for one point. */
+var FS = (typeof FS !== "undefined") ? FS : {};
+(function (FS) {
+  "use strict";
+  const NP = { line: 4, circle: 3, arc: 5 };
+  const getP = (e) => e.kind === "line" ? [e.p0[0], e.p0[1], e.p1[0], e.p1[1]] : e.kind === "circle" ? [e.c[0], e.c[1], e.r] : [e.c[0], e.c[1], e.r, e.a0, e.sweep];
+  const setP = (e, v) => { if (e.kind === "line") { e.p0 = [v[0], v[1]]; e.p1 = [v[2], v[3]]; } else if (e.kind === "circle") { e.c = [v[0], v[1]]; e.r = Math.abs(v[2]); } else { e.c = [v[0], v[1]]; e.r = Math.abs(v[2]); e.a0 = v[3]; e.sweep = v[4]; } };
+  function ptOf(kind, v, k) {
+    if (kind === "line") return k === "p1" ? [v[2], v[3]] : [v[0], v[1]];
+    if (k === "c" || kind === "circle") return [v[0], v[1]];
+    const a = k === "t" ? v[3] + v[4] : v[3]; return [v[0] + v[2] * Math.cos(a), v[1] + v[2] * Math.sin(a)];
+  }
+  FS.pointKeys = (e) => e.kind === "line" ? ["p0", "p1"] : e.kind === "arc" ? ["s", "t", "c"] : ["c"];
+  FS.pointOf = (e, k) => ptOf(e.kind, getP(e), k);
+  FS.REL_NAMES = { horizontal: "Horizontal", vertical: "Vertical", parallel: "Parallel", perpendicular: "Perpendicular", collinear: "Collinear", coincident: "Coincident", onEntity: "On edge", midpoint: "Midpoint", tangent: "Tangent", concentric: "Concentric", equal: "Equal", fix: "Fixed", length: "Length", radius: "Radius", diameter: "Diameter", distance: "Distance", angle: "Angle" };
+  FS.REL_GLYPH = { horizontal: "H", vertical: "V", parallel: "∥", perpendicular: "⊥", collinear: "⁄⁄", coincident: "•", onEntity: "◦", midpoint: "M", tangent: "T", concentric: "◎", equal: "=", fix: "⚓" };
+  FS.isDimension = (r) => ["length", "radius", "diameter", "distance", "angle"].includes(r.type);
+
+  /* implicit relations from the current geometry: shared endpoints, endpoints lying on another edge */
+  function implicit(sk, tol) {
+    const out = [], pts = [];
+    for (const e of sk.entities) for (const k of FS.pointKeys(e)) if (k !== "c") pts.push({ e: e.id, k, p: FS.pointOf(e, k) });
+    const seen = new Set();
+    for (let i = 0; i < pts.length; i++) {
+      if (seen.has(i)) continue;
+      for (let j = i + 1; j < pts.length; j++) if (!seen.has(j) && Math.hypot(pts[i].p[0] - pts[j].p[0], pts[i].p[1] - pts[j].p[1]) <= tol) { out.push({ type: "coincident", pa: pts[i], pb: pts[j], implicit: true }); seen.add(j); }
+    }
+    for (const q of pts) for (const e of sk.entities) {
+      if (e.id === q.e) continue;
+      const pr = e.project(q.p); if (pr.t <= 1e-6 || pr.t >= 1 - 1e-6 && e.kind !== "circle") continue;
+      if (Math.hypot(pr.pt[0] - q.p[0], pr.pt[1] - q.p[1]) <= tol && !pts.some((o) => o.e === e.id && Math.hypot(o.p[0] - q.p[0], o.p[1] - q.p[1]) <= tol)) out.push({ type: "onEntity", pa: q, b: e.id, implicit: true });
+    }
+    return out;
+  }
+
+  /* residuals of one relation; P(id) -> parameter array, K(id) -> kind */
+  function resid(r, P, K, scale) {
+    const pt = (q) => ptOf(K(q.e), P(q.e), q.k);
+    const dir = (id) => { const v = P(id); return [v[2] - v[0], v[3] - v[1]]; };
+    const unit = (d) => { const L = Math.hypot(d[0], d[1]) || 1e-300; return [d[0] / L, d[1] / L]; };
+    const R = (id) => Math.abs(P(id)[2]), C = (id) => [P(id)[0], P(id)[1]];
+    const lineDist = (p, id) => { const v = P(id), u = unit([v[2] - v[0], v[3] - v[1]]); return (p[0] - v[0]) * u[1] - (p[1] - v[1]) * u[0]; };
+    switch (r.type) {
+      case "horizontal": if (r.pa && r.pb) return [pt(r.pa)[1] - pt(r.pb)[1]]; { const d = dir(r.a); return [d[1]]; }
+      case "vertical": if (r.pa && r.pb) return [pt(r.pa)[0] - pt(r.pb)[0]]; { const d = dir(r.a); return [d[0]]; }
+      case "parallel": { const a = unit(dir(r.a)), b = unit(dir(r.b)); return [scale * (a[0] * b[1] - a[1] * b[0])]; }
+      case "perpendicular": { const a = unit(dir(r.a)), b = unit(dir(r.b)); return [scale * (a[0] * b[0] + a[1] * b[1])]; }
+      case "collinear": { const a = unit(dir(r.a)), b = unit(dir(r.b)), q = P(r.b); return [scale * (a[0] * b[1] - a[1] * b[0]), lineDist([q[0], q[1]], r.a)]; }
+      case "coincident": { const a = pt(r.pa), b = pt(r.pb); return [a[0] - b[0], a[1] - b[1]]; }
+      case "onEntity": { const p = pt(r.pa); return K(r.b) === "line" ? [lineDist(p, r.b)] : [Math.hypot(p[0] - C(r.b)[0], p[1] - C(r.b)[1]) - R(r.b)]; }
+      case "midpoint": { const p = pt(r.pa), v = P(r.b); return [p[0] - (v[0] + v[2]) / 2, p[1] - (v[1] + v[3]) / 2]; }
+      case "tangent": {
+        if (K(r.a) === "line") return [Math.abs(lineDist(C(r.b), r.a)) - R(r.b)];
+        const d = Math.hypot(C(r.a)[0] - C(r.b)[0], C(r.a)[1] - C(r.b)[1]);
+        return [r.inner ? d - Math.abs(R(r.a) - R(r.b)) : d - (R(r.a) + R(r.b))];
+      }
+      case "concentric": return [C(r.a)[0] - C(r.b)[0], C(r.a)[1] - C(r.b)[1]];
+      case "equal": if (K(r.a) === "line") { const a = dir(r.a), b = dir(r.b); return [Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1])]; } return [R(r.a) - R(r.b)];
+      case "fix": if (r.pa) { const p = pt(r.pa); return [p[0] - r.at[0], p[1] - r.at[1]]; } return P(r.a).map((x, i) => (x - r.at[i]) * (i >= 3 && K(r.a) === "arc" ? scale : 1));
+      case "length": { const d = dir(r.a); return [Math.hypot(d[0], d[1]) - r.v]; }
+      case "radius": return [R(r.a) - r.v];
+      case "diameter": return [2 * R(r.a) - r.v];
+      case "distance":
+        if (r.pa && r.pb) { const a = pt(r.pa), b = pt(r.pb); return [Math.hypot(a[0] - b[0], a[1] - b[1]) - r.v]; }
+        if (r.pa) return [Math.abs(lineDist(pt(r.pa), r.b)) - r.v];
+        { const q = P(r.b); return [Math.abs(lineDist([q[0], q[1]], r.a)) - r.v]; }
+      case "angle": { const a = unit(dir(r.a)), b = unit(dir(r.b)); const ang = Math.acos(Math.max(-1, Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1])))); return [scale * (ang - (r.v % 180 > 90 ? 180 - r.v % 180 : r.v % 180) * Math.PI / 180)]; }
+    }
+    return [];
+  }
+
+  /* solve all relations; opt.drag = {pt:{e,k}, to:[x,y]}; returns {ok, maxRes, dof}. On failure the geometry is restored. */
+  FS.solveRelations = function (sk, opt) {
+    opt = opt || {};
+    const rel = (sk.rel || []).filter((r) => !r.off);
+    const scale = sk.scale(), tol = 1e-6 * scale;
+    const all = implicit(sk, tol).concat(rel);
+    if (!all.length && !opt.drag) return { ok: true, maxRes: 0, dof: null };
+    const ents = sk.entities, idx = new Map(); let n = 0;
+    for (const e of ents) { idx.set(e.id, n); n += NP[e.kind]; }
+    const x0 = new Float64Array(n); for (const e of ents) getP(e).forEach((v, i) => { x0[idx.get(e.id) + i] = v; });
+    const kindOf = new Map(ents.map((e) => [e.id, e.kind]));
+    const F = (x) => {
+      const P = (id) => Array.from(x.subarray(idx.get(id), idx.get(id) + NP[kindOf.get(id)])), K = (id) => kindOf.get(id), r = [];
+      for (const c of all) { if ((c.a != null && !idx.has(c.a)) || (c.b != null && !idx.has(c.b)) || (c.pa && !idx.has(c.pa.e)) || (c.pb && !idx.has(c.pb.e))) continue; for (const v of resid(c, P, K, scale)) r.push(v); }
+      const nh = r.length;
+      if (opt.drag) { const q = ptOf(kindOf.get(opt.drag.pt.e), P(opt.drag.pt.e), opt.drag.pt.k); r.push(1e-3 * (q[0] - opt.drag.to[0]), 1e-3 * (q[1] - opt.drag.to[1])); }
+      return { r, nh };
+    };
+    let x = x0.slice(), cur = F(x), lam = 1e-3;
+    const norm = (r) => Math.sqrt(r.reduce((a, v) => a + v * v, 0));
+    const steps = (i) => (i % 5 === 3 || i % 5 === 4) && kindOf.get(ents.find((e) => idx.get(e.id) <= i && i < idx.get(e.id) + NP[e.kind]).id) === "arc" ? 1e-7 : 1e-7 * scale;
+    const hstep = new Float64Array(n); for (const e of ents) for (let i = 0; i < NP[e.kind]; i++) hstep[idx.get(e.id) + i] = e.kind === "arc" && i >= 3 ? 1e-7 : 1e-7 * scale;
+    void steps;
+    let reg = 1e-8;          // keeps the change small while far from a solution; switched off near it (no bias)
+    for (let it = 0; it < 80; it++) {
+      const m = cur.r.length, mr = cur.nh ? Math.max(...cur.r.slice(0, cur.nh).map(Math.abs)) : 0;
+      if (mr < 1e-13 * scale && !opt.drag) break;
+      if (mr < 1e-6 * scale && !opt.drag) { reg = 0; lam = Math.max(lam, 1e-9); }
+      const J = Array.from({ length: m }, () => new Float64Array(n));
+      for (let j = 0; j < n; j++) { const xp = x.slice(); xp[j] += hstep[j]; const rp = F(xp).r; for (let i = 0; i < m; i++) J[i][j] = (rp[i] - cur.r[i]) / hstep[j]; }
+      // normal equations (J^T J + (lam + reg) D) dx = -J^T r - reg (x - x0)
+      const A = Array.from({ length: n }, () => new Float64Array(n)), g = new Float64Array(n);
+      for (let i = 0; i < m; i++) { const Ji = J[i], ri = cur.r[i]; for (let a = 0; a < n; a++) { if (!Ji[a]) continue; g[a] -= Ji[a] * ri; for (let b = 0; b < n; b++) A[a][b] += Ji[a] * Ji[b]; } }
+      let improved = false;
+      for (let tries = 0; tries < 8 && !improved; tries++) {
+        const M = A.map((row, a) => { const r2 = row.slice(); r2[a] += (lam + reg) * (1 + row[a]); return r2; }), b = g.map((v, a) => v - reg * (x[a] - x0[a]));
+        const dx = gauss(M, b); if (!dx) { lam *= 10; continue; }
+        const xn = x.map((v, a) => v + dx[a]), nn = F(xn);
+        const obj = (rr, xx) => rr.r.reduce((s, v) => s + v * v, 0) + reg * xx.reduce((s, v, a) => s + (v - x0[a]) ** 2, 0);
+        if (obj(nn, xn) < obj(cur, x)) { x = xn; cur = nn; lam = Math.max(1e-12, lam / 5); improved = true; } else lam *= 10;
+      }
+      if (!improved) break;
+    }
+    if (opt.drag) {        // phase 2: from the dragged state, satisfy the relations exactly (or undo)
+      const save = ents.map((e) => getP(e));
+      for (const e of ents) setP(e, Array.from(x.subarray(idx.get(e.id), idx.get(e.id) + NP[e.kind])));
+      const res = FS.solveRelations(sk);
+      if (!res.ok) ents.forEach((e, i) => setP(e, save[i]));
+      sk._reg = null;
+      return res;
+    }
+    const maxRes = cur.nh ? Math.max(...cur.r.slice(0, cur.nh).map(Math.abs)) : 0;
+    const ok = maxRes < 1e-9 * scale;
+    if (ok) for (const e of ents) { const v = Array.from(x.subarray(idx.get(e.id), idx.get(e.id) + NP[e.kind])); setP(e, v); }
+    sk._reg = null;
+    // degrees of freedom: parameters minus the rank of the relation Jacobian
+    let dof = null;
+    if (ok && n <= 600) {
+      const J = [], base = F(x);
+      for (let i = 0; i < base.nh; i++) J.push(new Float64Array(n));
+      for (let j = 0; j < n; j++) { const xp = x.slice(); xp[j] += hstep[j]; const rp = F(xp).r; for (let i = 0; i < base.nh; i++) J[i][j] = (rp[i] - base.r[i]) / hstep[j]; }
+      dof = n - rank(J, 1e-6);
+    }
+    return { ok, maxRes, dof, n };
+  };
+  function gauss(A, b) {
+    const n = b.length, M = A.map((r, i) => Array.from(r).concat([b[i]]));
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      if (Math.abs(M[p][c]) < 1e-300) return null;
+      [M[c], M[p]] = [M[p], M[c]];
+      for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; if (f) for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+    }
+    const x = new Array(n).fill(0);
+    for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; }
+    return x;
+  }
+  function rank(J, tol) {
+    const M = J.map((r) => Array.from(r)); if (!M.length) return 0;
+    const n = M[0].length; let rk = 0;
+    for (let c = 0; c < n && rk < M.length; c++) {
+      let p = rk, mx = 0; for (let r = rk; r < M.length; r++) if (Math.abs(M[r][c]) > mx) { mx = Math.abs(M[r][c]); p = r; }
+      if (mx < tol) continue;
+      [M[rk], M[p]] = [M[p], M[rk]];
+      for (let r = rk + 1; r < M.length; r++) { const f = M[r][c] / M[rk][c]; if (f) for (let k = c; k < n; k++) M[r][k] -= f * M[rk][k]; }
+      rk++;
+    }
+    return rk;
+  }
+  /* add a relation and solve; on conflict the relation is not kept and the geometry is unchanged */
+  FS.addRelation = function (sk, r) {
+    sk.rel = sk.rel || [];
+    if (r.type === "fix") r.at = r.pa ? FS.pointOf(sk.byId(r.pa.e), r.pa.k) : getP(sk.byId(r.a));
+    if (r.type === "tangent" && r.a != null && r.b != null && sk.byId(r.a).kind !== "line") {      // internal or external tangency from the current state
+      const A = sk.byId(r.a), B = sk.byId(r.b), d = Math.hypot(A.c[0] - B.c[0], A.c[1] - B.c[1]);
+      r.inner = Math.abs(d - Math.abs(A.r - B.r)) < Math.abs(d - (A.r + B.r));
+    }
+    sk.rel.push(r);
+    const save = JSON.stringify(sk.entities.map((e) => e.toJSON()));
+    const res = FS.solveRelations(sk);
+    if (!res.ok) { sk.rel.pop(); restore(sk, save); }
+    return res;
+  };
+  function restore(sk, save) { const d = JSON.parse(save); sk.entities.forEach((e, i) => { const f = FS.entityFromJSON(d[i]); setP(e, getP(f)); }); sk._reg = null; }
+  FS.restoreGeometry = restore;
+  FS.relationEntities = (r) => [r.a, r.b, r.pa && r.pa.e, r.pb && r.pb.e].filter((v) => v != null);
+})(FS);
+if (typeof module !== "undefined") module.exports = FS;

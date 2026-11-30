@@ -38,7 +38,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   function inPoly(P, x, y) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])) c = !c; } return c; }
 
   function arrangement(sk) {
-    const ents = sk.entities, scale = sk.scale(), tolV = 1e-7 * scale, tolOn = 1e-6 * scale;
+    const ents = sk.entities.filter((e) => !e.construction), scale = sk.scale(), tolV = 1e-7 * scale, tolOn = 1e-6 * scale;   // construction lines bound nothing
     const splits = ents.map(() => []);
     const addSplit = (i, p) => { const pr = ents[i].project(p); if (Math.hypot(pr.pt[0] - p[0], pr.pt[1] - p[1]) <= tolOn) splits[i].push(pr.t); };
     for (let i = 0; i < ents.length; i++) for (let j = i + 1; j < ents.length; j++) {
@@ -111,7 +111,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     // ---- cycles
     const cyc = new Int32Array(nh).fill(-1), cycles = [];
-    const sampleHalf = (h, P) => { const p = pieces[h >> 1], n = p.e.kind === "line" ? 1 : Math.max(4, Math.ceil(48 * Math.abs(p.t1 - p.t0) * (p.e.kind === "circle" ? 1 : Math.abs(p.e.sweep) / TAU))); for (let k = 0; k < n; k++) P.push(pointAt(h, k / n)); };
+    const sampleHalf = (h, P) => { const p = pieces[h >> 1], n = p.e.kind === "line" ? 1 : Math.max(4, Math.ceil(96 * Math.abs(p.t1 - p.t0) * (p.e.kind === "circle" ? 1 : Math.abs(p.e.sweep) / TAU))); for (let k = 0; k < n; k++) P.push(pointAt(h, k / n)); };
     for (let h = 0; h < nh; h++) {
       if (cyc[h] >= 0) continue;
       const hs = [], P = []; let g = h, guard = 0;

@@ -87,6 +87,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (const z of zones) {
         let d;
         if (z.type === "circle") d = Math.max(0, Math.hypot(x - z.c[0], y - z.c[1]) - z.r);
+        else if (z.type === "poly") {
+          if (FS.inPoly(z.pts, x, y)) d = 0;
+          else { d = Infinity; for (let i = 0, j = z.pts.length - 1; i < z.pts.length; j = i++) { const A = z.pts[j], B = z.pts[i], dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy; let t = L2 ? ((x - A[0]) * dx + (y - A[1]) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t)); d = Math.min(d, Math.hypot(A[0] + t * dx - x, A[1] + t * dy - y)); } }
+        }
         else { const x0 = Math.min(z.a[0], z.b[0]), x1 = Math.max(z.a[0], z.b[0]), y0 = Math.min(z.a[1], z.b[1]), y1 = Math.max(z.a[1], z.b[1]); d = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)); }
         const gz = +z.blend > 0 ? +z.blend : G;               // per-zone blend (growth) rate
         const v = +z.h + gz * d; if (v < h) h = v;
@@ -115,6 +119,23 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return out;
   };
 
+  /* expected element count: integral of 1 / (area of an equilateral triangle of side h) over the meshed areas,
+     sampled on a 160 x 160 grid (corner and point refinements add little area and are counted at their mean size) */
+  FS.estimateElements = function (sk, hg, field, insideF) {
+    hg = hg || sk.physics.h;
+    if (!field) field = FS.sizeField(sk, hg);
+    if (!insideF) { const R = FS.regions(sk); insideF = (x, y) => { const f = R.face(x, y); return f >= 0 && R.faces[f].kind !== "void" ? f : -1; }; }
+    const [lo, hi] = sk.bbox(), N = 160, dx = (hi[0] - lo[0]) / N, dy = (hi[1] - lo[1]) / N;
+    let n = 0;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const x = lo[0] + (i + 0.5) * dx, y = lo[1] + (j + 0.5) * dy;
+      if (insideF(x, y) < 0) continue;
+      let hs = 0, k = 0;                                   // sub-sample the cell where the size varies
+      for (const [a, b] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) { const h = field.at(lo[0] + (i + a) * dx, lo[1] + (j + b) * dy); hs += 1 / (h * h); k++; }
+      n += dx * dy * (hs / k) / 0.433;
+    }
+    return Math.round(n);
+  };
   FS.meshSketch = function (sk, hg, opt) {
     opt = opt || {};
     hg = hg || sk.physics.h;
@@ -129,7 +150,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     if (R.dangling.length) warnings.push(`${R.dangling.length} open line piece(s) do not bound an area and are ignored`);
     // ---- user size field (refinement regions, singularity points, automatic corner refinement)
     const field = FS.sizeField(sk, hg);
-    const est = solidFaces.reduce((a, f) => a + f.area, 0) / (0.433 * field.hmin * field.hmin);
+    const est = FS.estimateElements(sk, hg, field, insideF);
     if (est > (opt.maxElements || 2.5e6)) throw new Error(`The requested sizes would need about ${Math.round(est / 1e6 * 10) / 10} million elements; raise the smallest size or shrink the refined regions`);
     // ---- boundary + interface sampling, graded by the size field: equal steps of  int ds / h(s)
     const bp = [], bh = [], segs = [], vmap = new Map();
@@ -197,7 +218,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     fillBox(lo[0], lo[1], hi[0], hi[1], 0);
     if (opt.progress) opt.progress(`placing ${ip.length} interior points`);
     // ---- spring smoothing
-    const niter = opt.iterations || (ip.length > 200000 ? 4 : ip.length > 20000 ? 10 : 25);
+    const niter = opt.iterations || (ip.length > 400000 ? 8 : ip.length > 100000 ? 14 : 25);
     let ih = ip.map((p) => sizeAt(p[0], p[1]));
     const nb0 = bp.length;
     for (let it = 0; it < niter; it++) {

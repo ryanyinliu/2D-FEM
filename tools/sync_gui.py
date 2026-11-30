@@ -17,7 +17,7 @@ src = os.path.join(sys.argv[1] if len(sys.argv) > 1 else "../fluidsim2d-android"
 dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static")
 os.makedirs(os.path.join(dst, "js"), exist_ok=True)
 os.makedirs(os.path.join(dst, "css"), exist_ok=True)
-for f in ("delaunator.min.js", "units.js", "geometry.js", "materials.js", "regions.js", "mesher.js", "sparse.js", "fem.js", "examples.js", "render.js", "app.js"):
+for f in ("delaunator.min.js", "units.js", "geometry.js", "materials.js", "regions.js", "sketchtools.js", "constraints.js", "mesher.js", "sparse.js", "fem.js", "examples.js", "render.js", "app.js"):
     shutil.copy(os.path.join(src, "js", f), os.path.join(dst, "js", f))
 shutil.copy(os.path.join(src, "css", "app.css"), os.path.join(dst, "css", "app.css"))
 shutil.copy(os.path.join(src, "icon-192.png"), os.path.join(dst, "icon-192.png"))

@@ -3,7 +3,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.2.0";
+  FS.VERSION = "1.3.0";
   FS.CAPS = FS.CAPS || { transient: false };   // a server-backed numerics layer may add transient runs
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "inlet", "outlet", "slip"];
@@ -125,6 +125,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.regions = [];        // material assignments: {seed:[x,y], mat:{...}, q: W/m3}
       this.ifaces = {};         // entity id -> "wall" | "open" for fluid|fluid interfaces
       this.regionDefaults = null; this.units = null;   // null: legacy non-dimensional model (see FS.ensureModel)
+      this.rel = [];            // persistent relations and dimensions (constraints.js)
     }
     add(e) { e.id = this.nextId++; this.entities.push(e); return e; }
     remove(e) { this.entities = this.entities.filter((x) => x !== e); }
@@ -175,7 +176,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return { loops, errors, bad };
     }
-    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, entities: this.entities.map((e) => e.toJSON()) }; }
+    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, rel: this.rel || [], entities: this.entities.map((e) => e.construction ? Object.assign(e.toJSON(), { construction: true }) : e.toJSON()) }; }
     static fromJSON(d) {
       const s = new Sketch();
       Object.assign(s.physics, d.physics || {});
@@ -184,7 +185,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       s.ifaces = Object.assign({}, d.ifaces || {});
       s.regionDefaults = d.regionDefaults ? JSON.parse(JSON.stringify(d.regionDefaults)) : null;
       s.units = d.units ? Object.assign({}, d.units) : null;
-      for (const ed of d.entities || []) s.add(FS.entityFromJSON(ed));
+      s.rel = (d.rel || []).map((r) => JSON.parse(JSON.stringify(r)));
+      for (const ed of d.entities || []) { const e = s.add(FS.entityFromJSON(ed)); if (ed.construction) e.construction = true; }
       return s;
     }
     clone() { return Sketch.fromJSON(JSON.parse(JSON.stringify(this.toJSON()))); }

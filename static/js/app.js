@@ -30,14 +30,24 @@
     arrows: '<path d="M3 7h11M11 4l3 3-3 3M3 17h15M15 14l3 3-3 3M3 12h6M7 10l2 2-2 2"/>',
     refine: '<path d="M3 21 12 3l9 18z"/><path d="M7.5 12h9M12 21l-2.2-4.5M12 21l2.2-4.5M10 16.5h4"/><circle cx="12" cy="15" r="1.2"/>',
     camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/>',
+    poly: '<path d="M12 3l8 6-3 10H7L4 9z"/>',
+    slot: '<rect x="3" y="8" width="18" height="8" rx="4"/>',
+    trim: '<path d="M4 20 20 4M14 4h6v6"/><path d="M7 7l3 3M4 10l3-3" stroke-dasharray="2 2"/>',
+    cut: '<rect x="3" y="3" width="13" height="13" rx="1"/><circle cx="15" cy="15" r="6" stroke-dasharray="3 2"/>',
+    relate: '<path d="M5 19 19 5"/><path d="M5 12h6M12 5v6"/><circle cx="5" cy="19" r="2"/>',
+    dim: '<path d="M4 17h16M4 14v6M20 14v6M7 17l-2 0M17 17h2"/><path d="M8 9h8" /><path d="M12 5v4"/>',
+    modify: '<path d="M4 20c0-8 8-16 16-16"/><path d="M4 20h6M4 20v-6"/>',
+    ring: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
-  const DRAW_TOOLS = ["line", "rect", "circle", "carc", "arc3"];
+  const DRAW_TOOLS = ["line", "rect", "circle", "carc", "arc3", "poly", "slot"];
   // keyboard shortcuts shown in tooltips and in the shortcuts sheet
-  const KEYHINT = { "tool:select": "S", "tool:line": "L", "tool:rect": "R", "tool:circle": "C", "tool:carc": "A", "tool:arc3": "T", xy: "X", snap: "G", clear: "Shift+Del",
-    edges: "E", multi: "Shift+click", phys: "P", refine: "M", mesh: "Shift+M", solve: "Enter", probexy: "X", lineprobe: "N", arrows: "W", display: "D", photo: "I", summary: "U", rmesh: "Shift+M" };
-  const TOOL_NAMES = { select: "Select", line: "Line", rect: "Rectangle", circle: "Circle", carc: "Center arc", arc3: "3-pt arc" };
+  const KEYHINT = { "tool:select": "S", "tool:line": "L", "tool:rect": "R", "tool:circle": "C", "tool:carc": "A", "tool:arc3": "T", "tool:poly": "P", "tool:slot": "O", "tool:trim": "K", cut: "U", "tool:relate": "J", "tool:dim": "D", modify: "M", xy: "X", snap: "G", clear: "Shift+Del",
+    edges: "E", multi: "Shift+click", phys: "P", refine: "S", mesh: "Shift+M / Enter", solve: "Enter", "madd:circle": "C", "madd:rect": "B", "madd:poly": "O", "madd:point": "T", marcs: "R", mcorners: "K", msize: "Z", mquality: "Q", probexy: "X", lineprobe: "N", arrows: "W", display: "D", photo: "I", summary: "U", rmesh: "Shift+M" };
+  const TOOL_NAMES = { select: "Select", line: "Line", rect: "Rectangle", circle: "Circle", carc: "Center arc", arc3: "3-pt arc", poly: "Polygon", slot: "Slot", trim: "Trim", relate: "Relations", dim: "Dimension" };
+  // simple mode (primitives) or advanced mode (full sketch tools); remembered on the device
+  let MODE = (() => { try { return JSON.parse(localStorage.getItem("fsm.mode")) || "advanced"; } catch (e) { return "advanced"; } })();
 
   const st = {
     sk: null, tab: "sketch", tool: "line", pts: [], chainStart: null, arcCCW: true,
@@ -81,6 +91,7 @@
 
   // -------------------------------------------------------------- toast
   let toastT = null;
+  function dismissToast() { clearTimeout(toastT); $("toast").classList.add("hidden"); stage.classList.remove("toasting"); }
   function toast(msg, err, ms) {
     const t = $("toast"); t.textContent = msg; t.className = err ? "err" : "";
     stage.classList.add("toasting");                 // the toast sits where the hint line is
@@ -138,12 +149,14 @@
     let Rg = null;
     if (!res && st.showRegions !== false) { Rg = FS.drawRegions(ctx, V, st.sk, { selFace: st.selFace, labels: false }); st.internal = internalIds(Rg); }
     if (res) drawResults();
-    if ((st.tab === "solve" || (res && st.showMesh)) && st.mesh) FS.drawMesh(ctx, V, st.mesh, st.tab === "solve");
+    if (st.tab === "mesh" && st.showSize) drawSizeMap();
+    if ((st.tab === "mesh" || st.tab === "solve" || (res && st.showMesh)) && st.mesh) drawMeshFast(st.tab === "mesh");
     const placed = [];
-    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
     if (Rg && (st.tab !== "sketch" || st.tool === "select")) FS.drawRegionLabels(ctx, V, Rg, placed);
     drawPreview();
-    if (st.tab === "solve") drawMeshControls();
+    if (st.tab === "sketch" && MODE !== "simple") drawRelations();
+    if (st.tab === "mesh") drawMeshControls();
     if (res && st.line) drawLineProbe();
     if (st.probe && res) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(V.sx(st.probe[0]), V.sy(st.probe[1]), 7, 0, 7); ctx.stroke(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke(); }
     updateOverlays();
@@ -344,13 +357,19 @@
   }
   function hintText() {
     if (st.tab === "sketch") {
-      if (st.tool === "select") return "Tap a shape to edit or delete it. Drag to pan, pinch to zoom.";
-      const step = { line: ["Tap the start point", "Tap the next point · tap the first point to close"], rect: ["Tap the first corner", "Tap the opposite corner"], circle: ["Tap the centre", "Tap a point on the circle"], carc: ["Tap the centre", "Tap the start point", "Tap the end point"], arc3: ["Tap the start point", "Tap the end point", "Tap a point on the arc"] }[st.tool];
-      return step[Math.min(st.pts.length, step.length - 1)] + ". Hold & drag to aim with the magnifier.";
+      if (MODE === "simple") return "Add shapes with exact sizes (Rectangle, Circle, …). Each shape can add material or cut it out. Tap inside an area for its material.";
+      if (st.tool === "select") return st.multi ? "Multi-select: tap edges to add/remove, then Modify." : "Tap a shape to edit it · drag an end point to move it (relations are kept). Drag empty space to pan.";
+      if (st.tool === "trim") return "Tap the part of an edge to remove (between its crossings).";
+      if (st.tool === "relate") return relHint();
+      if (st.tool === "dim") return "Tap a line (length), a circle/arc (radius), or two items (distance / angle).";
+      const step = { line: ["Tap the start point", "Tap the next point · tap the first point to close"], rect: ["Tap the first corner", "Tap the opposite corner"], circle: ["Tap the centre", "Tap a point on the circle"], carc: ["Tap the centre", "Tap the start point", "Tap the end point"], arc3: ["Tap the start point", "Tap the end point", "Tap a point on the arc"], poly: ["Tap the centre", `Tap a corner (${st.polyN || 6} sides)`], slot: ["Tap the first end centre", "Tap the second end centre", "Tap to set the width"] }[st.tool];
+      return (st.cutting ? "CUT: " : "") + step[Math.min(st.pts.length, step.length - 1)] + ". Hold & drag to aim with the magnifier.";
     }
     if (st.tab === "bc") return st.multi ? "Multi-select: tap edges to add/remove, then edit." : "Tap an edge for its boundary conditions, or inside an area for its material.";
-    if (st.tab === "solve" && st.meshPlace) return { circle: ["Tap the centre of the refinement circle", "Tap a point on its edge (radius)"], rect: ["Tap the first corner of the refinement rectangle", "Tap the opposite corner"], point: ["Tap the singular point (snaps to corners)"] }[st.meshPlace.kind][st.meshPlace.pts.length] + " · Esc / Cancel to stop";
-    if (st.tab === "solve") return st.mesh ? `Mesh: ${st.mesh.nt} elements · ${cellText()}` : "Set Physics and Refine, then tap Solve (meshes automatically).";
+    if (st.tab === "mesh" && st.meshPlace) return st.meshPlace.kind === "poly" ? `Tap the corners of the mesh region (${st.meshPlace.pts.length} so far) · tap the first corner or Finish to close` : { circle: ["Tap the centre of the refinement circle", "Tap a point on its edge (radius)"], rect: ["Tap the first corner of the refinement box", "Tap the opposite corner"], point: ["Tap the point to refine around (snaps to corners)"] }[st.meshPlace.kind][st.meshPlace.pts.length] + " · Esc / Cancel to stop";
+    if (st.tab === "mesh" && st.showSize && st.sizeRange) return `Size map: ${fU(st.sizeRange[0], "length")} (dark) … ${fU(st.sizeRange[1], "length")} (light), log scale`;
+    if (st.tab === "mesh") return st.mesh ? `Mesh: ${st.mesh.nt.toLocaleString()} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)}` : `Optional step: draw mesh regions, refine radii and corners, then Mesh. Expected ≈ ${estimateNow().toLocaleString()} elements.`;
+    if (st.tab === "solve") return st.mesh ? `Mesh: ${st.mesh.nt.toLocaleString()} elements · ${cellText()}` : "Set Physics, then Solve (meshes automatically; refine in the Mesh tab).";
     if (st.tab === "results") return st.solver ? (st.solver.nframes > 1 ? `t = ${fU(st.solver.t, "time")} (${st.solver.frame + 1}/${st.solver.nframes}) · ` : "") + "Tap to probe, or use Probe XY / Line." : "No results yet. Go to Solve.";
     return "";
   }
@@ -360,15 +379,25 @@
   function buildToolbar() {
     const tb = $("toolbar"); let h = "";
     const btn = (id, icon, label, on, cls) => `<button class="tool ${on ? "on" : ""} ${cls || ""}" data-act="${id}" title="${label}${KEYHINT[id] ? " (" + KEYHINT[id] + ")" : ""}">${svg(icon)}<span>${label}</span></button>`;
-    if (st.tab === "sketch") {
-      for (const t of ["select", "line", "rect", "circle", "carc", "arc3"]) h += btn("tool:" + t, t === "carc" ? "carc" : t, TOOL_NAMES[t], st.tool === t);
-      h += '<div class="sep"></div>' + btn("xy", "xy", "Type XY") + btn("snap", "snap", "Snap") + btn("clear", "trash", "Clear all");
+    if (st.tab === "sketch" && MODE === "simple") {
+      h += btn("tool:select", "select", "Select", st.tool === "select") + btn("prim:rect", "rect", "Rectangle") + btn("prim:circle", "circle", "Circle") + btn("prim:poly", "poly", "Polygon") +
+        btn("prim:slot", "slot", "Slot") + btn("prim:ring", "ring", "Ring") + '<div class="sep"></div>' + btn("clear", "trash", "Clear all");
+    } else if (st.tab === "sketch") {
+      for (const t of ["select", "line", "rect", "circle", "carc", "arc3", "poly", "slot"]) h += btn("tool:" + t, t === "carc" ? "carc" : t, TOOL_NAMES[t], st.tool === t);
+      if (st.tool === "select") h += btn("multi", "multi", "Multi-select", st.multi);
+      h += '<div class="sep"></div>' + btn("tool:trim", "trim", "Trim", st.tool === "trim") + btn("cut", "cut", "Cut", !!st.cutting) + btn("modify", "modify", "Modify") +
+        btn("tool:relate", "relate", "Relations", st.tool === "relate") + btn("tool:dim", "dim", "Dimension", st.tool === "dim") +
+        '<div class="sep"></div>' + btn("xy", "xy", "Type XY") + btn("snap", "snap", "Snap") + btn("clear", "trash", "Clear all");
     } else if (st.tab === "bc") {
       h += btn("edges", "list", "Edge list") + btn("multi", "multi", "Multi-select", st.multi);
       if (st.sel.length) h += btn("editsel", "phys", `Edit (${st.sel.length})`) + btn("desel", "x", "Deselect");
+    } else if (st.tab === "mesh") {
+      if (st.meshPlace) h += btn("mcancel", "x", "Cancel") + (st.meshPlace.kind === "poly" && st.meshPlace.pts.length >= 3 ? btn("mpdone", "line", "Finish") : "");
+      else if (MODE === "simple") h += btn("mfine", "refine", "Fineness") + btn("msize", "sliders", "Size map", st.showSize) + btn("mquality", "sum", "Quality") + btn("mesh", "mesh", "Mesh", false, "big green");
+      else h += btn("refine", "refine", "Sizes") + btn("madd:circle", "circle", "+ Circle") + btn("madd:rect", "rect", "+ Box") + btn("madd:poly", "line", "+ Polygon") + btn("madd:point", "probe", "+ Point") +
+        btn("marcs", "carc", "Radii") + btn("mcorners", "refine", "Corners") + btn("msize", "sliders", "Size map", st.showSize) + btn("mquality", "sum", "Quality") + btn("mesh", "mesh", "Mesh", false, "big green");
     } else if (st.tab === "solve") {
-      if (st.meshPlace) h += btn("mcancel", "x", "Cancel");
-      else h += btn("phys", "phys", "Physics") + btn("refine", "refine", "Refine") + btn("mesh", "mesh", "Mesh") + btn("solve", "play", "Solve", false, "big green");
+      h += btn("phys", "phys", "Physics") + btn("solve", "play", "Solve", false, "big green");
     } else {
       const s = st.solver;
       for (const [f, lab] of [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["T", "T"]]) {
@@ -397,15 +426,23 @@
   $("toolbar").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-act]"); if (!b) return;
     const a = b.dataset.act;
-    if (a.startsWith("tool:")) { st.tool = a.slice(5); st.pts = []; st.chainStart = null; st.sel = []; buildToolbar(); render(); return; }
+    if (a.startsWith("tool:")) {
+      st.tool = a.slice(5); st.pts = []; st.chainStart = null; st.sel = []; st.relSel = []; if (!DRAW_TOOLS.includes(st.tool)) st.cutting = false;
+      if (st.tool === "poly") polySidesSheet();
+      buildToolbar(); render(); return;
+    }
+    if (a.startsWith("prim:")) { primitiveSheet(a.slice(5)); return; }
+    if (a.startsWith("madd:")) { startMeshPlace(a.slice(5)); return; }
     if (a.startsWith("field:")) { st.field = a.slice(6); st.raster = null; buildToolbar(); render(); return; }
     ({
-      xy: xySheet, snap: snapSheet, clear: clearSheet, edges: edgeList, phys: physicsSheet, mesh: () => doMesh(true), solve: doSolve, summary: summarySheet,
+      xy: xySheet, snap: snapSheet, clear: clearSheet, modify: modifySheet, cut: cutSheet, edges: edgeList, phys: physicsSheet, mesh: () => doMesh(true), solve: doSolve, summary: summarySheet,
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
       probexy: probeSheet, lineprobe: lineSheet, display: displaySheet, photo: photoSheet, refine: refineSheet,
       mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
+      mpdone() { finishPoly(); }, mfine: finenessSheet, marcs: radiiSheet, mcorners: cornersSheet, mquality: qualitySheet,
+      msize() { st.showSize = !st.showSize; buildToolbar(); render(); },
       arrows() { st.disp.overlay = st.disp.overlay === "none" ? (st.disp.lastOverlay || "arrows") : (st.disp.lastOverlay = st.disp.overlay, "none"); saveDisp(); buildToolbar(); render(); },
       fprev() { stopPlay(); showFrame(st.solver.frame - 1); }, fnext() { stopPlay(); showFrame(st.solver.frame + 1); },
       fplay() { if (st.playing) { stopPlay(); buildToolbar(); return; } st.playing = true; buildToolbar(); playLoop(); },
@@ -431,7 +468,7 @@
     closeSheet();
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
     buildToolbar(); render();
-    if (t === "results" && !st.solver) toast("Solve first (tab 3)");
+    if (t === "results" && !st.solver) toast("Solve first (tab 4)");
   }
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
 
@@ -479,11 +516,11 @@
     const t = st.tool, P = st.pts;
     const same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-12;
     if (t === "line") {
-      if (!P.length) { st.pts = [p]; st.chainStart = p; }
+      if (!P.length) { st.pts = [p]; st.chainStart = p; st.chainEnts = []; }
       else {
         if (same(p, P[P.length - 1])) return;
-        snapshot(); st.sk.add(new FS.Line(P[P.length - 1], p));
-        if (same(p, st.chainStart)) { st.pts = []; st.chainStart = null; toast("Shape closed ✓"); }
+        snapshot(); (st.chainEnts = st.chainEnts || []).push(st.sk.add(new FS.Line(P[P.length - 1], p)));
+        if (same(p, st.chainStart)) { st.pts = []; st.chainStart = null; if (st.cutting) afterShape(st.chainEnts); else toast("Shape closed ✓"); st.chainEnts = []; }
         else st.pts = [p];
         changed();
       }
@@ -491,12 +528,12 @@
       P.push(p);
       if (P.length === 2) {
         const [a, b] = P;
-        if (Math.abs(a[0] - b[0]) > 1e-12 && Math.abs(a[1] - b[1]) > 1e-12) { snapshot(); FS.rectangle(st.sk, Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])); changed(); }
+        if (Math.abs(a[0] - b[0]) > 1e-12 && Math.abs(a[1] - b[1]) > 1e-12) { snapshot(); afterShape(FS.rectangle(st.sk, Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]))); }
         st.pts = [];
       }
     } else if (t === "circle") {
       P.push(p);
-      if (P.length === 2) { const r = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]); if (r > 1e-12) { snapshot(); st.sk.add(new FS.Circle(P[0], r)); changed(); } st.pts = []; }
+      if (P.length === 2) { const r = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]); if (r > 1e-12) { snapshot(); afterShape([st.sk.add(new FS.Circle(P[0], r))]); } st.pts = []; }
     } else if (t === "carc") {
       P.push(p);
       if (P.length === 3) {
@@ -507,13 +544,49 @@
     } else if (t === "arc3") {
       P.push(p);
       if (P.length === 3) { const a = FS.Arc.from3(...P); if (a) { snapshot(); st.sk.add(a); changed(); } else toast("Points are collinear", true); st.pts = []; }
+    } else if (t === "poly") {
+      P.push(p);
+      if (P.length === 2) { const R = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]); if (R > 1e-12) { snapshot(); const rot = Math.atan2(P[1][1] - P[0][1], P[1][0] - P[0][0]) - Math.PI / 2; afterShape(FS.polygonShape(st.sk, P[0], R, st.polyN || 6, rot)); } st.pts = []; }
+    } else if (t === "slot") {
+      P.push(p);
+      if (P.length === 3) {
+        const [a, b, c] = P, L = Math.hypot(b[0] - a[0], b[1] - a[1]), ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+        const w = 2 * Math.abs((c[0] - a[0]) * Math.sin(ang) - (c[1] - a[1]) * Math.cos(ang));
+        if (L > 1e-12 && w > 1e-12) { snapshot(); afterShape(FS.slotShape(st.sk, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], L, w, ang)); }
+        st.pts = [];
+      }
     }
     render();
   }
 
+  // a closed shape was just drawn: in cut mode it removes the material inside it
+  function afterShape(ents) {
+    if (st.cutting) {
+      const r = FS.cutWith(st.sk, ents); st.cutting = false;
+      toast(r.emptied ? `Cut: ${r.emptied} area(s) removed` : "Nothing to cut there", !r.emptied); buildToolbar();
+    }
+    FS.solveRelations(st.sk); changed();
+  }
+  function cutSheet() {
+    openSheet(`<h2>Cut (shape subtraction)</h2><div class="sub">Draw a closed shape over the model: every area inside it is removed and the leftover edges are cleaned up. The same as a Cut-Extrude in a CAD sketch.</div>
+      <div class="btnrow"><button class="btn" data-cs="rect">Rectangle</button><button class="btn" data-cs="circle">Circle</button></div>
+      <div class="btnrow"><button class="btn" data-cs="poly">Polygon</button><button class="btn" data-cs="slot">Slot</button><button class="btn" data-cs="line">Free outline</button></div>
+      <div class="btnrow"><button class="btn" id="bNo">Cancel</button></div>`, (root) => {
+      root.querySelectorAll("[data-cs]").forEach((b) => b.onclick = () => { st.tool = b.dataset.cs; st.cutting = true; st.pts = []; st.chainStart = null; closeSheet(); buildToolbar(); render(); toast("Cut: draw the shape to remove"); });
+      root.querySelector("#bNo").onclick = () => { st.cutting = false; closeSheet(); buildToolbar(); render(); };
+    });
+  }
+  function polySidesSheet() {
+    openSheet(`<h2>Polygon</h2><div class="sub">Tap the centre, then a corner.</div>${chipRow("pn", [3, 4, 5, 6, 8, 10, 12].map((n) => [String(n), n + " sides"]), String(st.polyN || 6))}
+      <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-pn]").forEach((b) => b.onclick = () => { st.polyN = +b.dataset.pn; polySidesSheet(); });
+      root.querySelector("#bOk").onclick = closeSheet;
+    });
+  }
+
   // ---------------------------------------------------------- pointers
   const ptrs = new Map(); let G = null;
-  const isDraw = () => (st.tab === "sketch" && DRAW_TOOLS.includes(st.tool)) || (st.tab === "solve" && !!st.meshPlace);
+  const isDraw = () => (st.tab === "sketch" && DRAW_TOOLS.includes(st.tool)) || (st.tab === "mesh" && !!st.meshPlace);
   function local(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
   let spaceDown = false;
   const boxMode = () => (st.tab === "sketch" && st.tool === "select") || st.tab === "bc";
@@ -531,7 +604,8 @@
       st.placing = null; render();
     } else if (ptrs.size === 1) {
       G = { type: "single", x0: x, y0: y, moved: false, cx0: V.cx, cy0: V.cy, mouse, shift: e.shiftKey };
-      if (isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y }; render(); }
+      if (st.tab === "sketch" && st.tool === "select" && !st.multi && MODE !== "simple") { const pp = pickPoint(x, y, mouse ? 9 : 16); if (pp) { G = { type: "dragpt", pt: pp, x0: x, y0: y, moved: false }; } }
+      if (isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y }; dismissToast(); render(); }
     }
   });
   cv.addEventListener("pointermove", (e) => {
@@ -543,13 +617,23 @@
           const h = (boxMode() || (st.tab === "sketch")) ? pick(x, y) : null;
           if (h !== st.hover) { st.hover = h; render(); }
           cv.style.cursor = st.hand ? "grab" : h ? "pointer" : st.tab === "results" && st.solver ? "crosshair" : "default";
-          if (st.tab === "results" || st.tab === "solve" || st.tab === "bc" || st.tab === "sketch") { const c = $("coord"); c.textContent = `x ${fU(V.wx(x), "length")}  y ${fU(V.wy(y), "length")}`; c.classList.remove("hidden"); $("hint").classList.add("hidden"); }
+          if (st.tab) { const c = $("coord"); c.textContent = `x ${fU(V.wx(x), "length")}  y ${fU(V.wy(y), "length")}`; c.classList.remove("hidden"); $("hint").classList.add("hidden"); }
         }
       }
       return;
     }
     ptrs.set(e.pointerId, [x, y]);
     if (!G) return;
+    if (G.type === "dragpt") {
+      if (!G.moved && Math.hypot(x - G.x0, y - G.y0) < 4) return;
+      if (!G.moved) { snapshot(); G.moved = true; }
+      const s = snap(x, y), to = s.kind === "point" ? s.p : [V.wx(x), V.wy(y)];
+      if (G.pending) { G.next = to; return; }
+      G.pending = true;
+      const go = (t) => { const r = FS.solveRelations(st.sk, { drag: { pt: G.pt, to: t } }); G.dof = r.dof; st.mesh = null; render();
+        requestAnimationFrame(() => { if (G && G.next) { const n = G.next; G.next = null; go(n); } else if (G) G.pending = false; }); };
+      go(to); return;
+    }
     if (G.type === "pan") {
       if (Math.hypot(x - G.x0, y - G.y0) > 3) G.moved = true;
       V.cx = G.cx0 - (x - G.x0) / V.s; V.cy = G.cy0 + (y - G.y0) / V.s; render(); return;
@@ -599,6 +683,12 @@
     if (!ptrs.has(e.pointerId)) return;
     const [x, y] = local(e);
     ptrs.delete(e.pointerId);
+    if (G && G.type === "dragpt") {
+      ptrs.clear();
+      if (G.moved) { changed(); toast(G.dof === 0 ? "Fully defined" : G.dof != null ? `${G.dof} degree(s) of freedom left` : "Moved"); }
+      else { const e = st.sk.byId(G.pt.e); st.sel = e ? [e] : []; render(); if (e) bcSheet(); }
+      G = null; return;
+    }
     if (G && G.type === "pan") {
       cv.style.cursor = "";
       if (!G.moved && G.button === 2 && !cancel) escapeAction();        // right-click = cancel / back
@@ -635,7 +725,29 @@
     V.cx = wx - (x - V.W / 2) / V.s; V.cy = wy + (y - V.H / 2) / V.s; render();
   }, { passive: false });
 
+  // nearest sketch point (end, centre) within r pixels
+  function pickPoint(x, y, r) {
+    let best = null, bd = r || 12;
+    for (const e of st.sk.entities) for (const k of FS.pointKeys(e)) { const q = FS.pointOf(e, k), d = Math.hypot(V.sx(q[0]) - x, V.sy(q[1]) - y); if (d < bd) { bd = d; best = { e: e.id, k }; } }
+    return best;
+  }
   function tap(x, y, add) {
+    if (st.tab === "sketch" && st.tool === "trim") {
+      snapshot(); const r = FS.trimAt(st.sk, V.wx(x), V.wy(y), 24 / V.s);
+      if (!r) { st.undo.pop(); toast("Tap closer to an edge", true); return; }
+      st.sk.rel = (st.sk.rel || []).filter((q) => FS.relationEntities(q).every((id) => st.sk.byId(id)));
+      changed(); toast("Trimmed"); return;
+    }
+    if (st.tab === "sketch" && (st.tool === "relate" || st.tool === "dim")) {
+      const pp = pickPoint(x, y, 12), e = pp ? null : pick(x, y);
+      const item = pp ? { pt: pp } : e ? { e: e.id } : null;
+      if (!item) { st.relSel = []; closeSheet(); render(); return; }
+      st.relSel = (st.relSel || []).concat([item]).slice(-2);
+      render(); if (st.tool === "relate") relationSheet(); else dimensionSheet(); return;
+    }
+    if (st.tab === "sketch" && st.tool === "select" && st.multi) {
+      const e = pick(x, y); if (e) { st.sel = st.sel.includes(e) ? st.sel.filter((q) => q !== e) : st.sel.concat([e]); buildToolbar(); render(); } return;
+    }
     const area = () => { try { const R = FS.regions(st.sk), f = R.face(V.wx(x), V.wy(y)); return f; } catch (err) { return -1; } };
     // inside an area, a tap must be close to an edge to pick the edge (thin areas on small screens)
     const pickE = () => { const e = pick(x, y); return e && !pick(x, y, 12) && area() >= 0 ? null : e; };
@@ -783,10 +895,11 @@
         if (vals.some((v) => v == null)) return toast("Enter all geometry values", true);
         snapshot();
         const old = e.endpoints(); e.setParams(vals); const nw = e.endpoints();
+        if (st.sk.rel && st.sk.rel.length) { const r = FS.solveRelations(st.sk); if (!r.ok) toast("These values conflict with the relations; relations not enforced", true); }
         if (old) { const tol = 1e-6 * st.sk.scale(); for (let k = 0; k < 2; k++) for (const x of st.sk.entities) if (x !== e && x.kind === "line") { if (Math.hypot(x.p0[0] - old[k][0], x.p0[1] - old[k][1]) < tol) x.p0 = nw[k].slice(); if (Math.hypot(x.p1[0] - old[k][0], x.p1[1] - old[k][1]) < tol) x.p1 = nw[k].slice(); } }
         changed(true); bcSheet(); toast("Geometry updated");
       };
-      root.querySelector("#bDel").onclick = () => { snapshot(); for (const x of st.sel) st.sk.remove(x); st.sel = []; closeSheet(); buildToolbar(); changed(true); };
+      root.querySelector("#bDel").onclick = () => { snapshot(); for (const x of st.sel) st.sk.remove(x); st.sk.rel = (st.sk.rel || []).filter((q) => FS.relationEntities(q).every((id) => st.sk.byId(id))); st.sel = []; closeSheet(); buildToolbar(); changed(true); };
       root.querySelector("#bDone").onclick = () => { closeSheet(); if (!st.multi) st.sel = []; buildToolbar(); render(); };
     });
   }
@@ -1072,9 +1185,11 @@
     mc.zones.forEach((z, i) => {
       ctx.strokeStyle = col; ctx.setLineDash([7, 5]); ctx.fillStyle = "rgba(239,108,0,.10)"; ctx.beginPath();
       if (z.type === "circle") ctx.arc(V.sx(z.c[0]), V.sy(z.c[1]), z.r * V.s, 0, 7);
+      else if (z.type === "poly") { z.pts.forEach((q, k) => ctx[k ? "lineTo" : "moveTo"](V.sx(q[0]), V.sy(q[1]))); ctx.closePath(); }
       else ctx.rect(V.sx(Math.min(z.a[0], z.b[0])), V.sy(Math.max(z.a[1], z.b[1])), Math.abs(z.b[0] - z.a[0]) * V.s, Math.abs(z.b[1] - z.a[1]) * V.s);
       ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
-      const lx = z.type === "circle" ? V.sx(z.c[0]) + z.r * V.s * 0.72 : V.sx(Math.max(z.a[0], z.b[0])) + 4, ly = z.type === "circle" ? V.sy(z.c[1]) - z.r * V.s * 0.72 : V.sy(Math.max(z.a[1], z.b[1]));
+      const lx = z.type === "circle" ? V.sx(z.c[0]) + z.r * V.s * 0.72 : z.type === "poly" ? V.sx(Math.max(...z.pts.map((q) => q[0]))) + 4 : V.sx(Math.max(z.a[0], z.b[0])) + 4;
+      const ly = z.type === "circle" ? V.sy(z.c[1]) - z.r * V.s * 0.72 : z.type === "poly" ? V.sy(Math.max(...z.pts.map((q) => q[1]))) : V.sy(Math.max(z.a[1], z.b[1]));
       label(lx, ly, `R${i + 1} h=${fU(z.h, "length", 3)}`);
     });
     const pt = (p, h0, g, tag) => {
@@ -1093,7 +1208,12 @@
     }
     // placement preview
     const P = st.meshPlace, q = st.placing && st.placing.p;
-    if (P && P.pts.length && q) {
+    if (P && P.kind === "poly" && P.pts.length) {
+      ctx.strokeStyle = col; ctx.setLineDash([6, 5]); ctx.beginPath();
+      P.pts.forEach((a, k) => ctx[k ? "lineTo" : "moveTo"](V.sx(a[0]), V.sy(a[1]))); if (q) ctx.lineTo(V.sx(q[0]), V.sy(q[1]));
+      ctx.stroke(); ctx.setLineDash([]);
+      for (const a of P.pts) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(V.sx(a[0]), V.sy(a[1]), 4, 0, 7); ctx.fill(); }
+    } else if (P && P.pts.length && q) {
       ctx.strokeStyle = col; ctx.setLineDash([6, 5]); ctx.beginPath();
       const a = P.pts[0];
       if (P.kind === "circle") ctx.arc(V.sx(a[0]), V.sy(a[1]), Math.hypot(q[0] - a[0], q[1] - a[1]) * V.s, 0, 7);
@@ -1102,12 +1222,24 @@
     }
     ctx.restore();
   }
-  function startMeshPlace(kind) { st.meshPlace = { kind, pts: [] }; closeSheet(); buildToolbar(); render(); }
+  function startMeshPlace(kind) { if (st.tab !== "mesh") setTab("mesh"); st.meshPlace = { kind, pts: [] }; closeSheet(); buildToolbar(); render(); }
+  function finishPoly() {
+    const P = st.meshPlace; if (!P || P.kind !== "poly") return;
+    if (P.pts.length < 3) return toast("A polygon region needs at least 3 corners", true);
+    const mc = MC(), hg = st.sk.physics.h;
+    st.meshPlace = null; buildToolbar();
+    snapshot(); mc.zones.push({ type: "poly", pts: P.pts.map((q) => q.slice()), h: +(hg / 4).toPrecision(3) }); changed(true);
+    zoneSheet("zones", mc.zones.length - 1); render();
+  }
   function meshPlacePoint(p) {
     const P = st.meshPlace; if (!P) return;
     P.pts.push(p);
     const mc = MC(), hg = st.sk.physics.h;
     let item = null;
+    if (P.kind === "poly") {
+      if (P.pts.length > 3 && Math.hypot(V.sx(p[0]) - V.sx(P.pts[0][0]), V.sy(p[1]) - V.sy(P.pts[0][1])) < 14) { P.pts.pop(); finishPoly(); return; }
+      buildToolbar(); render(); return;
+    }
     if (P.kind === "point") item = ["points", { p: p.slice(), h0: +(hg / 8).toPrecision(3), g: 0.25, R: null }];
     else if (P.kind === "circle" && P.pts.length === 2) { const r = Math.hypot(p[0] - P.pts[0][0], p[1] - P.pts[0][1]); if (r > 0) item = ["zones", { type: "circle", c: P.pts[0].slice(), r: +r.toPrecision(6), h: +(hg / 4).toPrecision(3) }]; }
     else if (P.kind === "rect" && P.pts.length === 2) { const [a, b] = P.pts; if (a[0] !== b[0] && a[1] !== b[1]) item = ["zones", { type: "rect", a: [Math.min(a[0], b[0]), Math.min(a[1], b[1])], b: [Math.max(a[0], b[0]), Math.max(a[1], b[1])], h: +(hg / 4).toPrecision(3) }]; }
@@ -1117,14 +1249,121 @@
     }
     render();
   }
+  function estimateNow() { try { FS.ensureModel(st.sk); return FS.estimateElements(st.sk, st.sk.physics.h); } catch (e) { return 0; } }
+  // big meshes: draw the full wireframe only when the view is still, outline while panning/zooming
+  function drawMeshFast(cells) {
+    const m = st.mesh;
+    if (m.nt < 40000) { FS.drawMesh(ctx, V, m, cells); return; }
+    const key = V.key() + "|" + m.nt;
+    if (st.meshImg && st.meshImg.key === key) { ctx.drawImage(st.meshImg.c, 0, 0, V.W, V.H); return; }
+    clearTimeout(st.meshTimer);
+    st.meshTimer = setTimeout(() => {
+      const c = document.createElement("canvas"); c.width = cv.width; c.height = cv.height;
+      const g = c.getContext("2d"); g.setTransform(V.dpr, 0, 0, V.dpr, 0, 0); FS.drawMesh(g, V, m, cells);
+      st.meshImg = { key, c }; render();
+    }, 160);
+  }
+  // element-size map (size field) with a log colour scale and the range in length units
+  function drawSizeMap() {
+    let F; try { FS.ensureModel(st.sk); F = FS.sizeField(st.sk, st.sk.physics.h); } catch (e) { return; }
+    let R; try { R = FS.regions(st.sk); } catch (e) { return; }
+    const step = 7, lut = FS.lutBanded("viridis", 0, 0), lo = Math.log(F.hmin), hi = Math.log(st.sk.physics.h);
+    for (let y = 0; y < V.H; y += step) for (let x = 0; x < V.W; x += step) {
+      const wx = V.wx(x + step / 2), wy = V.wy(y + step / 2), f = R.face(wx, wy);
+      if (f < 0 || R.faces[f].kind === "void") continue;
+      const t = hi > lo ? (Math.log(F.at(wx, wy)) - lo) / (hi - lo) : 1, i = Math.max(0, Math.min(255, Math.round(t * 255)));
+      ctx.fillStyle = `rgba(${lut[3 * i]},${lut[3 * i + 1]},${lut[3 * i + 2]},.55)`; ctx.fillRect(x, y, step, step);
+    }
+    st.sizeRange = [F.hmin, st.sk.physics.h];
+  }
+  /* refine by radius: arcs and circles with r <= limit get an edge size h = r x factor */
+  function radiiSheet() {
+    const curved = st.sk.entities.filter((e) => e.curved());
+    const fac = st.radFac || 0.125, lim = st.radLim == null ? Infinity : st.radLim;
+    openSheet(`<h2>Refine by radius</h2><div class="sub">Arcs and circles get an edge size proportional to their radius, h = r × factor, so small radii (fillets, holes, wires) are resolved. The mesh grows away from them at the growth rate.</div>
+      <h3>Factor</h3>${chipRow("rf", [["0.25", "r/4"], ["0.125", "r/8"], ["0.0625", "r/16"], ["0.03125", "r/32"]], String(fac))}
+      <div class="row">${inpU("rl", "Only radii up to (blank = all)", isFinite(lim) ? lim : "", "length")}</div>
+      <div class="list">${curved.map((e) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>#${e.id} ${e.kind} r = ${fU(e.r, "length")}</span><span class="meta">${e.h ? "h = " + fU(e.h, "length") : "global"}</span></div>`).join("") || '<p class="sub">No arcs or circles in this sketch.</p>'}</div>
+      <div class="btnrow"><button class="btn" id="bClr">Clear radius sizes</button><button class="btn primary" id="bApply">Apply to ${curved.length} curve(s)</button></div>`, (root) => {
+      root.querySelectorAll("[data-rf]").forEach((b) => b.onclick = () => { st.radFac = +b.dataset.rf; radiiSheet(); });
+      root.querySelector("#rl").onchange = (e) => { const v = numU(e.target.value, "length"); st.radLim = v > 0 ? v : null; };
+      root.querySelector("#bApply").onclick = () => {
+        const L = st.radLim == null ? Infinity : st.radLim, hit = curved.filter((e) => e.r <= L);
+        snapshot(); for (const e of hit) e.h = +(e.r * (st.radFac || 0.125)).toPrecision(4); changed(true);
+        toast(`${hit.length} curve(s): h = r × ${st.radFac || 0.125}`); radiiSheet();
+      };
+      root.querySelector("#bClr").onclick = () => { snapshot(); for (const e of curved) e.h = null; changed(true); radiiSheet(); };
+    });
+  }
+  /* refine at corners: every vertex where the outline turns by more than 15 degrees */
+  function sketchCorners() {
+    let R; try { R = FS.regions(st.sk); } catch (e) { return []; }
+    const out = [];
+    R.verts.forEach((v, i) => {
+      const inc = R.pieces.filter((p) => p.a === i || p.b === i); if (inc.length < 2) return;
+      const dirs = inc.map((p) => { const t = p.a === i ? p.t0 + 1e-4 * (p.t1 - p.t0) : p.t1 - 1e-4 * (p.t1 - p.t0), q = p.e.point(t); return Math.atan2(q[1] - v[1], q[0] - v[0]); });
+      if (inc.length === 2) { let d = Math.abs(dirs[0] - dirs[1]); d = Math.min(d, 2 * Math.PI - d); if (Math.abs(d - Math.PI) < 15 * D2R) return; }
+      out.push(v);
+    });
+    return out;
+  }
+  function cornersSheet() {
+    const mc = MC(), cs = sketchCorners(), have = mc.points.filter((q) => q.tag === "corner").length, ratio = st.cornerRatio || 0.125;
+    openSheet(`<h2>Refine corners</h2><div class="sub">Corners concentrate gradients (and are singular when re-entrant). A corner point grades the mesh radially, h(r) = h0 + g·r.</div>
+      <label class="switch">Re-entrant corners automatically (${FS.singularCorners(st.sk).length} found)<input type="checkbox" id="mac" ${mc.autoCorners ? "checked" : ""}></label>
+      <h3>All ${cs.length} corners of the sketch</h3>${chipRow("cr", [["0.25", "h0 = h/4"], ["0.125", "h/8"], ["0.0625", "h/16"], ["0.03125", "h/32"]], String(ratio))}
+      <div class="sub">${have ? `${have} corner points set.` : "None set yet."} Size at each corner: ${fU(st.sk.physics.h * ratio, "length")}.</div>
+      <div class="btnrow"><button class="btn" id="bClr">Remove corner points</button><button class="btn primary" id="bAdd">Refine all corners</button></div>`, (root) => {
+      root.querySelector("#mac").onchange = (e) => { snapshot(); mc.autoCorners = e.target.checked; changed(true); cornersSheet(); };
+      root.querySelectorAll("[data-cr]").forEach((b) => b.onclick = () => { st.cornerRatio = +b.dataset.cr; cornersSheet(); });
+      root.querySelector("#bAdd").onclick = () => {
+        snapshot(); mc.points = mc.points.filter((q) => q.tag !== "corner");
+        for (const c of cs) mc.points.push({ p: c.slice(), h0: +(st.sk.physics.h * (st.cornerRatio || 0.125)).toPrecision(4), g: mc.cornerGrowth || 0.25, R: null, tag: "corner" });
+        changed(true); toast(`${cs.length} corners refined`); cornersSheet();
+      };
+      root.querySelector("#bClr").onclick = () => { snapshot(); mc.points = mc.points.filter((q) => q.tag !== "corner"); changed(true); cornersSheet(); };
+    });
+  }
+  function qualitySheet() {
+    const m = st.mesh; if (!m) return toast("Generate the mesh first (Mesh)", true);
+    const X = m.X, c = m.conn, ang = [], size = [];
+    let a30 = 0;
+    for (let e = 0; e < m.nt; e++) {
+      const P = [0, 1, 2].map((k) => [X[2 * c[6 * e + k]], X[2 * c[6 * e + k] + 1]]);
+      let mn = 180, L = 0;
+      for (let k = 0; k < 3; k++) {
+        const A = P[k], B = P[(k + 1) % 3], C = P[(k + 2) % 3], u = [B[0] - A[0], B[1] - A[1]], w = [C[0] - A[0], C[1] - A[1]];
+        mn = Math.min(mn, Math.acos(Math.max(-1, Math.min(1, (u[0] * w[0] + u[1] * w[1]) / (Math.hypot(...u) * Math.hypot(...w))))) * R2D); L += Math.hypot(...u) / 3;
+      }
+      ang.push(mn); size.push(L); if (mn < 30) a30++;
+    }
+    const n2 = m.n2, dof = 3 * n2 + m.nv, meanA = ang.reduce((a, b) => a + b, 0) / ang.length;
+    const smin = Math.min(...size), smax = Math.max(...size);
+    let per = ""; try { const R = FS.regions(st.sk), cnt = new Map(); for (let e = 0; e < m.nt; e++) cnt.set(m.reg[e], (cnt.get(m.reg[e]) || 0) + 1); per = Array.from(cnt).map(([f, n]) => `<tr><td>Area ${f + 1}: ${R.faces[f] ? R.faces[f].mat.name : "?"}</td><td>${n.toLocaleString()}</td></tr>`).join(""); } catch (e) { }
+    openSheet(`<h2>Mesh quality</h2><div class="sub">P2 (6-node) triangles. Minimum angles above 20 ° are good; the solver accepts any valid mesh.</div>
+      <table class="kv"><tr><td>Elements</td><td>${m.nt.toLocaleString()}</td></tr><tr><td>Vertices / P2 nodes</td><td>${m.nv.toLocaleString()} / ${n2.toLocaleString()}</td></tr>
+      <tr><td>Unknowns (flow + heat)</td><td>${dof.toLocaleString()}</td></tr><tr><td>Smallest / mean minimum angle</td><td>${fU(Math.min(...ang), "angle", 3)} / ${fU(meanA, "angle", 3)}</td></tr>
+      <tr><td>Elements with an angle below 30 °</td><td>${fU(100 * a30 / m.nt, "ratio", 3)} %</td></tr><tr><td>Element size (mean edge) min / max</td><td>${fU(smin, "length")} / ${fU(smax, "length")}</td></tr>${per}</table>
+      <h3>Element sizes (log scale)</h3><canvas id="qh" style="width:100%;height:120px"></canvas>
+      <div class="btnrow"><button class="btn primary" id="bOk">Close</button></div>`, (root) => {
+      root.querySelector("#bOk").onclick = closeSheet;
+      const cvh = root.querySelector("#qh"), dpr = window.devicePixelRatio || 1, W = cvh.clientWidth, H = cvh.clientHeight; cvh.width = W * dpr; cvh.height = H * dpr;
+      const g = cvh.getContext("2d"); g.scale(dpr, dpr);
+      const nb = 24, lo = Math.log(smin), hi = Math.log(smax) + 1e-12, bins = new Array(nb).fill(0);
+      for (const v of size) bins[Math.min(nb - 1, Math.floor((Math.log(v) - lo) / (hi - lo) * nb))]++;
+      const bm = Math.max(...bins), bw = (W - 10) / nb;
+      g.fillStyle = "#1e88e5"; bins.forEach((b, i) => { const h = (H - 26) * b / bm; g.fillRect(5 + i * bw + 1, H - 20 - h, bw - 2, h); });
+      g.fillStyle = "#5d6b7a"; g.font = "11px system-ui"; g.fillText(fU(smin, "length"), 5, H - 6); g.textAlign = "right"; g.fillText(fU(smax, "length"), W - 5, H - 6);
+    });
+  }
   function refineSheet() {
     const mc = MC(), p = st.sk.physics, hg = p.h;
     const chips = (grp, opts, cur) => `<div class="chips">${opts.map(([k, l]) => `<button class="chip ${String(k) === String(cur) ? "on" : ""}" data-${grp}="${k}">${l}</button>`).join("")}</div>`;
-    const rows = mc.zones.map((z, i) => `<button data-zone="${i}"><span class="swatch" style="background:#ef6c00"></span><span>R${i + 1} · ${z.type === "circle" ? "circle" : "rectangle"}</span><span class="meta">h = ${fU(z.h, "length")}</span></button>`).join("") +
+    const rows = mc.zones.map((z, i) => `<button data-zone="${i}"><span class="swatch" style="background:#ef6c00"></span><span>R${i + 1} · ${{ circle: "circle", rect: "box", poly: "polygon" }[z.type]}</span><span class="meta">h = ${fU(z.h, "length")}</span></button>`).join("") +
       mc.points.map((q, i) => `<button data-pt="${i}"><span class="swatch" style="background:#ef6c00"></span><span>P${i + 1} · singularity point</span><span class="meta">h0 = ${fU(q.h0, "length")}, g = ${fU(q.g == null ? mc.growth : q.g, "ratio")}</span></button>`).join("");
     const edges = st.sk.entities.filter((e) => e.h);
     let corners = 0; try { corners = FS.singularCorners(st.sk).length; } catch (e) { }
-    const est = (() => { try { const [lo, hi] = st.sk.bbox(); return Math.round(1.2 * (hi[0] - lo[0]) * (hi[1] - lo[1]) / (0.433 * hg * hg)); } catch (e) { return 0; } })();
+    const est = estimateNow();
     openSheet(`<h2>Mesh refinement</h2><div class="sub">Element size everywhere is the smallest of the rules below; sizes grow smoothly at the growth rate.</div>
       <h3>Global</h3><div class="row">${inpU("mh", "Element size h", hg, "length", "largest elements")}${inpU("mg", "Growth rate", mc.growth, "ratio", "size gain per unit distance")}</div>
       ${chips("mgc", [[0.15, "Gentle 0.15"], [0.3, "Normal 0.3"], [0.5, "Fast 0.5"]], mc.growth)}
@@ -1138,7 +1377,7 @@
       <div class="sub">Tap the canvas to place it (snaps to corners and points), then set its size. A point grades the mesh with the radius: h(r) = h0 + g·r.</div>
       <div class="list">${rows || '<p class="sub">None yet.</p>'}</div>
       <h3>Edge sizes</h3><div class="sub">${edges.length ? edges.map((e) => `#${e.id} ${e.kind}: h = ${fU(e.h, "length")}`).join(" · ") : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
-      <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)} · ${cellText()}` : "Not meshed yet."} Uniform h alone would give ≈ ${est.toLocaleString()} elements.</div>
+      <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)} · ${cellText()}` : "Not meshed yet."} With these sizes expect ≈ ${est.toLocaleString()} elements (≈ ${(est * 6.5).toLocaleString()} unknowns for flow + heat)${est > 60000 ? ". <b>Very fine:</b> meshing works up to about 2.5 million elements; solving more than about 50 000 elements is slow on a phone." : "."}</div>
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bMesh">Mesh now</button></div>`, (root) => {
       const set = (fn) => { snapshot(); fn(); changed(true); refineSheet(); };
       root.querySelector("#mh").onchange = (e) => { const v = numU(e.target.value, "length"); if (v > 0) set(() => { p.h = v; }); };
@@ -1162,15 +1401,17 @@
     const blend = `${inpU("zb", "Blend rate", z.blend == null ? "" : z.blend, "ratio", "blank = global growth")}`;
     if (kind === "points") { body = `<div class="row">${inpU("zx", "x", z.p[0], "length")}${inpU("zy", "y", z.p[1], "length")}</div><div class="row">${inpU("zh0", "Size at point h0", z.h0, "length")}${inpU("zg", "Growth g", z.g == null ? mc.growth : z.g, "ratio")}${inpU("zR", "Radius R", z.R == null ? "" : z.R, "length", "blank = unlimited")}</div>`; fields = ["zx", "zy", "zh0", "zg", "zR"]; }
     else if (z.type === "circle") { body = `<div class="row">${inpU("zx", "Centre x", z.c[0], "length")}${inpU("zy", "Centre y", z.c[1], "length")}${inpU("zr", "Radius", z.r, "length")}</div><div class="row">${inpU("zh", "Element size inside", z.h, "length")}${blend}</div>`; fields = ["zx", "zy", "zr", "zh", "zb"]; }
+    else if (z.type === "poly") { body = `<div class="sub">${z.pts.length} corners: ${z.pts.map(pt2).join(", ")}</div><div class="row">${inpU("zh", "Element size inside", z.h, "length")}${blend}</div>`; fields = ["zh", "zb"]; }
     else { body = `<div class="row">${inpU("zx0", "x min", z.a[0], "length")}${inpU("zy0", "y min", z.a[1], "length")}</div><div class="row">${inpU("zx1", "x max", z.b[0], "length")}${inpU("zy1", "y max", z.b[1], "length")}</div><div class="row">${inpU("zh", "Element size inside", z.h, "length")}${blend}</div>`; fields = ["zx0", "zy0", "zx1", "zy1", "zh", "zb"]; }
-    const title = kind === "points" ? `Singularity point P${i + 1}` : `Refinement region R${i + 1} (${z.type === "circle" ? "circle" : "rectangle"})`;
-    openSheet(`<h2>${title}</h2><div class="sub">${kind === "points" ? "Elements grow with the distance r from the point: h(r) = h0 + g·r, up to the global size; R limits the reach." : "Inside: the given size. Outside: the size grows at the global growth rate."}</div>${body}
+    const title = kind === "points" ? `Refinement point P${i + 1}` : `Mesh region R${i + 1} (${{ circle: "circle", rect: "box", poly: "polygon" }[z.type]})`;
+    openSheet(`<h2>${title}</h2><div class="sub">${kind === "points" ? "Elements grow with the distance r from the point: h(r) = h0 + g·r, up to the global size; R limits the reach." : "Inside: the given size. Outside it blends to the surrounding size at the blend rate (size gain per unit distance; blank = global growth)."}</div>${body}
       <div class="btnrow"><button class="btn danger" id="bDel">Delete</button><button class="btn" id="bBack">Back</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
       const g = (id) => { const el = root.querySelector("#" + id); return el ? numU(el.value, id === "zg" || id === "zb" ? "ratio" : "length") : null; };
       fields.forEach((id) => root.querySelector("#" + id).onchange = () => {
         snapshot();
         if (fields.includes("zb")) { const b = g("zb"); z.blend = b > 0 ? Math.min(2, b) : null; }
         if (kind === "points") { z.p = [g("zx"), g("zy")]; if (g("zh0") > 0) z.h0 = g("zh0"); if (g("zg") > 0) z.g = g("zg"); const R = g("zR"); z.R = R > 0 ? R : null; }
+        else if (z.type === "poly") { if (g("zh") > 0) z.h = g("zh"); }
         else if (z.type === "circle") { z.c = [g("zx"), g("zy")]; if (g("zr") > 0) z.r = g("zr"); if (g("zh") > 0) z.h = g("zh"); }
         else { const v = ["zx0", "zy0", "zx1", "zy1"].map(g); z.a = [Math.min(v[0], v[2]), Math.min(v[1], v[3])]; z.b = [Math.max(v[0], v[2]), Math.max(v[1], v[3])]; if (g("zh") > 0) z.h = g("zh"); }
         changed(true);
@@ -1259,6 +1500,188 @@
       for (const [id, key, q] of [["dt", "dt", "time"], ["te", "tEnd", "time"], ["ev", "every", "count"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = (e) => { const v = q === "count" ? num(e.target.value) : numU(e.target.value, q); if (v > 0) { tr[key] = v; changed(false); } }; }
       root.querySelector("#bClose").onclick = closeSheet;
       root.querySelector("#bSolve").onclick = () => { closeSheet(); doSolve(); };
+    });
+  }
+
+  // ---------------------------------------------------------- relations & dimensions
+  const itemName = (it) => { if (!it) return ""; if (it.pt) { const e = st.sk.byId(it.pt.e); return `${{ p0: "start", p1: "end", s: "start", t: "end", c: "centre" }[it.pt.k]} of #${it.pt.e} ${e ? e.kind : ""}`; } const e = st.sk.byId(it.e); return e ? `#${e.id} ${e.kind}` : "?"; };
+  function relHint() { const n = (st.relSel || []).length; return n ? `Selected: ${st.relSel.map(itemName).join(" + ")} · tap one more item or choose a relation` : "Tap an edge or an end point, then a second one; choose the relation to keep."; }
+  function relOptions(sel) {
+    const K = (it) => it.pt ? "point" : st.sk.byId(it.e).kind;
+    const [a, b] = sel, ka = a && K(a), kb = b && K(b), out = [];
+    const line = (k) => k === "line", curve = (k) => k === "circle" || k === "arc";
+    if (sel.length === 1) {
+      if (line(ka)) out.push(["horizontal", { a: a.e }], ["vertical", { a: a.e }], ["fix", { a: a.e }]);
+      if (curve(ka)) out.push(["fix", { a: a.e }]);
+      if (ka === "point") out.push(["fix", { pa: a.pt }]);
+    } else if (sel.length === 2) {
+      if (line(ka) && line(kb)) out.push(["parallel", { a: a.e, b: b.e }], ["perpendicular", { a: a.e, b: b.e }], ["collinear", { a: a.e, b: b.e }], ["equal", { a: a.e, b: b.e }]);
+      if (curve(ka) && curve(kb)) out.push(["concentric", { a: a.e, b: b.e }], ["equal", { a: a.e, b: b.e }], ["tangent", { a: a.e, b: b.e }]);
+      if (line(ka) && curve(kb)) out.push(["tangent", { a: a.e, b: b.e }]);
+      if (curve(ka) && line(kb)) out.push(["tangent", { a: b.e, b: a.e }]);
+      if (ka === "point" && kb === "point") out.push(["coincident", { pa: a.pt, pb: b.pt }], ["horizontal", { pa: a.pt, pb: b.pt }], ["vertical", { pa: a.pt, pb: b.pt }]);
+      const pe = ka === "point" && kb !== "point" ? [a, b] : kb === "point" && ka !== "point" ? [b, a] : null;
+      if (pe) { out.push(["onEntity", { pa: pe[0].pt, b: pe[1].e }]); if (line(K(pe[1]))) out.push(["midpoint", { pa: pe[0].pt, b: pe[1].e }]); }
+    }
+    return out;
+  }
+  function relationsList() {
+    const rs = st.sk.rel || [];
+    return rs.length ? `<div class="rlist">${rs.map((r, i) => `<div class="rrow"><span>${FS.REL_NAMES[r.type]}${FS.isDimension(r) ? " = " + (r.type === "angle" ? fU(r.v, "angle") : fU(r.v, "length")) : ""} · ${FS.relationEntities(r).map((id) => "#" + id).join(", ")}</span><button class="chip" data-rdel="${i}">Delete</button></div>`).join("")}</div>` : '<p class="sub">None yet.</p>';
+  }
+  function bindRelList(root, again) {
+    root.querySelectorAll("[data-rdel]").forEach((b) => b.onclick = () => { snapshot(); st.sk.rel.splice(+b.dataset.rdel, 1); FS.solveRelations(st.sk); changed(); again(); });
+  }
+  function applyRel(type, args, label) {
+    snapshot();
+    const r = FS.addRelation(st.sk, Object.assign({ type }, args));
+    if (!r.ok) { st.undo.pop(); toast(`${label || FS.REL_NAMES[type]} conflicts with the existing relations`, true, 4000); return false; }
+    st.relSel = []; changed();
+    toast(`${label || FS.REL_NAMES[type]} added · ${r.dof === 0 ? "fully defined" : r.dof != null ? r.dof + " degree(s) of freedom left" : ""}`);
+    return true;
+  }
+  function relationSheet() {
+    const sel = st.relSel || [], opts = relOptions(sel);
+    openSheet(`<h2>Relations</h2><div class="sub">${sel.length ? "Selected: " + sel.map(itemName).join(" + ") : "Tap an edge or an end point (and a second one)."} Relations are kept when you edit or drag the geometry.</div>
+      ${opts.length ? `<div class="chips">${opts.map(([t], i) => `<button class="chip" data-ro="${i}">${FS.REL_GLYPH[t] || ""} ${FS.REL_NAMES[t]}</button>`).join("")}</div>` : `<p class="sub">${sel.length ? "No relation applies to this selection." : ""}</p>`}
+      <h3>Relations in this sketch</h3>${relationsList()}
+      <div class="btnrow"><button class="btn" id="bClr">Clear selection</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-ro]").forEach((b) => b.onclick = () => { const [t, args] = opts[+b.dataset.ro]; if (applyRel(t, args)) relationSheet(); });
+      bindRelList(root, relationSheet);
+      root.querySelector("#bClr").onclick = () => { st.relSel = []; render(); relationSheet(); };
+      root.querySelector("#bOk").onclick = () => { st.relSel = []; closeSheet(); render(); };
+    });
+  }
+  function dimensionSheet() {
+    const sel = st.relSel || [], K = (it) => it.pt ? "point" : st.sk.byId(it.e).kind;
+    const [a, b] = sel, opts = [];
+    if (sel.length === 1 && K(a) === "line") { const e = st.sk.byId(a.e); opts.push(["length", { a: a.e }, e.length(), "length"]); }
+    if (sel.length === 1 && (K(a) === "circle" || K(a) === "arc")) { const e = st.sk.byId(a.e); opts.push(["radius", { a: a.e }, e.r, "length"], ["diameter", { a: a.e }, 2 * e.r, "length"]); }
+    if (sel.length === 2) {
+      if (K(a) === "point" && K(b) === "point") { const p = FS.pointOf(st.sk.byId(a.pt.e), a.pt.k), q = FS.pointOf(st.sk.byId(b.pt.e), b.pt.k); opts.push(["distance", { pa: a.pt, pb: b.pt }, Math.hypot(p[0] - q[0], p[1] - q[1]), "length"]); }
+      const pl = K(a) === "point" && K(b) === "line" ? [a, b] : K(b) === "point" && K(a) === "line" ? [b, a] : null;
+      if (pl) { const e = st.sk.byId(pl[1].e), p = FS.pointOf(st.sk.byId(pl[0].pt.e), pl[0].pt.k), d = Math.abs((p[0] - e.p0[0]) * (e.p1[1] - e.p0[1]) - (p[1] - e.p0[1]) * (e.p1[0] - e.p0[0])) / e.length(); opts.push(["distance", { pa: pl[0].pt, b: pl[1].e }, d, "length"]); }
+      if (K(a) === "line" && K(b) === "line") {
+        const A = st.sk.byId(a.e), B = st.sk.byId(b.e), ua = [A.p1[0] - A.p0[0], A.p1[1] - A.p0[1]], ub = [B.p1[0] - B.p0[0], B.p1[1] - B.p0[1]];
+        const cr = Math.abs(ua[0] * ub[1] - ua[1] * ub[0]) / (A.length() * B.length()), ang = Math.acos(Math.min(1, Math.abs(ua[0] * ub[0] + ua[1] * ub[1]) / (A.length() * B.length()))) * R2D;
+        if (cr < 1e-6) { const d = Math.abs((B.p0[0] - A.p0[0]) * ua[1] - (B.p0[1] - A.p0[1]) * ua[0]) / A.length(); opts.push(["distance", { a: a.e, b: b.e }, d, "length"]); }
+        else opts.push(["angle", { a: a.e, b: b.e }, ang, "angle"]);
+      }
+    }
+    openSheet(`<h2>Dimension</h2><div class="sub">${sel.length ? "Selected: " + sel.map(itemName).join(" + ") : "Tap a line, a circle or two items."} A dimension drives the geometry and is kept.</div>
+      ${opts.map(([t, , v, q], i) => `<div class="row" style="align-items:flex-end">${inpU("dv" + i, FS.REL_NAMES[t], v, q)}<button class="btn primary" data-dm="${i}" style="flex:0 0 auto">Set</button></div>`).join("") || '<p class="sub">Select one more item.</p>'}
+      <h3>Relations and dimensions</h3>${relationsList()}
+      <div class="btnrow"><button class="btn" id="bClr">Clear selection</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-dm]").forEach((b) => b.onclick = () => {
+        const [t, args, , q] = opts[+b.dataset.dm], v = numU(root.querySelector("#dv" + b.dataset.dm).value, q);
+        if (!(v > 0)) return toast("Enter a positive value", true);
+        if (applyRel(t, Object.assign({ v }, args), `${FS.REL_NAMES[t]} ${fU(v, q)}`)) dimensionSheet();
+      });
+      bindRelList(root, dimensionSheet);
+      root.querySelector("#bClr").onclick = () => { st.relSel = []; render(); dimensionSheet(); };
+      root.querySelector("#bOk").onclick = () => { st.relSel = []; closeSheet(); render(); };
+    });
+  }
+  // glyphs for relations and labels for dimensions, drawn next to their entities
+  function drawRelations() {
+    const rs = st.sk.rel || []; if (!rs.length && !(st.relSel || []).length) return;
+    ctx.save(); ctx.font = "600 11px system-ui"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
+    const count = new Map();
+    for (const r of rs) {
+      const id = r.a != null ? r.a : r.pa ? r.pa.e : null, e = id != null ? st.sk.byId(id) : null; if (!e) continue;
+      const k = count.get(id) || 0; count.set(id, k + 1);
+      const base = r.pa ? FS.pointOf(st.sk.byId(r.pa.e), r.pa.k) : e.point(0.5);
+      const X = V.sx(base[0]) + 14 + 18 * k, Y = V.sy(base[1]) + 14;
+      const txt = FS.isDimension(r) ? (r.type === "angle" ? fU(r.v, "angle", 4) : (r.type === "diameter" ? "⌀" : r.type === "radius" ? "R" : "") + fU(r.v, "length", 4)) : FS.REL_GLYPH[r.type];
+      const w = Math.max(16, ctx.measureText(txt).width + 8);
+      ctx.fillStyle = FS.isDimension(r) ? "rgba(30,136,229,.92)" : "rgba(46,125,50,.9)"; ctx.fillRect(X - w / 2, Y - 8, w, 16);
+      ctx.fillStyle = "#fff"; ctx.fillText(txt, X, Y);
+    }
+    for (const it of st.relSel || []) {
+      ctx.strokeStyle = "#ff9800"; ctx.lineWidth = 6; ctx.lineCap = "round";
+      if (it.pt) { const q = FS.pointOf(st.sk.byId(it.pt.e), it.pt.k); ctx.beginPath(); ctx.arc(V.sx(q[0]), V.sy(q[1]), 7, 0, 7); ctx.stroke(); }
+      else { const e = st.sk.byId(it.e); if (e) { ctx.beginPath(); FS.entPath(ctx, V, e); ctx.stroke(); } }
+    }
+    ctx.restore();
+  }
+  function modifySheet() {
+    const sel = st.sel, n = sel.length, lines = sel.filter((e) => e.kind === "line");
+    const axis = lines[lines.length - 1];
+    openSheet(`<h2>Modify</h2><div class="sub">${n ? `${n} edge(s) selected` : "Select edges first: Select tool → Multi-select (or Shift+click / box select)."} </div>
+      <h3>Corners (two lines that meet)</h3><div class="row">${inpU("fr", "Fillet radius", st.lastFillet || "", "length")}${inpU("cd", "Chamfer length", st.lastChamfer || "", "length")}</div>
+      <div class="btnrow"><button class="btn" id="bFil" ${lines.length === 2 ? "" : "disabled"}>Fillet</button><button class="btn" id="bCha" ${lines.length === 2 ? "" : "disabled"}>Chamfer</button></div>
+      <h3>Offset (one edge)</h3><div class="row">${inpU("od", "Offset distance", st.lastOffset || "", "length", "lines: to the left of start → end; arcs: outwards")}</div><div class="btnrow"><button class="btn" id="bOff" ${n === 1 ? "" : "disabled"}>Offset copy</button></div>
+      <h3>Mirror</h3><div class="sub">Mirrors the other selected edges about the last selected line.</div><div class="btnrow"><button class="btn" id="bMir" ${n >= 2 && axis ? "" : "disabled"}>Mirror</button></div>
+      <h3>Linear pattern</h3><div class="row">${inp("ln", "Count (incl. original)", st.patN || 3)}${inpU("ldx", "Spacing Δx", st.patDx || 0, "length")}${inpU("ldy", "Spacing Δy", st.patDy || 0, "length")}</div><div class="btnrow"><button class="btn" id="bLin" ${n ? "" : "disabled"}>Linear pattern</button></div>
+      <h3>Circular pattern</h3><div class="row">${inp("cn", "Count (incl. original)", st.patCn || 6)}${inpU("ca", "Total angle", st.patCa || 360, "angle")}</div><div class="row">${inpU("ccx", "Centre x", st.patC ? st.patC[0] : 0, "length")}${inpU("ccy", "Centre y", st.patC ? st.patC[1] : 0, "length")}</div><div class="btnrow"><button class="btn" id="bCir" ${n ? "" : "disabled"}>Circular pattern</button></div>
+      <h3>Other</h3><div class="btnrow"><button class="btn" id="bCon" ${n ? "" : "disabled"}>Toggle construction</button><button class="btn danger" id="bDel" ${n ? "" : "disabled"}>Delete</button></div>
+      <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      const g = (id, q) => q ? numU(root.querySelector("#" + id).value, q) : num(root.querySelector("#" + id).value);
+      const run = (fn, msg) => { snapshot(); try { const r = fn(); FS.solveRelations(st.sk); changed(); toast(msg(r)); modifySheet(); } catch (err) { st.undo.pop(); toast(err.message, true, 4000); } };
+      root.querySelector("#bFil").onclick = () => { const r = g("fr", "length"); if (!(r > 0)) return toast("Enter a fillet radius", true); st.lastFillet = r; run(() => FS.fillet(st.sk, lines[0], lines[1], r), () => `Fillet ${fU(r, "length")}`); };
+      root.querySelector("#bCha").onclick = () => { const d = g("cd", "length"); if (!(d > 0)) return toast("Enter a chamfer length", true); st.lastChamfer = d; run(() => FS.chamfer(st.sk, lines[0], lines[1], d), () => `Chamfer ${fU(d, "length")}`); };
+      root.querySelector("#bOff").onclick = () => { const d = g("od", "length"); if (!d) return toast("Enter an offset distance", true); st.lastOffset = d; run(() => FS.offset(st.sk, sel[0], d), () => "Offset copy added"); };
+      root.querySelector("#bMir").onclick = () => run(() => FS.mirror(st.sk, sel.filter((e) => e !== axis), axis), (r) => `${r.length} edge(s) mirrored`);
+      root.querySelector("#bLin").onclick = () => { st.patN = Math.max(2, Math.round(g("ln") || 2)); st.patDx = g("ldx", "length") || 0; st.patDy = g("ldy", "length") || 0; run(() => FS.linearPattern(st.sk, sel, st.patN, st.patDx, st.patDy), (r) => `${r.length} edge(s) added`); };
+      root.querySelector("#bCir").onclick = () => { st.patCn = Math.max(2, Math.round(g("cn") || 2)); st.patCa = g("ca", "angle") || 360; st.patC = [g("ccx", "length") || 0, g("ccy", "length") || 0]; run(() => FS.circularPattern(st.sk, sel, st.patCn, st.patC, st.patCa * D2R), (r) => `${r.length} edge(s) added`); };
+      root.querySelector("#bCon").onclick = () => run(() => { for (const e of sel) e.construction = !e.construction; }, () => "Construction toggled (construction edges bound no area)");
+      root.querySelector("#bDel").onclick = () => run(() => { for (const e of sel) st.sk.remove(e); st.sk.rel = (st.sk.rel || []).filter((q) => FS.relationEntities(q).every((id) => st.sk.byId(id))); st.sel = []; }, () => "Deleted");
+      root.querySelector("#bOk").onclick = closeSheet;
+    });
+  }
+
+  // ---------------------------------------------------------- simple mode: primitives with exact sizes
+  function primitiveSheet(kind, cutMode) {
+    const [lo, hi] = st.sk.entities.length ? st.sk.bbox() : [[0, 0], [V.wx(V.W * 0.6) - V.wx(V.W * 0.4), V.wx(V.W * 0.6) - V.wx(V.W * 0.4)]];
+    const S = Math.max(hi[0] - lo[0], hi[1] - lo[1]) || 0.05, c0 = st.sk.entities.length ? [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2] : [0, 0];
+    const d = st.primLast && st.primLast[kind] || {};
+    const val = (k, v) => d[k] != null ? d[k] : +(+v).toPrecision(3);
+    const F = {
+      rect: [["x", "Left x", val("x", c0[0] - S / 4), "length"], ["y", "Bottom y", val("y", c0[1] - S / 8), "length"], ["w", "Width", val("w", S / 2), "length"], ["h", "Height", val("h", S / 4), "length"], ["r", "Corner radius", val("r", 0), "length"]],
+      circle: [["x", "Centre x", val("x", c0[0]), "length"], ["y", "Centre y", val("y", c0[1]), "length"], ["r", "Radius", val("r", S / 8), "length"]],
+      poly: [["x", "Centre x", val("x", c0[0]), "length"], ["y", "Centre y", val("y", c0[1]), "length"], ["r", "Corner radius (circumradius)", val("r", S / 6), "length"], ["n", "Sides", val("n", 6), "count"], ["a", "Rotation", val("a", 0), "angle"]],
+      slot: [["x", "Centre x", val("x", c0[0]), "length"], ["y", "Centre y", val("y", c0[1]), "length"], ["l", "Length (between end centres)", val("l", S / 3), "length"], ["w", "Width", val("w", S / 8), "length"], ["a", "Angle", val("a", 0), "angle"]],
+      ring: [["x", "Centre x", val("x", c0[0]), "length"], ["y", "Centre y", val("y", c0[1]), "length"], ["r", "Outer radius", val("r", S / 6), "length"], ["ri", "Inner radius", val("ri", S / 12), "length"]],
+    }[kind];
+    const title = { rect: "Rectangle", circle: "Circle", poly: "Regular polygon", slot: "Slot", ring: "Ring (hollow)" }[kind];
+    openSheet(`<h2>${title}</h2><div class="sub">Exact sizes in ${U.label("length")}. <b>Add</b> creates a new area (it takes the default material and can be changed in Setup); <b>Cut out</b> removes material where the shape is.</div>
+      ${F.map(([k, l, v, q]) => `<div class="row">${q === "count" ? inp("pv_" + k, l, v) : inpU("pv_" + k, l, v, q)}</div>`).join("")}
+      <div class="btnrow"><button class="btn" id="bBack">Cancel</button><button class="btn danger" id="bCut">Cut out</button><button class="btn primary" id="bAdd">Add</button></div>`, (root) => {
+      const read = () => { const o = {}; for (const [k, , , q] of F) { const el = root.querySelector("#pv_" + k); o[k] = q === "count" ? num(el.value) : numU(el.value, q); } return o; };
+      const make = (cut) => {
+        const o = read(); if (Object.values(o).some((v) => v == null)) return toast("Fill in every size", true);
+        st.primLast = Object.assign({}, st.primLast, { [kind]: o });
+        snapshot(); let ents;
+        try {
+          if (kind === "rect") { if (!(o.w > 0 && o.h > 0)) throw new Error("Width and height must be > 0"); ents = o.r > 0 ? FS.roundedRect(st.sk, o.x, o.y, o.x + o.w, o.y + o.h, o.r) : FS.rectangle(st.sk, o.x, o.y, o.x + o.w, o.y + o.h); if (o.r > 0) ents = st.sk.entities.slice(-8); }
+          else if (kind === "circle") { if (!(o.r > 0)) throw new Error("Radius must be > 0"); ents = [st.sk.add(new FS.Circle([o.x, o.y], o.r))]; }
+          else if (kind === "poly") { if (!(o.r > 0 && o.n >= 3)) throw new Error("Radius > 0 and at least 3 sides"); ents = FS.polygonShape(st.sk, [o.x, o.y], o.r, Math.round(o.n), o.a * D2R); }
+          else if (kind === "slot") { if (!(o.l > 0 && o.w > 0)) throw new Error("Length and width must be > 0"); ents = FS.slotShape(st.sk, [o.x, o.y], o.l, o.w, o.a * D2R); }
+          else { if (!(o.r > o.ri && o.ri > 0)) throw new Error("Outer radius must exceed the inner radius"); const out = st.sk.add(new FS.Circle([o.x, o.y], o.r)), inn = st.sk.add(new FS.Circle([o.x, o.y], o.ri)); ents = [out, inn]; if (!cut) { st.sk._reg = null; FS.cutWith(st.sk, [inn]); } }
+        } catch (err) { st.undo.pop(); return toast(err.message, true); }
+        st.sk._reg = null;
+        if (cut) { const r = FS.cutWith(st.sk, ents); toast(r.emptied ? `Cut out: ${r.emptied} area(s) removed` : "Nothing to cut there", !r.emptied); }
+        else toast(`${title} added`);
+        changed(); closeSheet(); fit();
+      };
+      root.querySelector("#bAdd").onclick = () => make(false);
+      root.querySelector("#bCut").onclick = () => make(true);
+      root.querySelector("#bBack").onclick = closeSheet;
+    });
+  }
+  function setMode(m) {
+    MODE = m; try { localStorage.setItem("fsm.mode", JSON.stringify(m)); } catch (e) { }
+    if (m === "simple") st.tool = "select";
+    buildToolbar(); render(); toast(m === "simple" ? "Simple mode: shapes with exact sizes" : "Advanced mode: full sketch tools");
+  }
+  // simple mode, Mesh tab: one choice of fineness
+  function finenessSheet() {
+    const sc = st.sk.scale(), cur = st.sk.physics.h, opts = [["Coarse", 30], ["Medium", 60], ["Fine", 120], ["Very fine", 240]];
+    openSheet(`<h2>Mesh fineness</h2><div class="sub">Element size relative to the model (${fU(sc, "length")} across). Advanced mode has regions, radii and corner controls.</div>
+      <div class="chips">${opts.map(([l, k]) => `<button class="chip ${Math.abs(cur - sc / k) < 1e-9 * sc ? "on" : ""}" data-fn="${k}">${l} · ${fU(sc / k, "length", 3)}</button>`).join("")}</div>
+      <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-fn]").forEach((b) => b.onclick = () => { snapshot(); st.sk.physics.h = +(sc / +b.dataset.fn).toPrecision(3); changed(true); finenessSheet(); });
+      root.querySelector("#bOk").onclick = closeSheet;
     });
   }
 
@@ -1433,7 +1856,7 @@
       <button class="btn primary block" id="bSave">Save</button>
       <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
       <h3>Sketch</h3><div class="btnrow"><button class="btn" id="bNew">New blank</button><button class="btn" id="bJson">Import / export</button></div>
-      <h3>Settings</h3><div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bKeys2">Keyboard & mouse</button></div>
+      <h3>Settings</h3>${chipRow("mode", [["simple", "Simple mode (shapes)"], ["advanced", "Advanced mode (sketch tools)"]], MODE)}<div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bKeys2">Keyboard & mouse</button></div>
       <h3>About</h3>
       <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
@@ -1447,6 +1870,7 @@
       });
       root.querySelector("#bNew").onclick = () => { snapshot(); loadSketch(FS.newSketch(LS.get("fsm.units", null))); closeSheet(); setTab("sketch"); };
       root.querySelector("#bUnits").onclick = unitsSheet;
+      root.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { setMode(b.dataset.mode); menuSheet(); });
       root.querySelector("#bKeys2").onclick = () => shortcutsSheet();
       root.querySelector("#bJson").onclick = jsonSheet;
     });
@@ -1484,10 +1908,11 @@
 
   // ---------------------------------------------------------- keyboard (tablet / desktop)
   const SHORTCUTS = [
-    ["General", [["1 – 4", "Sketch / Setup / Solve / Results tab"], ["Ctrl+Z / Ctrl+Y", "Undo / redo (also Ctrl+Shift+Z)"], ["Esc · right-click", "Cancel, close sheet, deselect"], ["Enter", "Confirm the open sheet · finish a line · Solve (Solve tab)"], ["F", "Fit view"], ["+ / −", "Zoom in / out"], ["Arrow keys", "Pan (Shift = faster)"], ["Space + drag · middle/right drag", "Pan with any mouse"], ["Wheel · pinch", "Zoom at the cursor"], ["Ctrl+S / Ctrl+O", "Save sketch / open menu"], ["? or F1", "This list"]]],
-    ["Sketch", [["S L R C A T", "Select, Line, Rectangle, Circle, Centre arc, 3-point arc"], ["X", "Type exact point"], ["G", "Snapping options"], ["Del / Backspace", "Delete selection"], ["Ctrl+A", "Select all"], ["Shift+click · drag box", "Add to selection · window (→) / crossing (←) select"], ["Double-click", "Finish a line chain"]]],
+    ["General", [["1 – 5", "Sketch / Setup / Mesh / Solve / Results tab"], ["Ctrl+Z / Ctrl+Y", "Undo / redo (also Ctrl+Shift+Z)"], ["Esc · right-click", "Cancel, close sheet, deselect"], ["Enter", "Confirm the open sheet · finish a line · Solve (Solve tab)"], ["F", "Fit view"], ["+ / −", "Zoom in / out"], ["Arrow keys", "Pan (Shift = faster)"], ["Space + drag · middle/right drag", "Pan with any mouse"], ["Wheel · pinch", "Zoom at the cursor"], ["Ctrl+S / Ctrl+O", "Save sketch / open menu"], ["? or F1", "This list"]]],
+    ["Sketch", [["S L R C A T", "Select, Line, Rectangle, Circle, Centre arc, 3-point arc"], ["P O", "Polygon, Slot"], ["K U", "Trim, Cut"], ["J D M", "Relations, Dimension, Modify (fillet, chamfer, offset, mirror, patterns)"], ["Drag an end point", "Move it; relations are kept"], ["X", "Type exact point"], ["G", "Snapping options"], ["Del / Backspace", "Delete selection"], ["Ctrl+A", "Select all"], ["Shift+click · drag box", "Add to selection · window (→) / crossing (←) select"], ["Double-click", "Finish a line chain"]]],
     ["Setup", [["Click edge", "Edit its conditions (Shift+click: several)"], ["Click inside an area", "Choose its material"], ["Middle click", "Hand tool on/off (drag to move)"], ["E", "Edit selection / edge list"], ["Ctrl+A", "Select all edges"]]],
-    ["Solve", [["P", "Physics"], ["M", "Mesh refinement"], ["Shift+M", "Generate mesh"], ["Enter", "Solve"]]],
+    ["Mesh", [["S", "Sizes (global, growth, corners)"], ["C B O T", "+ Circle, + Box, + Polygon region, + Point"], ["R / K", "Refine radii / corners"], ["Z", "Size map"], ["Q", "Quality report"], ["Shift+M · Enter", "Generate the mesh"]]],
+    ["Solve", [["P", "Physics"], ["Enter", "Solve"]]],
     ["Results", [["[ / ]", "Previous / next field"], ["W", "Arrows on/off"], ["D", "Display settings"], ["I", "Save picture"], ["X / N", "Probe XY / Line probe"], ["U", "Summary"], ["Shift+M", "Mesh overlay"]]],
   ];
   function shortcutsSheet() {
@@ -1522,9 +1947,10 @@
       if (sheetOpen) { const b = $("sheetBody").querySelector(".btn.primary"); if (b) b.click(); return; }
       if (st.tab === "sketch" && st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
       if (st.tab === "solve") { doSolve(); return; }
+      if (st.tab === "mesh") { if (st.meshPlace && st.meshPlace.kind === "poly") finishPoly(); else doMesh(true); return; }
       return;
     }
-    if (["1", "2", "3", "4"].includes(k)) { setTab(["sketch", "bc", "solve", "results"][+k - 1]); return; }
+    if (["1", "2", "3", "4", "5"].includes(k)) { setTab(["sketch", "bc", "mesh", "solve", "results"][+k - 1]); return; }
     if (k === "f" || k === "F") { fit(); return; }
     if (k === "+" || k === "=") { zoomBy(1.25); return; }
     if (k === "-" || k === "_") { zoomBy(0.8); return; }
@@ -1535,7 +1961,9 @@
     if (k === "ArrowDown") { panBy(0, -pan); ev.preventDefault(); return; }
     const kl = k.toLowerCase(), run = (a) => { const b = $("toolbar").querySelector(`[data-act="${a}"]`); if (b) b.click(); };
     if (st.tab === "sketch") {
-      const tools = { s: "select", l: "line", r: "rect", c: "circle", a: "carc", t: "arc3" };
+      const tools = { s: "select", l: "line", r: "rect", c: "circle", a: "carc", t: "arc3", p: "poly", o: "slot", k: "trim", j: "relate", d: "dim" };
+      if (kl === "u" && !ev.shiftKey) { run("cut"); return; }
+      if (kl === "m" && !ev.shiftKey) { run("modify"); return; }
       if (tools[kl] && !ev.shiftKey) { run("tool:" + tools[kl]); return; }
       if (kl === "x") { run("xy"); return; }
       if (kl === "g") { run("snap"); return; }
@@ -1547,10 +1975,12 @@
       }
     } else if (st.tab === "bc") {
       if (kl === "e") { if (st.sel.length) bcSheet(); else run("edges"); return; }
+    } else if (st.tab === "mesh") {
+      const mk = { s: "refine", c: "madd:circle", b: "madd:rect", o: "madd:poly", t: "madd:point", r: "marcs", k: "mcorners", z: "msize", q: "mquality" };
+      if (k === "M") { run("mesh"); return; }
+      if (mk[kl]) { run(mk[kl]); return; }
     } else if (st.tab === "solve") {
       if (kl === "p") { run("phys"); return; }
-      if (k === "M") { run("mesh"); return; }
-      if (kl === "m") { run("refine"); return; }
     } else if (st.tab === "results" && st.solver) {
       if (k === "[" || k === "]") {
         const s = st.solver, avail = FIELDS_ORDER.filter((f) => !((f === "T" && !s.heat) || (f !== "T" && !s.flow)));
@@ -1590,7 +2020,7 @@
       blog(`${st.mesh.nt} elements, min angle ${fU(msh.minAngle, "angle", 3)}, ${fU((performance.now() - t0) / 1000, "time", 3)}`);
       if (msh.warnings && msh.warnings.length) setTimeout(() => toast(msh.warnings[0], true, 4500), 2400);
       st.solver = null;
-      if (show) { busy(false); if (st.tab !== "solve") setTab("solve"); else render(); toast(`Mesh: ${st.mesh.nt} elements · ${cellText()}`); }
+      if (show) { busy(false); st.meshImg = null; if (st.tab !== "mesh") setTab("mesh"); else { buildToolbar(); render(); } toast(`Mesh: ${st.mesh.nt} elements · ${cellText()}`); }
       return true;
     } catch (e) {
       busy(false); toast("Mesh failed: " + e.message, true, 5000);
@@ -1655,10 +2085,10 @@
     if (!$("sheet").classList.contains("hidden")) { closeSheet(); return; }
     if (st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
     if (st.meshPlace) { st.meshPlace = null; buildToolbar(); render(); return; }
-    const order = ["sketch", "bc", "solve", "results"], i = order.indexOf(st.tab);
+    const order = ["sketch", "bc", "mesh", "solve", "results"], i = order.indexOf(st.tab);
     if (i > 0) { setTab(order[i - 1]); return; }
     capApp.exitApp();
   });
-  window.__app = { st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint };
+  window.__app = { st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode };
 })();
 
