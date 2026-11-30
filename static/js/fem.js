@@ -165,6 +165,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   // -------------------------------------------------------------- solver
   const PRIORITY = { wall: 3, moving: 2, rotating: 2, inlet: 1, flowrate: 1 };
   const SIGMA = 5.670374419e-8;      // Stefan-Boltzmann constant, W/(m2 K4)
+  /* yield to the event loop: MessageChannel tasks are not throttled like timers when the app is in
+     the background (hidden WebView), so a solve keeps its speed there */
+  let yieldCh = null; const yieldQ = [];
+  function yieldNow() {
+    if (typeof window === "undefined" && typeof setImmediate === "function") return new Promise((r) => setImmediate(r));   // Node (tests)
+    if (typeof MessageChannel === "undefined") return new Promise((r) => setTimeout(r, 0));
+    if (!yieldCh) { yieldCh = new MessageChannel(); yieldCh.port1.onmessage = () => { const r = yieldQ.shift(); if (r) r(); }; }
+    return new Promise((r) => { yieldQ.push(r); yieldCh.port2.postMessage(0); });
+  }
+  FS.yieldNow = yieldNow;
+
   class Solver {
     constructor(mesh, sk, log) {
       this.m = mesh; this.sk = sk; this.ph = Object.assign({}, FS.DEFAULT_PHYSICS, sk.physics);
@@ -625,7 +636,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       let U = U0.slice();
       let R = this.applyDir(this.assemble(U, s, false), U), rn = this.norm(R);
       const r0 = Math.max(rn, 1e-30);
-      let F = (keep && keep.F) || null, refactor = !F;
+      let F = (keep && keep.F) || null, refactor = !F, itStart = Date.now();
       for (let it = 0; it < maxit; it++) {
         if (this.cancel) throw new Error("cancelled");
         hist.push(rn);
@@ -643,17 +654,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           for (let i = 0; i < n; i++) rs[i] = rs[i] > 0 ? 1 / rs[i] : 1;
           for (let c = 0; c < n; c++) { let mx = 0; for (let k = Ap[c]; k < Ap[c + 1]; k++) { Ax[k] *= rs[Ai[k]]; mx = Math.max(mx, Math.abs(Ax[k])); } cs[c] = mx > 0 ? 1 / mx : 1; for (let k = Ap[c]; k < Ap[c + 1]; k++) Ax[k] *= cs[c]; }
           this.rs = rs; this.cs = cs;
-          try { F = FS.luFactor(this.A, this.q, 0.001); this.info.luNnz = F.nnz; this.info.nfact = (this.info.nfact || 0) + 1; if (keep) keep.F = F; }
+          try { const tF = Date.now(); F = FS.luFactor(this.A, this.q, 0.001); this.tFact = (Date.now() - tF) / 1000; this.info.luNnz = F.nnz; this.info.nfact = (this.info.nfact || 0) + 1; if (keep) keep.F = F; }
           catch (err) { this.log("  linear solve failed: " + err.message); return [false, U]; }
         }
         const b = new Float64Array(R.length); for (let i = 0; i < R.length; i++) b[i] = -R[i] * this.rs[i];
-        const dU = FS.luSolveRefined(this.A, F, b);
+        const tS = Date.now(), dU = FS.luSolveRefined(this.A, F, b); this.tSolve = (Date.now() - tS) / 1000;
         for (let i = 0; i < dU.length; i++) dU[i] *= this.cs[i];
+        { let d0 = 0, u0 = 1; for (let i = 0; i < dU.length; i++) { d0 = Math.max(d0, Math.abs(dU[i])); u0 = Math.max(u0, Math.abs(U[i])); }
+          if (d0 / u0 < 0.1 * tol) { const Uc = U.slice(); for (let i = 0; i < Uc.length; i++) Uc[i] += dU[i]; hist.push(rn); return [true, Uc]; } }     // correction negligible: converged (no refactorisation at round-off)
         let alpha = 1, Un, Rn, rnn;
         for (let ls = 0; ls < 6; ls++) {
           Un = new Float64Array(U.length);
           for (let i = 0; i < U.length; i++) Un[i] = U[i] + alpha * dU[i];
-          Rn = this.applyDir(this.assemble(Un, s, false), Un); rnn = this.norm(Rn);
+          const tA = Date.now(); Rn = this.applyDir(this.assemble(Un, s, false), Un); rnn = this.norm(Rn); this.tAsm = (Date.now() - tA) / 1000;
           if (rnn < (1 - 1e-4 * alpha) * rn || rn < 1e-12) break;
           alpha *= 0.5;
           if (!fresh && ls >= 1) break;   // stale Jacobian: refactor instead of backtracking further
@@ -670,7 +683,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         U = Un; R = Rn; rn = rnn;
         refactor = fresh ? ratio > 0.3 || alpha < 1 : ratio > 0.5;
         this.log(`    it ${it + 1}${fresh ? "" : "*"}: |R| = ${rn.toExponential(2)}  step = ${(alpha * dmax / umax).toExponential(1)}`);
-        await new Promise((r) => setTimeout(r, 0));
+        this.itTime = this.itTime == null ? (Date.now() - itStart) / 1000 : 0.7 * this.itTime + 0.3 * (Date.now() - itStart) / 1000; itStart = Date.now();
+        if (this.pctx) {        // within a continuation step: residual decades gained, or iterations done (typically 4-8)
+          const inner = Math.min(0.95, Math.max(0, Math.log(r0 / Math.max(rn, 1e-300)) / Math.log(1e8), (it + 1) / 8));
+          this.progress(this.pctx.lo + (this.pctx.hi - this.pctx.lo) * inner);
+        }
+        await yieldNow();
         if (alpha * dmax / umax < tol || rn <= 1e-11 * Math.max(r0, 1)) { hist.push(rn); return [true, U]; }
       }
       return [false, U];
@@ -679,7 +697,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     async solve(tol) {
       tol = tol || 1e-9;
       const t0 = Date.now(), hist = [];
+      if (!this.prog || this.prog.name !== "steady") this.beginPhase("steady", this._after);
       let U = this.U.slice();
+      this.pctx = { lo: 0, hi: 0.05 };
       this.pDriven = this.flow && !this.legacy && this.pbc.some(([, p]) => p !== 0);   // pressure-driven: the driving pressure ramps with s
       this.log("  Stokes/conduction start (s = 0)");
       let [ok, Us] = await this.newton(U, 0, tol, this.flow ? 3 : 40, hist);     // heat only: converge fully (radiation is nonlinear)
@@ -689,6 +709,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         while (sd < 1) {
           const st = Math.min(1, sd + ds);
           this.log(`  convection s = ${st.toFixed(4)}`);
+          this.pctx = { lo: 0.05 + 0.95 * sd, hi: 0.05 + 0.95 * st };
           const [ok2, Un] = await this.newton(U, st, tol, 15, hist);
           if (ok2) { U = Un; sd = st; ds = Math.min(1, 2 * ds); }
           else {
@@ -701,7 +722,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return this.finishSolve(U, t0, hist);
     }
     finishSolve(U, t0, hist) {
-      this.sNow = 1;
+      this.sNow = 1; this.pctx = null; this.progress(1);
       if (this.flow) for (const z of this.pinned) {             // closed zones: zero mean pressure
         const m = this.m; let s = 0, A = 0; const ds = new Set();
         for (let e = 0; e < m.nt; e++) if (this.zone[e] === z) for (let q = 0; q < NQ; q++) { A += m.wdet[e * NQ + q]; for (let k = 0; k < 3; k++) { s += m.wdet[e * NQ + q] * N1[q][k] * U[this.op + this.pmap[3 * e + k]]; ds.add(this.pmap[3 * e + k]); } }
@@ -712,6 +733,32 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.info.time = (Date.now() - t0) / 1000; this.info.ndof = this.ndof; this.info.hist = hist;
       this.cache = {};
       return U;
+    }
+
+    /* Progress and time left. A run is a sequence of phases (steady solve, time stepping); within a phase
+       the fraction done comes from the continuation parameter and the Newton residual drop (steady), the
+       pseudo-time step (pseudo-transient) or the step count (transient). Time left = phase time left,
+       extrapolated from the time spent and the fraction done, plus an estimate for the phases still to
+       come; the overall fraction shown is time-based, elapsed / (elapsed + time left). */
+    beginPhase(name, after, prior) {
+      const now = Date.now();
+      this.prog = Object.assign(this.prog || { t0: now }, { name, pf: 0, phaseStart: now, after: after || null, prior: prior || null, eta: this.prog ? this.prog.eta : null });
+      this.progress(0);
+    }
+    progress(pf) {
+      const P = this.prog; if (!P) return;
+      const now = Date.now(); P.pf = Math.max(P.pf, Math.min(1, pf || 0));
+      const el = (now - P.phaseStart) / 1000, tot = (now - P.t0) / 1000;
+      if (P.pf > 0.02 && el > 0.3) {
+        let e = el * (1 - P.pf) / P.pf;
+        if (P.prior != null) { const w = Math.min(1, P.pf * 5); e = w * e + (1 - w) * P.prior * (1 - P.pf); }    // early in a phase, trust the prior estimate
+        e += P.after ? P.after() : 0;
+        P.eta = P.eta == null ? e : 0.6 * Math.max(0, P.eta - (now - (P.tEta || now)) / 1000) + 0.4 * e;     // smoothed, counting down
+        P.tEta = now;
+      }
+      if (P.pf >= 1 && !P.after) P.eta = 0;                   // finished
+      const f = P.eta != null ? tot / (tot + P.eta) : 0;
+      if (this.onProgress && (now - (P.last || 0) > 250 || pf >= 1)) { P.last = now; try { this.onProgress({ f: Math.min(1, f), eta: P.eta, phase: P.name, elapsed: tot }); } catch (e) { /* display only */ } }
     }
 
     /* relative change between two states: velocity against the largest speed, temperature against
@@ -732,6 +779,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let e = 0; e < m.nt; e++) if (E.fluid[e]) { let A = 0; for (let q = 0; q < NQ; q++) A += m.wdet[e * NQ + q]; tv.push(E.rho[e] * A / E.mu[e]); }
       tv.sort((a, b) => a - b);
       const tau = tv[tv.length >> 1] || 1;           // viscous time across a typical element
+      const pc = this.pctx; this.pctx = null; if (pc) this.pctx = { lo: pc.lo, hi: pc.lo };     // pseudo-time reports its own progress
       let dt = 0.05 * tau;
       for (let step = 1; step <= 120; step++) {
         if (this.cancel) throw new Error("cancelled");
@@ -741,6 +789,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         this.tr = null;
         if (!ok) { dt *= 0.3; this.log(`  pseudo-time step failed -> dt = ${dt.toExponential(1)} s`); if (dt < 1e-6 * tau) break; continue; }
         const ch = this.change(U, Un); U = Un;
+        { const lo = this.pctx ? this.pctx.lo : 0, a = Math.max(Math.log(dt / (0.05 * tau)) / Math.log(2e5), Math.log(0.1 / Math.max(ch, 1e-12)) / Math.log(1e3), 0);
+          this.progress(lo + (1 - lo) * Math.min(0.95, a)); }
         let vm = 0; if (this.flow) for (let i = 0; i < this.m.n2; i++) vm = Math.max(vm, Math.hypot(U[i], U[this.m.n2 + i]));
         this.log(`  pseudo-time step ${step}: dt = ${dt.toExponential(1)} s, change ${ch.toExponential(1)}, max speed ${vm.toPrecision(3)} m/s`);
         if (dt > 1e4 * tau || ch < 1e-4) { const [ok2, Uf] = await this.newton(U, 1, tol, 12, hist); if (ok2) return Uf; }
@@ -767,8 +817,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const T0 = o.T0 != null && isFinite(+o.T0) ? +o.T0 : this.legacy ? 0 : +this.ph.Tref || 0;
       let U;
       const saveDir = [this.dirIdx, this.isDir, this.gFull];
+      // before the time stepping, estimate its cost from the measured Newton iteration time: a frozen-flow
+      // step is about one residual assembly and one solve with a stored factorisation; a coupled step a few
+      // Newton iterations
+      const stepCost = () => (thermal ? 2.5 * (this.tAsm || 0.1) + 1.5 * (this.tSolve || 0.1) + 0.1 * (this.tFact || 1) : 2.5 * (this.itTime || 0.5)) * nstep;
       if (thermal) {
+        this.prog = null; this._after = stepCost;
         await this.solve();                                  // steady state
+        this._after = null;
         this.steady = this.U.slice(); this.steadyDiag = this.diagnostics();
         this.log(`  steady state found; marching the temperature from ${T0} K (flow frozen)`);
         U = this.steady.slice();
@@ -783,6 +839,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (this.heat) for (let i = 0; i < n2; i++) U[this.oT + i] = T0;
       for (const i of this.dirIdx) U[i] = this.gFull[i];
       const frames = [], keep = {};
+      this.beginPhase("transient", null, this.prog && this.prog.name === "steady" ? stepCost() : null);
       this.history = { t: [], Tmax: [], areas: this.areaList() };
       if (this.steady && this.heat) { const sv = this.areaTmax(this.steady); this.history.areas.forEach((ar, k) => (ar.steady = sv[k])); let T = -Infinity; for (let i = 0; i < n2; i++) T = Math.max(T, this.steady[this.oT + i]); this.history.steadyMax = T; }
       const record = (t, U) => {
@@ -805,7 +862,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           Uolder = Uold; Uold = Un;
           const t = k * dt; record(t, Un);
           if (k % every === 0 || k === nstep) { this.log(`  t = ${t.toPrecision(4)}  (step ${k}/${nstep})`); save(t, Un, k); }
-          if (k % 5 === 0) await new Promise((r) => setTimeout(r, 0));
+          this.progress(k / nstep);
+          if (k % 2 === 0) await yieldNow();
         }
       } finally {
         [this.dirIdx, this.isDir, this.gFull] = saveDir;

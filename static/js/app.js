@@ -2094,7 +2094,7 @@
       <button class="btn primary block" id="bSave">Save</button>
       <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
       <h3>Sketch</h3><div class="btnrow"><button class="btn" id="bNew">New blank</button><button class="btn" id="bJson">Import / export</button></div>
-      <h3>Settings</h3>${chipRow("mode", [["simple", "Simple mode (shapes)"], ["advanced", "Advanced mode (sketch tools)"]], MODE)}<div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bLook">Appearance</button><button class="btn" id="bKeys2">Keys</button></div>
+      <h3>Settings</h3>${chipRow("mode", [["simple", "Simple mode (shapes)"], ["advanced", "Advanced mode (sketch tools)"]], MODE)}<div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bLook">Appearance</button><button class="btn" id="bKeys2">Keys</button><button class="btn" id="bBg">Background solving</button></div>
       <h3>About</h3>
       <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
@@ -2108,6 +2108,7 @@
       });
       root.querySelector("#bNew").onclick = () => { snapshot(); loadSketch(FS.newSketch(LS.get("fsm.units", null))); closeSheet(); setTab("sketch"); };
       root.querySelector("#bUnits").onclick = unitsSheet;
+      root.querySelector("#bBg").onclick = backgroundSheet;
       root.querySelector("#bLook").onclick = appearanceSheet;
       root.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { setMode(b.dataset.mode); menuSheet(); });
       root.querySelector("#bKeys2").onclick = () => shortcutsSheet();
@@ -2235,7 +2236,54 @@
 
   // ------------------------------------------------------- mesh / solve
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  function busy(on, title) { $("busy").classList.toggle("hidden", !on); if (title) $("busyTitle").textContent = title; if (on) $("busyLog").textContent = ""; }
+  function busy(on, title) { $("busy").classList.toggle("hidden", !on); if (title) $("busyTitle").textContent = title; if (on) { $("busyLog").textContent = ""; $("busyEta").classList.add("hidden"); } }
+  // ---------------------------------------------------------- solve progress, time left, background solving
+  const fmtEta = (s) => s == null ? "estimating time left…" : s < 60 ? `about ${Math.max(1, Math.round(s))} s left` :
+    s < 600 ? `about ${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s left` : s < 7200 ? `about ${Math.round(s / 60)} min left` : `about ${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min left`;
+  const solveNative = () => { const C = window.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.SolveProgress || null; };
+  const overlayOn = () => LS.get("fsm.overlay", true) !== false;
+  const baseTitle = document.title;
+  let lastNative = 0;
+  function onSolveProgress(p) {
+    st.progress = p;
+    $("busyEta").classList.remove("hidden");
+    $("busyBar").style.width = (100 * p.f).toFixed(1) + "%";
+    const phase = p.phase === "transient" ? "time stepping" : "steady state";
+    $("busyEtaText").textContent = `${Math.round(100 * p.f)} % · ${fmtEta(p.eta)} · ${phase}`;
+    document.title = `${Math.round(100 * p.f)} % · ${p.eta == null ? "…" : Math.ceil(p.eta / 60) + " min"} — ${baseTitle}`;
+    const N = solveNative(), now = Date.now();
+    if (N && now - lastNative > 1000) { lastNative = now; N.update({ f: p.f, eta: p.eta == null ? -1 : p.eta, text: phase }).catch(() => {}); }
+  }
+  async function solveStarted() {
+    st.progress = null; lastNative = 0;
+    const N = solveNative(); if (!N) return;
+    try {
+      const r = await N.start({ title: "FluidSim 2D is solving", overlay: overlayOn() });
+      if (overlayOn() && r && !r.overlayPermission && !LS.get("fsm.overlayHint", false)) { LS.set("fsm.overlayHint", true); toast("Tip: ☰ → Background solving → allow the floating progress bubble over other apps", false, 6000); }
+    } catch (e) { /* solving works without the service; it just may pause in the background */ }
+  }
+  function solveEnded(ok, msg) {
+    document.title = baseTitle;
+    const N = solveNative(); if (N) N.stop({ ok, message: msg || "" }).catch(() => {});
+  }
+  async function backgroundSheet() {
+    const N = solveNative(); let stt = null;
+    if (N) { try { stt = await N.status(); } catch (e) { stt = null; } }
+    const on = overlayOn();
+    openSheet(`<h2>Background solving</h2>
+      <div class="sub">${N ? "A solve keeps running when you switch to another app or turn the screen off: a notification shows its progress and the time left." : "In the browser a solve keeps running while this tab stays open; the tab title shows the progress and the time left."}</div>
+      ${N ? `<label class="switch">Floating progress bubble over other apps<input type="checkbox" id="ov" ${on ? "checked" : ""}></label>
+      <div class="sub">While the app is in the background: a small bubble with the minutes left and a green ring that closes as the solve progresses. Tap it to come back; drag it to move it.</div>
+      <table class="kv"><tr><td>“Display over other apps”</td><td>${stt && stt.overlayPermission ? "allowed ✓" : "not allowed"}</td></tr><tr><td>Notifications</td><td>${stt && stt.notifications ? "allowed ✓" : "not allowed"}</td></tr></table>
+      ${on && stt && !stt.overlayPermission ? '<button class="btn primary block" id="bPerm">Allow display over other apps</button>' : ""}` : ""}
+      <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
+      const ov = root.querySelector("#ov");
+      if (ov) ov.onchange = async (e) => { LS.set("fsm.overlay", e.target.checked); try { await N.setOverlayEnabled({ enabled: e.target.checked }); } catch (er) { } backgroundSheet(); };
+      const bp = root.querySelector("#bPerm"); if (bp) bp.onclick = async () => { try { await N.requestOverlayPermission(); } catch (er) { toast(er.message, true); } };
+      root.querySelector("#bOk").onclick = closeSheet;
+    });
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && $("sheet") && !$("sheet").classList.contains("hidden") && $("sheet").querySelector("#bPerm")) backgroundSheet(); });
   function blog(s) { const L = $("busyLog"); L.textContent += s + "\n"; L.scrollTop = L.scrollHeight; }
   let current = null;
   $("btnCancel").onclick = () => { if (current) current.cancel = true; };
@@ -2279,7 +2327,9 @@
       blog(`${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
       if (s.ndof > 60000) blog("Large problem — this may take a while on a phone.");
       const trn = st.sk.physics.transient;
+      s.onProgress = onSolveProgress; await solveStarted();
       if (trn && trn.on && s.transient) await s.transient(); else await s.solve();
+      solveEnded(true, `Finished in ${fU(s.info.time, "cputime", 3)}`);
       st.solver = s; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics();
       busy(false);
       st.field = s.flow ? (s.heat && st.sk.physics.showField === "T" ? "T" : "speed") : "T";
@@ -2291,7 +2341,8 @@
       toast(msg, false, 3500);
       if (s.warnings.length) setTimeout(() => toast(s.warnings[0], true, 5000), 3600);
     } catch (e) {
-      busy(false); toast(e.message === "cancelled" ? "Cancelled" : "Solve failed: " + e.message, e.message !== "cancelled", 6000);
+      busy(false); solveEnded(false, e.message === "cancelled" ? "Cancelled" : "Solve failed: " + e.message);
+      toast(e.message === "cancelled" ? "Cancelled" : "Solve failed: " + e.message, e.message !== "cancelled", 6000);
     }
     current = null;
   }
@@ -2329,6 +2380,6 @@
     if (i > 0) { setTab(order[i - 1]); return; }
     capApp.exitApp();
   });
-  window.__app = { st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 
