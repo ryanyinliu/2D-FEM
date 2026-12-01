@@ -3,7 +3,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.8.0";
+  FS.VERSION = "1.9.0";
   FS.CAPS = FS.CAPS || { transient: true };    // the in-browser solver runs transient analyses (BDF2)
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "rotating", "inlet", "flowrate", "pressure", "outlet", "slip", "periodic"];
@@ -176,7 +176,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return { loops, errors, bad };
     }
-    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, rel: this.rel || [], entities: this.entities.map((e) => e.construction ? Object.assign(e.toJSON(), { construction: true }) : e.toJSON()) }; }
+    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, rel: this.rel || [], labels: this.labels || [], entities: this.entities.map((e) => e.construction ? Object.assign(e.toJSON(), { construction: true }) : e.toJSON()) }; }
     static fromJSON(d) {
       const s = new Sketch();
       Object.assign(s.physics, d.physics || {});
@@ -184,6 +184,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       s.regions = (d.regions || []).map((r) => ({ seed: r.seed.slice(), mat: Object.assign({}, r.mat), q: +r.q || 0 }));
       s.ifaces = Object.assign({}, d.ifaces || {});
       s.regionDefaults = d.regionDefaults ? JSON.parse(JSON.stringify(d.regionDefaults)) : null;
+      s.labels = Array.isArray(d.labels) ? JSON.parse(JSON.stringify(d.labels)) : [];      // the user's labels on result plots
       s.units = d.units ? Object.assign({}, d.units) : null;
       s.rel = (d.rel || []).map((r) => JSON.parse(JSON.stringify(r)));
       for (const ed of d.entities || []) { const e = s.add(FS.entityFromJSON(ed)); if (ed.construction) e.construction = true; }

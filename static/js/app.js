@@ -38,6 +38,7 @@
     dim: '<path d="M4 17h16M4 14v6M20 14v6M7 17l-2 0M17 17h2"/><path d="M8 9h8" /><path d="M12 5v4"/>',
     modify: '<path d="M4 20c0-8 8-16 16-16"/><path d="M4 20h6M4 20v-6"/>',
     ring: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
+    tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8" r="1.6"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
@@ -62,7 +63,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } },
   };
   // results display settings, kept between sessions
-  const DISP0 = { overlay: "arrows", arrowKind: "vel", spacing: 30, scale: 1, mode: "length", arrowColor: "auto", cmap: {}, bands: 0, iso: 0, range: {},
+  const DISP0 = { autoLabels: false, picLabels: "none", overlay: "arrows", arrowKind: "vel", spacing: 30, scale: 1, mode: "length", arrowColor: "auto", cmap: {}, bands: 0, iso: 0, range: {},
     vibrance: 1, background: "dark", quality: "high", picRes: "1080", picAspect: "screen", picBar: true, picTitle: true };
   const BG = { dark: "#0b1220", light: "#ffffff" };
   const QUALITY = { draft: 0.5, standard: 1, high: 0, max: -1 };   // 0 = device pixels, -1 = 1.5 x device (supersampled)
@@ -159,6 +160,7 @@
     if (st.tab === "sketch" && MODE !== "simple") drawRelations();
     if (st.tab === "mesh") drawMeshControls();
     if (res && st.line) drawLineProbe();
+    if (res) drawPlotLabels();
     if (res && st.edgeSel) { ctx.strokeStyle = "#ff9800"; ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.beginPath(); FS.entPath(ctx, V, st.edgeSel); ctx.stroke(); }
     if (st.probe && res) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(V.sx(st.probe[0]), V.sy(st.probe[1]), 7, 0, 7); ctx.stroke(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke(); }
     updateOverlays();
@@ -376,6 +378,7 @@
     if (st.tab === "mesh") return st.mesh ? `Mesh: ${st.mesh.nt.toLocaleString()} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)}` : `Optional step: draw mesh regions, refine radii and corners, then Mesh. Expected ≈ ${estimateNow().toLocaleString()} elements.`;
     if (st.tab === "solve") return st.mesh ? `Mesh: ${st.mesh.nt.toLocaleString()} elements · ${cellText()}` : "Set Physics, then Solve (meshes automatically; refine in the Mesh tab).";
     if (st.tab === "results" && st.edgePick) return "Tap an edge (wall, inlet, interface …) to plot a field along it.";
+    if (st.tab === "results" && st.placeLabel) return "Tap the point you want to label.";
     if (st.tab === "results") return st.solver ? (st.solver.nframes > 1 ? `t = ${fU(st.solver.t, "time")} (${st.solver.frame + 1}/${st.solver.nframes}) · ` : "") + "Tap to probe, or use Probe XY / Line." : "No results yet. Go to Solve.";
     return "";
   }
@@ -411,7 +414,7 @@
         h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", T: "temp." }[f]}</span></button>`;
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") + btn("edgeplot", "lines", "Edge plot", !!st.edgePick) +
-        (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
+        (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
       if (s && s.history && s.heat) h += btn("thist", "lines", "T vs time");
       if (s && s.nframes > 1) h += '<div class="sep"></div>' + btn("fprev", "prev", "Back") + btn("fplay", st.playing ? "pause" : "play", st.playing ? "Pause" : "Play", st.playing) + btn("fnext", "next", "Step");
     }
@@ -446,7 +449,7 @@
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, selmenu: selectionSheet, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
+      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, labels: labelsSheet, edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
       mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
       mpdone() { finishPoly(); }, mfine: finenessSheet, marcs: radiiSheet, mcorners: cornersSheet, mquality: qualitySheet,
       msize() { st.showSize = !st.showSize; buildToolbar(); render(); },
@@ -774,6 +777,12 @@
     } else if (st.tab === "results" && st.solver && st.edgePick) {
       const e = pick(x, y); if (!e) return toast("Tap on an edge", true);
       st.edgePick = false; st.edgeSel = e; buildToolbar(); render(); edgePlotSheet(e);
+    } else if (st.tab === "results" && st.solver && st.placeLabel) {
+      const wx = V.wx(x), wy = V.wy(y);
+      if (!st.solver.locate(wx, wy)) return toast("Tap inside the model", true);
+      st.placeLabel = false; snapshot();
+      (st.sk.labels = st.sk.labels || []).push({ p: [wx, wy], text: "", value: true });
+      autosave(); buildToolbar(); render(); labelsSheet(st.sk.labels.length - 1);
     } else if (st.tab === "results" && st.solver) {
       const wx = V.wx(x), wy = V.wy(y), s = st.solver;
       if (!s.locate(wx, wy)) { st.probe = null; $("probe").classList.add("hidden"); render(); return; }
@@ -1316,7 +1325,10 @@
     const g = c.getContext("2d"), info = FS.FIELD_INFO[st.field], light = darkMap(opts.cmap);
     const top = D.picTitle ? Math.round(0.075 * Math.min(W, H)) : Math.round(0.02 * Math.min(W, H)), bot = D.picBar ? Math.round(0.11 * Math.min(W, H)) : Math.round(0.02 * Math.min(W, H));
     const vv = new FS.View(); vv.W = W; vv.H = H; vv.dpr = 1;
-    const [lo, hi] = st.sk.bbox(); vv.fit(lo, hi, 0.04, top, bot);
+    const labItems = (D.picLabels === "plot" || D.picLabels === "beside") ? plotLabelItems() : [], beside = D.picLabels === "beside" && labItems.length;
+    const margin = beside ? Math.round(0.27 * W) : 0;
+    const [lo, hi] = st.sk.bbox();
+    if (beside) { vv.W = W - 2 * margin; vv.fit(lo, hi, 0.04, top, bot); vv.W = W; } else vv.fit(lo, hi, 0.04, top, bot);
     g.fillStyle = BG[D.background]; g.fillRect(0, 0, W, H);
     const R = FS.rasterField(vv, s, st.field, opts), tmp = document.createElement("canvas");
     tmp.width = R.W; tmp.height = R.H; tmp.getContext("2d").putImageData(R.img, 0, 0); g.drawImage(tmp, 0, 0);
@@ -1328,6 +1340,12 @@
     }
     FS.drawSketch(g, vv, st.sk, { thin: true, px: k, outline: D.background === "dark" ? "rgba(225,235,245,.9)" : null });
     const ink = D.background === "dark" ? "#e8eef5" : "#1a2330", fs = Math.round(0.03 * Math.min(W, H));
+    if (labItems.length) {
+      const kl = Math.max(1, Math.min(W, H) / 700);
+      const L = beside ? FS.layoutLabelsMargins(g, labItems, vv, { left: [fs * 0.6, margin - fs * 0.6], right: [W - margin + fs * 0.6, W - fs * 0.6] }, [top + fs * 0.3, H - bot - fs * 0.3], kl, W / 2)
+        : FS.layoutLabelsNear(g, labItems, vv, [fs * 0.5, top, W - fs * 0.5, H - bot], [], kl, [vv.sx(lo[0]), vv.sy(hi[1]), vv.sx(hi[0]), vv.sy(lo[1])]);
+      FS.drawLabelBubbles(g, L.placed, kl); st.picLabelLayout = L;
+    }
     if (D.picTitle) {
       g.fillStyle = ink; g.font = `700 ${Math.round(fs * 1.25)}px system-ui, sans-serif`; g.textBaseline = "middle";
       const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", T: "Temperature T" }[st.field];
@@ -1372,12 +1390,15 @@
       <h3>Include</h3>
       <label class="switch">Title (field name)<input type="checkbox" id="ptitle" ${D.picTitle ? "checked" : ""}></label>
       <label class="switch">Colour bar with range<input type="checkbox" id="pbar" ${D.picBar ? "checked" : ""}></label>
+      <h3>Labels</h3>${chips("pl", [["none", "None"], ["plot", "On the plot"], ["beside", "Beside the plot"]], D.picLabels || "none")}
+      <div class="sub">${(D.picLabels || "none") === "none" ? "Turn on to include the labels (Results → Labels: auto and your own)." : (plotLabelItems().length ? plotLabelItems().length + " labels: " : "No labels yet: switch on Auto labels or add your own in Results → Labels. ") + ((D.picLabels === "beside") ? "bubbles in columns left and right of the model, arrows to each point." : "bubbles next to their points, without overlaps.")}</div>
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSave">Save image</button></div>`, (root) => {
       const set = (fn) => { fn(); saveDisp(); photoSheet(); };
       root.querySelectorAll("[data-pr]").forEach((b) => b.onclick = () => set(() => { D.picRes = b.dataset.pr; }));
       root.querySelectorAll("[data-pa]").forEach((b) => b.onclick = () => set(() => { D.picAspect = b.dataset.pa; }));
       root.querySelector("#ptitle").onchange = (e) => { D.picTitle = e.target.checked; saveDisp(); };
       root.querySelector("#pbar").onchange = (e) => { D.picBar = e.target.checked; saveDisp(); };
+      root.querySelectorAll("[data-pl]").forEach((b) => b.onclick = () => set(() => { D.picLabels = b.dataset.pl; }));
       root.querySelector("#bClose").onclick = closeSheet;
       root.querySelector("#bSave").onclick = async () => {
         busy(true, `Rendering ${W} × ${H} image…`); await sleep(40);
@@ -1642,6 +1663,62 @@
     else fallback();
     function fallback() { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) { toast("Select the table text to copy", true); } ta.remove(); }
   }
+  /* ---- labels on the result plot: automatic labels and your own, drawn as bubbles with leader arrows */
+  const labelFmt = (v, q) => fU(v, q, 3);
+  function labelValue(p) {          // the shown field's value at a point, for "show the value" labels
+    const s = st.solver, f = st.field; if (!s || !s.locate(p[0], p[1])) return "";
+    if (f === "speed") { const u = s.evaluate(p[0], p[1], "u"), v = s.evaluate(p[0], p[1], "v"); return "|u| = " + fU(Math.hypot(u, v), "velocity"); }
+    const val = s.evaluate(p[0], p[1], f); if (!isFinite(val)) return "";
+    return ({ T: "T = ", p: "p = ", u: "u = ", v: "v = ", vort: "ω = " })[f] + fU(val, FIELD_Q[f], 3);
+  }
+  function plotLabelItems() {
+    const s = st.solver, items = [];
+    if (st.disp.autoLabels) {
+      const key = [s.frame || 0, s.info && s.info.time, st.sk.units && st.sk.units.system, JSON.stringify(st.sk.units && st.sk.units.over)].join("|");
+      if (!st.autoLab || st.autoLab.s !== s || st.autoLab.key !== key) { let L = []; try { L = FS.autoLabels(st.sk, s, labelFmt); } catch (e) { L = []; } st.autoLab = { s, key, L }; }
+      items.push(...st.autoLab.L);
+    }
+    for (const l of st.sk.labels || []) {
+      const v = l.value ? labelValue(l.p) : "";
+      items.push({ p: l.p, title: l.text || (v ? "" : "Label"), body: l.text ? v : "", kind: "custom" });
+      if (!l.text && v) items[items.length - 1].title = v;
+    }
+    return items;
+  }
+  function drawPlotLabels() {
+    const items = plotLabelItems(); st.labelLayout = null; if (!items.length) return;
+    const sr = $("cv").getBoundingClientRect(), rel = (id) => { const e = $(id); if (!e || e.classList.contains("hidden")) return null; const r = e.getBoundingClientRect(); return r.width ? [r.left - sr.left, r.top - sr.top, r.right - sr.left, r.bottom - sr.top] : null; };
+    const avoid = ["colorbar", "btnFit", "hint", "probe"].map(rel).filter(Boolean);
+    const [lo, hi] = st.sk.bbox(), soft = [V.sx(lo[0]), V.sy(hi[1]), V.sx(hi[0]), V.sy(lo[1])];
+    const kk = Math.min(V.W, V.H) < 500 ? 0.88 : 1;                 // phones: slightly smaller bubbles
+    const L = FS.layoutLabelsNear(ctx, items, V, [6, 6, V.W - 6, V.H - 6], avoid, kk, soft);
+    FS.drawLabelBubbles(ctx, L.placed, kk); st.labelLayout = L;
+  }
+  function labelsSheet(edit) {
+    const s = st.solver; if (!s) return toast("Solve first", true);
+    const Ls = st.sk.labels || [], hid = st.labelLayout ? st.labelLayout.hidden : 0;
+    openSheet(`<h2>Labels</h2><div class="sub">Explanation bubbles with arrows on the result plot. They are kept with the sketch and can be included when you save a picture (Picture → Labels).</div>
+      <label class="switch">Auto labels: hottest and coldest point, fastest flow, each heated or solid part, inlets and outlets<input type="checkbox" id="lauto" ${st.disp.autoLabels ? "checked" : ""}></label>
+      <h3>Your labels</h3>
+      ${Ls.length ? `<div class="list">${Ls.map((l, i) => `<div class="field" style="border-bottom:1px solid var(--line);padding-bottom:8px"><label for="lt${i}">Label ${i + 1} at ${pt2(l.p)}</label><input id="lt${i}" type="text" maxlength="80" placeholder="Text (blank = the value only)" value="${(l.text || "").replace(/"/g, "&quot;")}">
+        <label class="switch">Add the value of the shown field (${labelValue(l.p) || "–"})<input type="checkbox" data-lval="${i}" ${l.value ? "checked" : ""}></label><button class="chip" data-ldel="${i}">Delete</button></div>`).join("")}</div>` : '<p class="sub">None yet.</p>'}
+      ${hid ? `<div class="sub">${hid} label${hid > 1 ? "s" : ""} did not fit on screen: zoom in, or save a picture with the labels beside the plot.</div>` : ""}
+      <div class="btnrow grid2"><button class="btn primary" id="lAdd">Add label: tap the plot</button><button class="btn" id="lClr" ${Ls.length ? "" : "disabled"}>Delete all mine</button><button class="btn" id="lPic">Picture with labels</button><button class="btn" id="lOk">Done</button></div>`, (root) => {
+      root.querySelector("#lauto").onchange = (e) => { st.disp.autoLabels = e.target.checked; saveDisp(); buildToolbar(); render(); labelsSheet(); };
+      Ls.forEach((l, i) => {
+        const t = root.querySelector("#lt" + i); t.onchange = () => { snapshot(); l.text = t.value.trim(); autosave(); render(); };
+        t.oninput = () => { l.text = t.value.trim(); render(); };
+      });
+      root.querySelectorAll("[data-lval]").forEach((b) => b.onchange = () => { const l = Ls[+b.dataset.lval]; l.value = b.checked; autosave(); render(); });
+      root.querySelectorAll("[data-ldel]").forEach((b) => b.onclick = () => { snapshot(); Ls.splice(+b.dataset.ldel, 1); autosave(); buildToolbar(); render(); labelsSheet(); });
+      root.querySelector("#lAdd").onclick = () => { st.placeLabel = true; closeSheet(); buildToolbar(); render(); toast("Tap the point you want to label"); };
+      root.querySelector("#lClr").onclick = () => { snapshot(); st.sk.labels = []; autosave(); buildToolbar(); render(); labelsSheet(); };
+      root.querySelector("#lPic").onclick = () => { if (st.disp.picLabels === "none" || !st.disp.picLabels) { st.disp.picLabels = "beside"; saveDisp(); } photoSheet(); };
+      root.querySelector("#lOk").onclick = closeSheet;
+      if (edit != null) { const t = root.querySelector("#lt" + edit); if (t) { t.scrollIntoView({ block: "center" }); t.focus(); } }
+    });
+  }
+
   /* temperature against time for every heated / solid area (transient analysis) */
   const SERIES_COL = ["#e53935", "#1e88e5", "#43a047", "#fb8c00", "#8e24aa", "#00897b", "#6d4c41", "#3949ab", "#c0ca33", "#d81b60", "#546e7a", "#00acc1"];
   function historySheet() {
@@ -2474,6 +2551,6 @@
     if (i > 0) { setTab(order[i - 1]); return; }
     capApp.exitApp();
   });
-  window.__app = { closeSheet, selectionSheet, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 
