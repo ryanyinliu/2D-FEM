@@ -135,10 +135,35 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       ctx.beginPath(); path(f.outer); for (const h of f.holes) path(h);
       if (c) { ctx.fillStyle = c; ctx.globalAlpha = opt.alpha == null ? 0.55 : opt.alpha; ctx.fill("evenodd"); ctx.globalAlpha = 1; }
       else { ctx.save(); ctx.clip("evenodd"); ctx.strokeStyle = "rgba(120,130,140,.35)"; ctx.lineWidth = 1; ctx.beginPath(); const [x0, y0, x1, y1] = [0, 0, v.W, v.H]; for (let k = -v.H; k < v.W; k += 10) { ctx.moveTo(x0 + k, y1); ctx.lineTo(x0 + k + v.H, y0); } ctx.stroke(); ctx.restore(); }
-      if (opt.selFace === i) { ctx.beginPath(); path(f.outer); for (const h of f.holes) path(h); ctx.fillStyle = "rgba(255,152,0,.28)"; ctx.fill("evenodd"); }
     });
     if (opt.labels !== false) FS.drawRegionLabels(ctx, v, R, opt.avoid || []);
     return R;
+  };
+  /* The area a material menu is about. Called twice: without a tag, under the edges and labels, it draws a lime
+     tint with hatching and a black/white/lime outline (outer boundary and holes); with a tag, on top, it draws
+     only the "Area N" tag, placed clear of the labels already drawn (avoid: their boxes). */
+  FS.drawFaceHighlight = function (ctx, v, f, tag, avoid) {
+    if (!f) return;
+    const path = (P) => { P.forEach((q, i) => { const X = v.sx(q[0]), Y = v.sy(q[1]); if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }); ctx.closePath(); };
+    const all = () => { ctx.beginPath(); path(f.outer); for (const h of f.holes) path(h); };
+    ctx.save();
+    if (!tag) {
+      all(); ctx.fillStyle = "rgba(174,234,0,.38)"; ctx.fill("evenodd");
+      ctx.save(); all(); ctx.clip("evenodd"); ctx.strokeStyle = "rgba(85,139,47,.55)"; ctx.lineWidth = 2; ctx.beginPath();
+      for (let k = -v.H; k < v.W; k += 14) { ctx.moveTo(k, v.H); ctx.lineTo(k + v.H, 0); }
+      ctx.stroke(); ctx.restore();
+      ctx.lineJoin = "round";
+      for (const [w, c] of [[9, "#fff"], [6, "#111"], [3, FS.HL_COLOR]]) { all(); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke(); }
+    } else {
+      ctx.font = "700 12px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const w = ctx.measureText(tag).width + 16, X0 = v.sx(f.pt[0]), Y0 = v.sy(f.pt[1]), B = avoid || [];
+      let X = X0, Y = Y0 - 24;
+      for (const [dx, dy] of [[0, -24], [0, 24], [0, -48], [0, 48], [-w, 0], [w, 0]]) { X = X0 + dx; Y = Y0 + dy; if (!B.some((b) => X - w / 2 < b[2] && b[0] < X + w / 2 && Y - 10 < b[3] && b[1] < Y + 10)) break; }
+      ctx.fillStyle = FS.HL_COLOR; ctx.strokeStyle = "#111"; ctx.lineWidth = 2; ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(X - w / 2, Y - 10, w, 20, 10); else ctx.rect(X - w / 2, Y - 10, w, 20);
+      ctx.fill(); ctx.stroke(); ctx.fillStyle = "#111"; ctx.fillText(tag, X, Y + 0.5);
+    }
+    ctx.restore();
   };
   FS.drawRegionLabels = function (ctx, v, R, avoid) {
     {
@@ -171,7 +196,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       ctx.strokeStyle = opt.outline || FS.FLOW_COLOR[e.bc.flow]; ctx.lineWidth = (opt.thin ? 2 : 3) * (opt.px || 1); ctx.lineCap = "round";
       ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
     }
-    if (opt.thin) return drawLabels(ctx, v, sk, opt);   // results view: outlines only
+    drawHighlights(ctx, v, opt, false);                 // bands under the labels
+    if (opt.thin) { drawLabels(ctx, v, sk, opt); drawHighlights(ctx, v, opt, true); return; }   // results view: outlines only
     // vertices
     const ends = [];
     for (const e of sk.entities) { const ep = e.endpoints(); if (ep) ends.push(ep[0], ep[1]); }
@@ -190,7 +216,40 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     for (const e of sk.entities) if (e.kind !== "line") { const X = v.sx(e.c[0]), Y = v.sy(e.c[1]); ctx.strokeStyle = "#8696a5"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X - 5, Y); ctx.lineTo(X + 5, Y); ctx.moveTo(X, Y - 5); ctx.lineTo(X, Y + 5); ctx.stroke(); }
     drawLabels(ctx, v, sk, opt);
+    drawHighlights(ctx, v, opt, true);    // "#id" tags on top, dodging the labels
   };
+  /* Edges that the open menu is about: lime green (a colour no boundary condition uses) inside a black and a
+     white outline, so it stands out on the white sketch and on dark results, with the edge's own colour
+     on top and a "#id" tag. A second set (e.g. a periodic partner) is drawn dashed in pink. */
+  FS.HL_COLOR = "#aeea00"; FS.HL2_COLOR = "#ff4081";
+  function drawHighlights(ctx, v, opt, tagsOnly) {
+    const sets = [[opt.hl2 || [], FS.HL2_COLOR, true], [opt.hl || [], FS.HL_COLOR, false]], tags = [];
+    for (const [ents, col, dash] of sets) for (const e of ents) {
+      if (!e) continue;
+      if (tagsOnly) { if (e.id >= 0) tags.push([e, col]); continue; }
+      ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 19; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
+      ctx.strokeStyle = "#111"; ctx.lineWidth = 14; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 9; if (dash) ctx.setLineDash([14, 9]); ctx.beginPath(); entPath(ctx, v, e); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = opt.thin ? "#1a2330" : FS.FLOW_COLOR[e.bc.flow]; ctx.lineWidth = 3; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
+      ctx.restore();
+    }
+    if (!tagsOnly) return;
+    ctx.save(); ctx.font = "700 12px system-ui"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
+    const boxes = (opt.placed || []).map((b) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[2] - b[0], b[3] - b[1]]);
+    const hits = (X, Y, w) => boxes.some((b) => Math.abs(b[0] - X) < (b[2] + w) / 2 + 3 && Math.abs(b[1] - Y) < ((b[3] || 18) + 18) / 2 + 3);
+    for (const [e, col] of tags) {
+      const p = e.point(e.kind === "circle" ? 0.375 : 0.5), t = "#" + e.id, w = ctx.measureText(t).width + 14;
+      const X0 = v.sx(p[0]), Y0 = v.sy(p[1]);
+      let X = X0, Y = Y0 - 24;
+      for (const [dx, dy] of [[0, -24], [0, 24], [-w / 2 - 22, 0], [w / 2 + 22, 0], [0, -48], [0, 48], [-w - 30, -24], [w + 30, -24], [0, -72]]) { X = X0 + dx; Y = Y0 + dy; if (!hits(X, Y, w)) break; }
+      boxes.push([X, Y, w, 18]); if (opt.placed) opt.placed.push([X - w / 2, Y - 9, X + w / 2, Y + 9]);   // area labels drawn later avoid the tags
+      ctx.fillStyle = col; ctx.strokeStyle = "#111"; ctx.lineWidth = 2;
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(X - w / 2, Y - 9, w, 18, 9); else ctx.rect(X - w / 2, Y - 9, w, 18); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#1a1300"; ctx.fillText(t, X, Y + 0.5);
+    }
+    ctx.restore();
+  }
   function drawLabels(ctx, v, sk, opt) {
     if (opt.labels) {
       const placed = opt.placed || [];

@@ -3,7 +3,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.7.0";
+  FS.VERSION = "1.8.0";
   FS.CAPS = FS.CAPS || { transient: true };    // the in-browser solver runs transient analyses (BDF2)
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "rotating", "inlet", "flowrate", "pressure", "outlet", "slip", "periodic"];

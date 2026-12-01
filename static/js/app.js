@@ -147,13 +147,14 @@
     ctx.fillStyle = res ? BG[st.disp.background] : "#fff"; ctx.fillRect(0, 0, V.W, V.H);
     if (!res) FS.drawGrid(ctx, V, gridStep());
     let Rg = null;
-    if (!res && st.showRegions !== false) { Rg = FS.drawRegions(ctx, V, st.sk, { selFace: st.selFace, labels: false }); st.internal = internalIds(Rg); }
+    if (!res && st.showRegions !== false) { Rg = FS.drawRegions(ctx, V, st.sk, { selFace: st.selFace, labels: false }); st.internal = internalIds(Rg); if (st.selFace != null && Rg && Rg.faces[st.selFace]) FS.drawFaceHighlight(ctx, V, Rg.faces[st.selFace]); }   // tint + outline under edges and labels
     if (res) drawResults();
     if (st.tab === "mesh" && st.showSize) drawSizeMap();
     if ((st.tab === "mesh" || st.tab === "solve" || (res && st.showMesh)) && st.mesh) drawMeshFast(st.tab === "mesh");
     const placed = [];
-    FS.drawSketch(ctx, V, st.sk, { sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    FS.drawSketch(ctx, V, st.sk, { hl: (st.hl || []).concat(st.hlHover || []), hl2: st.hl2 || [], sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
     if (Rg && (st.tab !== "sketch" || st.tool === "select")) FS.drawRegionLabels(ctx, V, Rg, placed);
+    if (Rg && st.selFace != null && Rg.faces[st.selFace]) FS.drawFaceHighlight(ctx, V, Rg.faces[st.selFace], "Area " + (st.selFace + 1), placed);   // tag on top, dodging labels
     drawPreview();
     if (st.tab === "sketch" && MODE !== "simple") drawRelations();
     if (st.tab === "mesh") drawMeshControls();
@@ -349,6 +350,9 @@
       h.textContent = hintText();
     }
     $("chainbar").classList.toggle("hidden", !(st.tab === "sketch" && st.tool === "line" && st.pts.length > 0));
+    const nsel = (st.tab === "sketch" || st.tab === "bc") ? st.sel.length : 0, pill = $("selPill");
+    pill.classList.toggle("hidden", !nsel || !!st.placing || !$("sheet").classList.contains("hidden"));
+    if (nsel) pill.textContent = `${nsel} edge${nsel > 1 ? "s" : ""} selected ▸`;
     $("arcdir").classList.toggle("hidden", !(st.tab === "sketch" && st.tool === "carc" && st.pts.length === 2));
     $("btnArcDir").textContent = "Direction: " + (st.arcCCW ? "↺ CCW" : "↻ CW");
     $("colorbar").classList.toggle("hidden", !(st.tab === "results" && st.solver));
@@ -386,12 +390,12 @@
         btn("prim:slot", "slot", "Slot") + btn("prim:ring", "ring", "Ring") + '<div class="sep"></div>' + btn("clear", "trash", "Clear all");
     } else if (st.tab === "sketch") {
       for (const t of ["select", "line", "rect", "circle", "carc", "arc3", "poly", "slot"]) h += btn("tool:" + t, t === "carc" ? "carc" : t, TOOL_NAMES[t], st.tool === t);
-      if (st.tool === "select") h += btn("multi", "multi", "Multi-select", st.multi);
+      if (st.tool === "select") h += btn("multi", "multi", "Multi-select", st.multi) + btn("selmenu", "list", st.sel.length ? `Selection (${st.sel.length})` : "Selection");
       h += '<div class="sep"></div>' + btn("tool:trim", "trim", "Trim", st.tool === "trim") + btn("cut", "cut", "Cut", !!st.cutting) + btn("modify", "modify", "Modify") +
         btn("tool:relate", "relate", "Relations", st.tool === "relate") + btn("tool:dim", "dim", "Dimension", st.tool === "dim") +
         '<div class="sep"></div>' + btn("xy", "xy", "Type XY") + btn("snap", "snap", "Snap") + btn("clear", "trash", "Clear all");
     } else if (st.tab === "bc") {
-      h += btn("edges", "list", "Edge list") + btn("multi", "multi", "Multi-select", st.multi);
+      h += btn("edges", "list", "Edge list") + btn("multi", "multi", "Multi-select", st.multi) + btn("selmenu", "select", st.sel.length ? `Selection (${st.sel.length})` : "Selection");
       if (st.sel.length) h += btn("editsel", "phys", `Edit (${st.sel.length})`) + btn("desel", "x", "Deselect");
     } else if (st.tab === "mesh") {
       if (st.meshPlace) h += btn("mcancel", "x", "Cancel") + (st.meshPlace.kind === "poly" && st.meshPlace.pts.length >= 3 ? btn("mpdone", "line", "Finish") : "");
@@ -440,7 +444,7 @@
     ({
       xy: xySheet, snap: snapSheet, clear: clearSheet, modify: modifySheet, cut: cutSheet, edges: edgeList, phys: physicsSheet, mesh: () => doMesh(true), solve: doSolve, summary: summarySheet,
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
-      editsel() { if (st.sel.length) bcSheet(); }, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
+      editsel() { if (st.sel.length) bcSheet(); }, selmenu: selectionSheet, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
       probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
       mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
@@ -819,10 +823,85 @@
     document.body.classList.add("side-open");           // wide screens: sheet docks as a side panel
     $("probe").classList.add("hidden");
     $("sheet").scrollTop = 0;
+    const nh = st.nextHL; st.nextHL = null; st.hlHover = null;
+    st.selFace = st.nextFace != null ? st.nextFace : null; st.nextFace = null;          // area menus highlight their area
     if (mount) mount($("sheetBody"));
     bindSliders($("sheetBody"));
+    bindHLRows($("sheetBody"));
+    setHL(nh ? nh.a : [], nh ? nh.b : []);
+    if (st.selFace != null) { document.body.classList.add("hl-on"); const fi = st.selFace; requestAnimationFrame(() => revealFace(fi)); setTimeout(() => revealFace(fi), 260); }
   }
-  function closeSheet() { $("sheet").classList.add("hidden"); $("scrim").classList.add("hidden"); document.body.classList.remove("side-open"); }
+  function closeSheet() {
+    $("sheet").classList.add("hidden"); $("scrim").classList.add("hidden"); document.body.classList.remove("side-open");
+    const b = st.viewBeforeHL, a = st.viewAfterHL; st.viewBeforeHL = st.viewAfterHL = null;
+    if (b && a && V.cx === a.cx && V.cy === a.cy && V.s === a.s) { V.cx = b.cx; V.cy = b.cy; V.s = b.s; st.raster = null; }   // back to your view, unless you moved it
+    const hadFace = st.selFace != null; st.selFace = null;
+    if ((st.hl && st.hl.length) || (st.hl2 && st.hl2.length) || st.hlHover || hadFace) setHL([], []); else if (b) render();
+  }
+  /* ---- highlighting: every menu that is about edges shows them on the drawing (lime green; a partner in pink) */
+  const entsOf = (ids) => ids.map((id) => st.sk.byId(+id)).filter(Boolean);
+  function setHL(a, b) {
+    st.hl = (a || []).filter(Boolean); st.hl2 = (b || []).filter(Boolean);
+    document.body.classList.toggle("hl-on", st.hl.length + st.hl2.length > 0 || !!(st.hlHover && st.hlHover.length));
+    render();
+    if (st.hl.length || st.hl2.length) { const es = st.hl.concat(st.hl2); requestAnimationFrame(() => revealHL(es)); setTimeout(() => revealHL(es), 260); }   // again after the sheet's slide-in
+  }
+  // rows that name edges (data-hl="id,id"): pressing or hovering a row highlights its edges
+  function bindHLRows(root) {
+    root.querySelectorAll("[data-hl]").forEach((el) => {
+      el.classList.add("hlrow");
+      const on = () => { const es = entsOf(el.dataset.hl.split(",").filter(Boolean)); st.hlHover = es; root.querySelectorAll(".hlrow.on").forEach((x) => x.classList.remove("on")); el.classList.add("on"); document.body.classList.add("hl-on"); render(); revealHL(es); };
+      const off = () => { if (st.hlHover) { st.hlHover = null; el.classList.remove("on"); document.body.classList.toggle("hl-on", (st.hl || []).length + (st.hl2 || []).length > 0); render(); } };
+      el.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") on(); });
+      el.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") off(); });
+      el.addEventListener("pointerdown", on); el.addEventListener("focus", on);
+    });
+  }
+  // keep highlighted edges in view: pan (and if needed zoom out) so they are not hidden behind a bottom sheet
+  function revealFace(fi) { let R = null; try { R = FS.regions(st.sk); } catch (e) { return; } const f = R && R.faces[fi]; if (f) revealPts(f.outer.concat(...f.holes)); }
+  function revealHL(ents) {
+    if (!ents || !ents.length) return;
+    const pts = []; for (const e of ents) for (let k = 0; k <= 16; k++) pts.push(e.point(k / 16));
+    revealPts(pts);
+  }
+  function revealPts(pts) {
+    if (!pts || !pts.length || $("sheet").classList.contains("hidden")) return;
+    const cv = $("cv").getBoundingClientRect(), sh = $("sheet").getBoundingClientRect();
+    const bottomSheet = sh.left <= cv.left + 10 && sh.top > cv.top + 40;
+    const visTop = cv.top + 44, visBot = bottomSheet ? Math.min(cv.bottom, sh.top) - 16 : cv.bottom - 16, visL = cv.left + 16, visR = (bottomSheet ? cv.right : Math.min(cv.right, sh.left)) - 16;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { const X = cv.left + V.sx(p[0]), Y = cv.top + V.sy(p[1]); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+    if (x0 >= visL && x1 <= visR && y0 >= visTop && y1 <= visBot) return;
+    if (visBot - visTop < 40 || visR - visL < 40) return;
+    if (!st.viewBeforeHL) st.viewBeforeHL = { cx: V.cx, cy: V.cy, s: V.s };          // restored when the sheet closes
+    const k = Math.min(1, 0.9 * (visBot - visTop) / Math.max(y1 - y0, 1), 0.9 * (visR - visL) / Math.max(x1 - x0, 1));
+    const wc = [V.wx((x0 + x1) / 2 - cv.left), V.wy((y0 + y1) / 2 - cv.top)];
+    V.s *= k;
+    const tx = (visL + visR) / 2 - cv.left, ty = (visTop + visBot) / 2 - cv.top;
+    V.cx += wc[0] - V.wx(tx); V.cy += wc[1] - V.wy(ty);
+    st.viewAfterHL = { cx: V.cx, cy: V.cy, s: V.s };
+    st.raster = null; render();
+  }
+  /* ---- the Selection menu: which edges are selected */
+  function selectionSheet() {
+    const es = st.sel.slice();
+    let tot = 0; for (const e of es) tot += e.length();
+    const rows = es.map((e) => `<button data-hl="${e.id}" data-sid="${e.id}"><span class="swatch" style="background:${FS.FLOW_COLOR[e.bc.flow]}"></span><span><b>#${e.id}</b> ${e.kind} · ${fU(e.length(), "length")}<br><small>${describeEnt(e)}</small><br><small>${e.bc.flow}${e.bc.heat !== "insulated" ? " · " + e.bc.heat : ""}</small></span><span class="chip xbtn" data-unsel="${e.id}">Deselect</span></button>`).join("");
+    st.nextHL = { a: es };
+    openSheet(`<h2>Selection</h2><div class="sub">${es.length ? `${es.length} edge${es.length > 1 ? "s" : ""} selected (highlighted in lime green), total length ${fU(tot, "length")}. Tap a row to show that edge alone.` : "Nothing is selected. Tap edges in the Sketch or Setup tab (Multi-select adds more)."}</div>
+      <div class="list">${rows}</div>
+      <div class="btnrow grid2">${es.length && st.tab === "bc" ? '<button class="btn primary" id="bEditSel">Edit BCs</button>' : ""}${es.length && st.tab === "sketch" ? '<button class="btn" id="bModSel">Modify…</button>' : ""}<button class="btn" id="bAllSel">Select all</button>${es.length ? '<button class="btn" id="bNoSel">Clear</button>' : ""}<button class="btn" id="bOkSel">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-unsel]").forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); st.sel = st.sel.filter((e) => e.id !== +b.dataset.unsel); buildToolbar(); selectionSheet(); });
+      root.querySelectorAll("[data-sid]").forEach((b) => b.onclick = () => { setHL(entsOf([b.dataset.sid]), []); });
+      const g = (id) => root.querySelector("#" + id);
+      if (g("bEditSel")) g("bEditSel").onclick = bcSheet;
+      if (g("bModSel")) g("bModSel").onclick = modifySheet;
+      g("bAllSel").onclick = () => { st.sel = st.sk.entities.filter((e) => !(st.internal && st.internal.has(e.id) && st.tab === "bc")); st.multi = true; buildToolbar(); selectionSheet(); };
+      if (g("bNoSel")) g("bNoSel").onclick = () => { st.sel = []; buildToolbar(); selectionSheet(); };
+      g("bOkSel").onclick = closeSheet;
+    });
+  }
+  $("selPill").onclick = () => selectionSheet();
   $("scrim").onclick = () => { closeSheet(); };
   const num = (v) => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : null; };
   const fmtIn = (v) => (v === "" || v == null || !isFinite(+v)) ? "" : String(+(+v).toPrecision(8));
@@ -867,6 +946,7 @@
   function bcSheet() {
     const es = st.sel; if (!es.length) return;
     const e = es[0], bc = e.bc;
+    st.nextHL = { a: es, b: bc.flow === "periodic" && bc.per && bc.per.with != null ? entsOf([bc.per.with]) : [] };
     const chips = (list, cur, grp, names) => `<div class="chips">${list.map((k) => `<button class="chip ${k === cur ? "on" : ""}" data-${grp}="${k}">${names[k]}</button>`).join("")}</div>`;
     const FN = { wall: "Wall", moving: "Moving wall", rotating: "Rotating wall", inlet: "Velocity inlet", flowrate: "Flow-rate inlet", pressure: "Pressure in/out", outlet: "Outlet", slip: "Symmetry / slip", periodic: "Periodic" };
     const HN = { insulated: "Insulated", temperature: "Temperature", flux: "Heat flux", convection: "Convection", radiation: "Radiation", convrad: "Conv. + radiation" };
@@ -897,7 +977,7 @@
         `<div class="field"><label for="pw">Partner edge (same length, parallel)</label><select id="pw"><option value="">— choose —</option>${others.map((x) => `<option value="${x.id}" ${+per.with === x.id ? "selected" : ""}>#${x.id} ${describeEnt(x)}</option>`).join("")}</select></div>` +
         sliderU("pdp", "Pressure drop Δp from this edge to its partner", per.dp || 0, "pressure", U.nd() ? -10 : -1e4, U.nd() ? 10 : 1e4, "drives a periodic flow; 0 = none");
     }
-    const fdesc = { wall: "No-slip: u = 0", moving: "Wall moving with (Ux, Uy)", rotating: "u = ω × (x − c): a spinning cylinder, shaft or belt", inlet: "Velocity −U·f(s)·n into the domain", flowrate: "Volume flow per unit depth; the speed follows from the edge length", pressure: "Traction −p₀ n: pressure inlet or outlet (gauge)", outlet: "Do-nothing outflow: μ∂u/∂n − p n = 0", slip: "Symmetry plane: u·n = 0, no shear", periodic: "u, v, T repeat on the partner edge (translational periodicity)" }[bc.flow];
+    const fdesc = { wall: "No-slip: u = 0", moving: "Wall moving with (Ux, Uy)", rotating: "u = ω × (x − c): a spinning cylinder, shaft or belt", inlet: "Velocity −U·f(s)·n into the domain", flowrate: "Volume flow per unit depth; the speed follows from the edge length", pressure: "Traction −p₀ n: pressure inlet or outlet (gauge)", outlet: "Do-nothing outflow: μ∂u/∂n − p n = 0", slip: "Symmetry plane: u·n = 0, no shear", periodic: "u, v, T repeat on the partner edge (translational periodicity); the partner is highlighted dashed pink" }[bc.flow];
     let heatIn = "";
     if (bc.heat === "temperature") heatIn = chipRow("tmode", [["val", "Value"], ["expr", "Expression"]], bc.texpr ? "expr" : "val") + (bc.texpr != null ? `<div class="field" style="margin-top:8px"><label for="tx">T(x, y, s) in K (SI: x, y in m; s = 0…1 along the edge)</label><input id="tx" type="text" value="${(bc.texpr || "").replace(/"/g, "&quot;")}" placeholder="e.g. 300 + 50*s" spellcheck="false" autocapitalize="off"></div>` : sliderU("hv0", "Temperature T", bc.heatVal[0], "temperature", U.nd() ? 0 : 250, U.nd() ? 1 : 450));
     if (bc.heat === "flux") heatIn = sliderU("hv0", "Heat flux into the domain q″", bc.heatVal[0], "heatflux", U.nd() ? -10 : -1e5, U.nd() ? 10 : 1e5);
@@ -918,7 +998,7 @@
       ((ffAny || fluidPair) ? `${chipRow("ifc", [["wall", "Thin wall (no flow across)"], ["open", "Open (flow crosses)"]], ifc || (pcs.some((q) => q.role === "same") ? "open" : ""))}<div class="sub">${ifc ? "" : "<b>Choose one</b>: the solver asks before it runs. "}Heat always conducts across.</div>` : "") : "";
     openSheet(`
       <h2>${es.length > 1 ? es.length + " edges selected" : "Edge #" + e.id}</h2>
-      <div class="sub">${es.length > 1 ? "Changes apply to all selected edges" : describeEnt(e)}</div>
+      <div class="sub">${es.length > 1 ? `Changes apply to all selected edges (${es.map((x) => "#" + x.id).join(", ")}), highlighted in lime green` : describeEnt(e) + " · highlighted in lime green"}</div>
       ${ifaceHtml}
       ${onlyInternal ? "" : `<h3>Flow boundary condition</h3>${chips(FS.FLOW_TYPES, bc.flow, "flow", FN)}<div class="sub" style="margin-top:6px">${fdesc}</div>${flowIn}
       <h3>Heat boundary condition</h3>${chips(FS.HEAT_TYPES, bc.heat, "heat", HN)}${heatIn}`}
@@ -992,9 +1072,10 @@
   function edgeList() {
     const rows = st.sk.entities.map((e) => {
       const b = e.bc; let s = b.flow + (b.heat !== "insulated" ? " · " + b.heat : "");
-      return `<button data-id="${e.id}"><span class="swatch" style="background:${FS.FLOW_COLOR[b.flow]}"></span><span>#${e.id} ${e.kind}</span><span class="meta">${s}</span></button>`;
+      return `<button data-id="${e.id}" data-hl="${e.id}"><span class="swatch" style="background:${FS.FLOW_COLOR[b.flow]}"></span><span>#${e.id} ${e.kind}</span><span class="meta">${s}</span></button>`;
     }).join("");
-    openSheet(`<h2>Edges</h2><div class="sub">Tap an edge to edit it</div><div class="list">${rows || "<p>No edges yet.</p>"}</div>`, (root) => {
+    st.nextHL = { a: st.sel };
+    openSheet(`<h2>Edges</h2><div class="sub">Tap an edge to edit it; pressing a row highlights its edge on the drawing.</div><div class="list">${rows || "<p>No edges yet.</p>"}</div>`, (root) => {
       root.querySelectorAll("[data-id]").forEach((b) => b.onclick = () => { st.sel = [st.sk.byId(+b.dataset.id)]; buildToolbar(); render(); bcSheet(); });
     });
   }
@@ -1068,6 +1149,7 @@
     const fields = PROBE_FIELDS.filter(([f]) => !((f === "T" && !s.heat) || (f !== "T" && !s.flow))).concat(s.heat ? [["qn", "q″ (wall heat flux)"]] : []).concat(s.flow ? [["tau", "τ (wall shear)"]] : []);
     if (!fields.some(([f]) => f === E.f)) E.f = fields[0][0];
     const r = sampleEdge(e, E.f, E.side, E.n), ok = r.rows.filter((q) => isFinite(q[3]));
+    st.nextHL = { a: [e] };
     let mn = Infinity, mx = -Infinity, I = 0; for (const q of ok) { mn = Math.min(mn, q[3]); mx = Math.max(mx, q[3]); I += q[3] * r.len / E.n; }
     const lab = (fields.find(([f]) => f === E.f) || [0, E.f])[1];
     const integ = E.f === "qn" ? `<tr><td>Heat into the area through this edge (∫q″ ds, per unit depth)</td><td>${fU(I, "heatline")}</td></tr>` : E.f === "tau" ? `<tr><td>Shear force on the fluid (∫τ ds, per unit depth)</td><td>${fU(I, "forceline")}</td></tr>` : `<tr><td>Mean along the edge</td><td>${fF(I / r.len, E.f)}</td></tr>`;
@@ -1306,7 +1388,8 @@
   }
 
   // ---------------------------------------------------------- mesh controls (refinement)
-  const MC = () => (st.sk.mesh = Object.assign(FS.defaultMeshControls(), st.sk.mesh || {}));
+  // mesh controls of the sketch, completed with defaults IN PLACE (sheets keep a reference to this object)
+  const MC = () => { const d = FS.defaultMeshControls(); if (!st.sk.mesh) st.sk.mesh = d; else for (const k in d) if (st.sk.mesh[k] === undefined) st.sk.mesh[k] = d[k]; return st.sk.mesh; };
   function drawMeshControls() {
     const mc = MC(), hg = st.sk.physics.h, col = "#ef6c00";
     ctx.save(); ctx.lineWidth = 2; ctx.font = "600 12px system-ui"; ctx.textBaseline = "middle";
@@ -1409,10 +1492,11 @@
   function radiiSheet() {
     const curved = st.sk.entities.filter((e) => e.curved());
     const fac = st.radFac || 0.125, lim = st.radLim == null ? Infinity : st.radLim;
+    st.nextHL = { a: st.sk.entities.filter((e) => e.kind !== "line") };
     openSheet(`<h2>Refine by radius</h2><div class="sub">Arcs and circles get an edge size proportional to their radius, h = r × factor, so small radii (fillets, holes, wires) are resolved. The mesh grows away from them at the growth rate.</div>
       <h3>Factor</h3>${chipRow("rf", [["0.25", "r/4"], ["0.125", "r/8"], ["0.0625", "r/16"], ["0.03125", "r/32"]], String(fac))}
       <div class="row">${inpU("rl", "Only radii up to (blank = all)", isFinite(lim) ? lim : "", "length")}</div>
-      <div class="list">${curved.map((e) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>#${e.id} ${e.kind} r = ${fU(e.r, "length")}</span><span class="meta">${e.h ? "h = " + fU(e.h, "length") : "global"}</span></div>`).join("") || '<p class="sub">No arcs or circles in this sketch.</p>'}</div>
+      <div class="list">${curved.map((e) => `<div data-hl="${e.id}" style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>#${e.id} ${e.kind} r = ${fU(e.r, "length")}</span><span class="meta">${e.h ? "h = " + fU(e.h, "length") : "global"}</span></div>`).join("") || '<p class="sub">No arcs or circles in this sketch.</p>'}</div>
       <div class="btnrow"><button class="btn" id="bClr">Clear radius sizes</button><button class="btn primary" id="bApply">Apply to ${curved.length} curve(s)</button></div>`, (root) => {
       root.querySelectorAll("[data-rf]").forEach((b) => b.onclick = () => { st.radFac = +b.dataset.rf; radiiSheet(); });
       root.querySelector("#rl").onchange = (e) => { const v = numU(e.target.value, "length"); st.radLim = v > 0 ? v : null; };
@@ -1493,6 +1577,7 @@
     const edges = st.sk.entities.filter((e) => e.h);
     let corners = 0; try { corners = FS.singularCorners(st.sk).length; } catch (e) { }
     const est = estimateNow();
+    st.nextHL = { a: edges };
     openSheet(`<h2>Mesh refinement</h2><div class="sub">Element size everywhere is the smallest of the rules below; sizes grow smoothly at the growth rate.</div>
       <h3>Global</h3>${sliderU("mh", "Element size h", hg, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "largest elements", true)}${sliderU("mg", "Growth rate", mc.growth, "ratio", 0.05, 2, "size gain per unit distance")}
       ${chips("mgc", [[0.15, "Gentle 0.15"], [0.3, "Normal 0.3"], [0.5, "Fast 0.5"]], mc.growth)}
@@ -1505,7 +1590,7 @@
       <div class="btnrow" style="margin-top:4px"><button class="btn" id="addC">+ Circle</button><button class="btn" id="addR">+ Box</button><button class="btn" id="addP">+ Point</button></div>
       <div class="sub">Tap the canvas to place it (snaps to corners and points), then set its size. A point grades the mesh with the radius: h(r) = h0 + g·r.</div>
       <div class="list">${rows || '<p class="sub">None yet.</p>'}</div>
-      <h3>Edge sizes</h3><div class="sub">${edges.length ? edges.map((e) => `#${e.id} ${e.kind}: h = ${fU(e.h, "length")}`).join(" · ") : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
+      <h3>Edge sizes</h3><div class="sub">${edges.length ? '<div class="list">' + edges.map((e) => `<div data-hl="${e.id}" style="padding:6px 0;border-bottom:1px solid var(--line)">#${e.id} ${e.kind}: h = ${fU(e.h, "length")}</div>`).join("") + "</div>" : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
       <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)} · ${cellText()}` : "Not meshed yet."} With these sizes expect ≈ ${est.toLocaleString()} elements (≈ ${(est * 6.5).toLocaleString()} unknowns for flow + heat)${est > 60000 ? ". <b>Very fine:</b> meshing works up to about 2.5 million elements; solving more than about 50 000 elements is slow on a phone." : "."}</div>
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bMesh">Mesh now</button></div>`, (root) => {
       const set = (fn) => { snapshot(); fn(); changed(true); refineSheet(); };
@@ -1695,7 +1780,7 @@
   }
   function relationsList() {
     const rs = st.sk.rel || [];
-    return rs.length ? `<div class="rlist">${rs.map((r, i) => `<div class="rrow"><span>${FS.REL_NAMES[r.type]}${FS.isDimension(r) ? " = " + (r.type === "angle" ? fU(r.v, "angle") : fU(r.v, "length")) : ""} · ${FS.relationEntities(r).map((id) => "#" + id).join(", ")}</span><button class="chip" data-rdel="${i}">Delete</button></div>`).join("")}</div>` : '<p class="sub">None yet.</p>';
+    return rs.length ? `<div class="rlist">${rs.map((r, i) => `<div class="rrow" data-hl="${FS.relationEntities(r).join(",")}"><span>${FS.REL_NAMES[r.type]}${FS.isDimension(r) ? " = " + (r.type === "angle" ? fU(r.v, "angle") : fU(r.v, "length")) : ""} · ${FS.relationEntities(r).map((id) => "#" + id).join(", ")}</span><button class="chip" data-rdel="${i}">Delete</button></div>`).join("")}</div>` : '<p class="sub">None yet.</p>';
   }
   function bindRelList(root, again) {
     root.querySelectorAll("[data-rdel]").forEach((b) => b.onclick = () => { snapshot(); st.sk.rel.splice(+b.dataset.rdel, 1); FS.solveRelations(st.sk); changed(); again(); });
@@ -1708,8 +1793,10 @@
     toast(`${label || FS.REL_NAMES[type]} added · ${r.dof === 0 ? "fully defined" : r.dof != null ? r.dof + " degree(s) of freedom left" : ""}`);
     return true;
   }
+  const relEnts = (sel) => entsOf(sel.map((it) => it.pt ? it.pt.e : it.e));
   function relationSheet() {
     const sel = st.relSel || [], opts = relOptions(sel);
+    st.nextHL = { a: relEnts(sel) };
     openSheet(`<h2>Relations</h2><div class="sub">${sel.length ? "Selected: " + sel.map(itemName).join(" + ") : "Tap an edge or an end point (and a second one)."} Relations are kept when you edit or drag the geometry.</div>
       ${opts.length ? `<div class="chips">${opts.map(([t], i) => `<button class="chip" data-ro="${i}">${FS.REL_GLYPH[t] || ""} ${FS.REL_NAMES[t]}</button>`).join("")}</div>` : `<p class="sub">${sel.length ? "No relation applies to this selection." : ""}</p>`}
       <h3>Relations in this sketch</h3>${relationsList()}
@@ -1736,6 +1823,7 @@
         else opts.push(["angle", { a: a.e, b: b.e }, ang, "angle"]);
       }
     }
+    st.nextHL = { a: relEnts(sel) };
     openSheet(`<h2>Dimension</h2><div class="sub">${sel.length ? "Selected: " + sel.map(itemName).join(" + ") : "Tap a line, a circle or two items."} A dimension drives the geometry and is kept.</div>
       ${opts.map(([t, , v, q], i) => `<div class="row" style="align-items:flex-end">${inpU("dv" + i, FS.REL_NAMES[t], v, q)}<button class="btn primary" data-dm="${i}" style="flex:0 0 auto">Set</button></div>`).join("") || '<p class="sub">Select one more item.</p>'}
       <h3>Relations and dimensions</h3>${relationsList()}
@@ -1775,6 +1863,7 @@
   function modifySheet() {
     const sel = st.sel, n = sel.length, lines = sel.filter((e) => e.kind === "line");
     const axis = lines[lines.length - 1];
+    st.nextHL = { a: st.sel };
     openSheet(`<h2>Modify</h2><div class="sub">${n ? `${n} edge(s) selected` : "Select edges first: Select tool → Multi-select (or Shift+click / box select)."} </div>
       <h3>Corners (two lines that meet)</h3><div class="row">${inpU("fr", "Fillet radius", st.lastFillet || "", "length")}${inpU("cd", "Chamfer length", st.lastChamfer || "", "length")}</div>
       <div class="btnrow"><button class="btn" id="bFil" ${lines.length === 2 ? "" : "disabled"}>Fillet</button><button class="btn" id="bCha" ${lines.length === 2 ? "" : "disabled"}>Chamfer</button></div>
@@ -1858,6 +1947,7 @@
     const C = st.corr = Object.assign({ id: "plate", mat: "air", U: 1, dT: 20, L: e.kind === "circle" ? 2 * e.r : e.length(), Tinf: +e.bc.heatVal[1] || +st.sk.physics.Tref || 293.15 }, st.corr || {});
     const cor = FS.CORRELATIONS.find((c) => c.id === C.id), fluids = FS.MATERIALS.filter((m) => m.kind === "fluid");
     let r = null, err = ""; try { r = FS.correlationH(C.id, FS.matById(C.mat), C.Tinf + (cor.needs === "dT" ? C.dT / 2 : 0), st.sk.physics.pref, C.U, C.dT, C.L, st.sk.physics.g); } catch (x) { err = x.message; }
+    st.nextHL = { a: [e] };
     openSheet(`<h2>h from a correlation</h2><div class="sub">Average heat transfer coefficient h = Nu·k/L for this edge (Incropera, ch. 7 and 9), fluid properties at the film temperature.</div>
       <h3>Configuration</h3>${chipRow("co", FS.CORRELATIONS.map((c) => [c.id, c.name]), C.id)}
       <div class="field"><label for="cf">Fluid</label><select id="cf">${fluids.map((m) => `<option value="${m.id}" ${m.id === C.mat ? "selected" : ""}>${m.name}</option>`).join("")}</select></div>
@@ -1898,10 +1988,10 @@
   }
   function regionSheet(fi) {
     const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
-    st.selFace = fi; render();
+    st.nextFace = fi;
     const m = f.mat, src = FS.MAT_SOURCES[m.src] || m.src || "";
     const fluidish = m.kind === "fluid";
-    openSheet(`<h2>Area ${fi + 1}: ${m.name}</h2><div class="sub">${m.kind === "void" ? "Empty: cut out of the model" : (fluidish ? "Fluid: flow + heat" : "Solid: heat conduction only")} · ${fU(Math.abs(f.area), "area")}${(m.fn || m.gas) && !(st.sk.units.system === "nd") ? ` · properties at ${fU(st.sk.physics.Tref, "temperature")}${m.gas || m.fn === "air" ? `, ${fU(st.sk.physics.pref || 101325, "pressure")}` : ""}` : ""}</div>
+    openSheet(`<h2>Area ${fi + 1}: ${m.name}</h2><div class="sub">Highlighted in lime green · ${m.kind === "void" ? "Empty: cut out of the model" : (fluidish ? "Fluid: flow + heat" : "Solid: heat conduction only")} · ${fU(Math.abs(f.area), "area")}${(m.fn || m.gas) && !(st.sk.units.system === "nd") ? ` · properties at ${fU(st.sk.physics.Tref, "temperature")}${m.gas || m.fn === "air" ? `, ${fU(st.sk.physics.pref || 101325, "pressure")}` : ""}` : ""}</div>
       <table class="kv">${matPropsRows(m)}</table>${src ? `<div class="sub" style="margin-top:6px">Source: ${src}</div>` : ""}
       ${m.kind === "void" ? "" : `<h3>Heat generated in this area</h3>${sliderU("aq", "Volumetric heat source q‴", f.q || 0, "volheat", 0, st.sk.units.system === "nd" ? 10 : 1e7, "0 = none; e.g. a chip or a resistor")}`}
       ${fluidish ? (() => { const por = f.assigned >= 0 && st.sk.regions[f.assigned] ? st.sk.regions[f.assigned].porous : null; return `<h3>Porous zone (Darcy–Forchheimer)</h3><label class="switch">Packed bed, foam, filter or fin array as a porous medium<input type="checkbox" id="apo" ${por ? "checked" : ""}></label>${por ? `<div class="row">${inpU("aK", "Permeability K", por.K, "area")}${inpU("aC", "Forchheimer C_F", por.CF || 0, "ratio", "≈ 0.55 for packed beds")}</div><div class="sub">Momentum sink −(μ/K)u − (C_F ρ/√K)|u|u.</div>` : ""}`; })() : ""}
@@ -1927,7 +2017,8 @@
       const list = all.filter((m) => (cat === "All" || m.cat === cat) && (!q || m.name.toLowerCase().includes(q) || (m.cat || "").toLowerCase().includes(q)));
       return list.map((m) => { const pr = m.kind === "void" ? null : FS.matProps(m, st.sk.physics.Tref, st.sk.physics.pref); return `<button data-mid="${encodeURIComponent(m.id)}" data-mine="${m.cat === "My materials" ? 1 : 0}"><span class="swatch" style="background:${FS.matColor(m) || "#fff"}"></span><span>${m.name}</span><span class="meta">${pr ? (pr.kind === "fluid" ? fU(pr.mu / pr.rho, "kinvisc", 3) : fU(pr.k, "conductivity", 3)) : "cut-out"}</span></button>`; }).join("") || '<p class="sub">No match. Try the online search.</p>';
     };
-    openSheet(`<h2>Choose a material</h2><div class="sub">${all.length} materials: handbook values with sources; air, water and gases depend on the reference temperature and pressure (Physics).</div>
+    st.nextFace = fi;
+    openSheet(`<h2>Choose a material</h2><div class="sub">For area ${fi + 1} (highlighted in lime green). ${all.length} materials: handbook values with sources; air, water and gases depend on the reference temperature and pressure (Physics).</div>
       <div class="field"><label for="ms">Search</label><input id="ms" type="search" placeholder="e.g. copper, glycol, helium" value="${query || ""}"></div>
       <div class="chips" style="margin-top:8px">${cats.map((c) => `<button class="chip ${c === cat ? "on" : ""}" data-mcat="${c}">${c}</button>`).join("")}</div>
       <div class="list" id="mlist">${rowsFor(query)}</div>
@@ -1948,6 +2039,7 @@
   function customMatSheet(fi, base, note) {
     const b = base && base.kind !== "void" ? FS.matProps(base, st.sk.physics.Tref, st.sk.physics.pref) : { kind: "solid", rho: "", cp: "", k: "", mu: "", beta: "" };
     const kind = st.customKind || b.kind || "solid";
+    st.nextFace = fi;
     openSheet(`<h2>Custom material</h2><div class="sub">${note || "Constant properties. Saved to “My materials” on this device and stored in the sketch."}</div>
       <div class="field"><label for="cn">Name</label><input id="cn" type="text" value="${base && base.kind !== "void" ? (base.name || "").replace(/"/g, "") + (base.cat === "Custom" || base.src === "U" ? "" : " (custom)") : "My material"}"></div>
       ${chipRow("ck", [["solid", "Solid"], ["fluid", "Fluid (liquid or gas)"]], kind)}
@@ -1968,6 +2060,7 @@
     });
   }
   function onlineSheet(fi, term, results, err) {
+    st.nextFace = fi;
     openSheet(`<h2>Search online</h2><div class="sub">Looks up density, conductivity and specific heat in Wikidata (query.wikidata.org). Only your search word is sent, and only when you tap Search. Fluids also need a viscosity, which you enter.</div>
       <div class="field"><label for="ot">Material</label><input id="ot" type="search" value="${(term || "").replace(/"/g, "")}" placeholder="e.g. tungsten carbide"></div>
       <button class="btn primary block" id="bGo" style="margin-top:8px">Search</button>
@@ -2051,8 +2144,9 @@
   function interfaceAsk(then) {
     const es = unsetInterfaces(); if (!es.length) return then();
     st.sel = es.slice(); render();
+    st.nextHL = { a: es };
     openSheet(`<h2>Interfaces between fluids</h2><div class="sub">These edges separate two different fluids (highlighted). Choose for each one: a <b>thin wall</b> (no flow across, heat conducts) or <b>open</b> (flow crosses; for similar densities only).</div>
-      <div class="list">${es.map((e) => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div>${describeEnt(e)}</div>${chipRow("fi" + e.id, [["wall", "Thin wall"], ["open", "Open"]], st.sk.ifaces[e.id] || "")}</div>`).join("")}</div>
+      <div class="list">${es.map((e) => `<div data-hl="${e.id}" style="padding:8px 0;border-bottom:1px solid var(--line)"><div><b>#${e.id}</b> ${describeEnt(e)}</div>${chipRow("fi" + e.id, [["wall", "Thin wall"], ["open", "Open"]], st.sk.ifaces[e.id] || "")}</div>`).join("")}</div>
       <div class="btnrow"><button class="btn" id="bAllW">All thin walls</button><button class="btn primary" id="bGo">Solve ▶</button></div>`, (root) => {
       for (const e of es) root.querySelectorAll(`[data-fi${e.id}]`).forEach((b) => b.onclick = () => { st.sk.ifaces[e.id] = b.dataset["fi" + e.id]; root.querySelectorAll(`[data-fi${e.id}]`).forEach((x) => x.classList.toggle("on", x === b)); });
       root.querySelector("#bAllW").onclick = () => { for (const e of es) st.sk.ifaces[e.id] = "wall"; changed(false); closeSheet(); st.sel = []; then(); };
@@ -2380,6 +2474,6 @@
     if (i > 0) { setTab(order[i - 1]); return; }
     capApp.exitApp();
   });
-  window.__app = { onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { closeSheet, selectionSheet, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 
