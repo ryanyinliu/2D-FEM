@@ -22,27 +22,36 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const phys = (sk, o) => Object.assign(sk.physics, { g: 9.81, gdir: [0, -1] }, o);
   const isect = (p, d, q, e) => { const den = d[0] * e[1] - d[1] * e[0]; const t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / den; return [p[0] + t * d[0], p[1] + t * d[1]]; };
 
-  /* 1. Tesla valve (Nikola Tesla, 1920): a valve with no moving parts. Four loops alternate on each side of a
-     1 mm channel. Forward flow passes the loops; reverse flow is caught by them, turned through 180° and
-     shot back against the main stream, which costs pressure: the diodicity Δp_reverse / Δp_forward > 1. */
-  FS.teslaValve = function (reverse, o) {
-    o = Object.assign({ w: 1, d: 1.0, B: 6, C: [-3, 4.2], U: 0.6 }, o || {});
-    const sk = base("water"), w = o.w;
-    const A = [0, 0], B = [o.B, 0], Cc = o.C, d = o.d;     // island (wall side y = 0, out of the channel at y > 0)
-    const off = (P, Q) => { const dx = Q[0] - P[0], dy = Q[1] - P[1], l = Math.hypot(dx, dy), n = [dy / l, -dx / l]; return [[P[0] + n[0] * d, P[1] + n[1] * d], [dx, dy]]; };
-    const [pBC, dBC] = off(B, Cc), [pCA, dCA] = off(Cc, A);
-    const Bp = isect(pBC, dBC, [0, 0], [1, 0]), Cp = isect(pBC, dBC, pCA, dCA), Ap = isect(pCA, dCA, [0, 0], [1, 0]);
-    const stages = [[6, 1], [14, -1], [22, 1], [30, -1]], Lt = 30 + Bp[0] + 5;
-    const M = (x0, s) => (p) => [x0 + p[0], s > 0 ? p[1] : -w - p[1]];         // top stage: wall y = 0; bottom: mirrored to y = -w
-    const k = S(mm);
-    const wall = (s) => { const P = [[0, s > 0 ? 0 : -w]]; for (const [x0, si] of stages) if (si === s) P.push(...[Ap, Cp, Bp].map(M(x0, s))); P.push([Lt, s > 0 ? 0 : -w]); return P.map(k); };
-    const top = wall(1), bot = wall(-1);
-    path(sk, top); path(sk, bot);
-    const left = sk.add(new FS.Line(k([0, -w]), k([0, 0]))), right = sk.add(new FS.Line(k([Lt, -w]), k([Lt, 0])));
-    for (const [x0, s] of stages) loop(sk, [A, B, Cc].map(M(x0, s)).map(k));
-    const U = o.U;                                                  // peak; mean 0.4 m/s, Re = 400 on the 1 mm width
-    if (!reverse) { inlet(left, U); pres(right); } else { inlet(right, U); pres(left); }
-    phys(sk, { solveHeat: false, h: 0.25 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
+  /* 1. Tesla valve (Nikola Tesla, US patent 1,329,559, 1920): a check valve with no moving parts. Two identical
+     valves in one model, the same flow through each: the lower one forward, the upper one in reverse. The
+     channel zig-zags; at every bend a loop leaves straight ahead of the reverse flow (Coandă: the stream
+     keeps going straight and follows the loop wall), turns it through 180° around a teardrop island and
+     shoots it back across the main stream, where it collides with the oncoming flow and spins up vortices
+     that dissipate pressure. Forward flow would have to turn back by 120° to enter a loop, so it mostly
+     passes by. Re 200 keeps both flows steady (diodicity 1.31 at 0.2 mm mesh, 1.26 at 0.15 mm); above
+     about Re 250 the reverse flow resists far more but no longer settles (use a transient analysis).
+     Outline from tools/tesla_geometry.py (mm). */
+  const TESLA = { outer: [[16.856,-0.577],[16.278,-0.8],[15.653,-0.951],[15.05,-1.01],[14.436,-0.992],[13.841,-0.904],[13.258,-0.751],[12.725,-0.553],[12.078,-0.225],[11.532,0.147],[11.162,0.475],[10.806,0.909],[10.601,1.317],[10.524,1.742],[10.588,2.116],[10.782,2.443],[10.96,2.611],[11.136,2.725],[9.928,3.423],[3.134,-0.5],[0,-0.5],[0,0.5],[2.866,0.5],[4.208,1.275],[3.96,1.448],[3.762,1.679],[3.66,1.884],[3.598,2.176],[3.614,2.46],[3.725,2.815],[3.878,3.091],[4.13,3.414],[4.361,3.647],[4.735,3.953],[5.164,4.234],[5.628,4.477],[6.531,4.812],[7.091,4.937],[7.489,4.99],[8.122,5.01],[8.748,4.947],[9.35,4.8],[9.928,4.577],[16.856,0.577],[18.065,1.275],[17.817,1.448],[17.618,1.679],[17.492,1.959],[17.452,2.258],[17.488,2.547],[17.598,2.851],[17.799,3.185],[18.002,3.432],[18.591,3.953],[19.32,4.397],[20.186,4.751],[20.965,4.94],[21.751,5.012],[22.395,4.977],[23.022,4.854],[23.785,4.577],[30.713,0.577],[37.507,4.5],[40.641,4.5],[40.641,3.5],[37.775,3.5],[30.713,-0.577],[30.158,-0.792],[29.718,-0.911],[29.115,-0.998],[28.68,-1.012],[28.092,-0.97],[27.505,-0.861],[26.948,-0.696],[26.427,-0.484],[25.949,-0.234],[25.519,0.047],[25.13,0.367],[24.744,0.793],[24.51,1.185],[24.398,1.54],[24.389,1.892],[24.508,2.257],[24.697,2.507],[24.993,2.725],[23.785,3.423]],
+    holes: [[[12.397,1.997],[12.052,1.971],[11.735,1.9],[11.55,1.801],[11.526,1.717],[11.638,1.465],[11.879,1.172],[12.247,0.859],[12.592,0.632],[12.985,0.426],[13.417,0.25],[14.194,0.047],[15.009,-0.01],[15.715,0.082]],
+      [[26.253,1.997],[25.908,1.971],[25.592,1.9],[25.406,1.801],[25.383,1.717],[25.494,1.465],[25.736,1.172],[26.104,0.859],[26.449,0.632],[26.842,0.426],[27.273,0.25],[28.051,0.047],[28.865,-0.01],[29.571,0.082]],
+      [[8.787,3.918],[8.08,4.01],[7.427,3.977],[6.793,3.846],[6.197,3.637],[5.664,3.368],[5.121,2.984],[4.878,2.751],[4.709,2.535],[4.619,2.361],[4.6,2.227],[4.683,2.155],[4.895,2.074],[5.469,2.003]],
+      [[22.643,3.918],[21.937,4.01],[21.284,3.977],[20.649,3.846],[20.054,3.637],[19.521,3.368],[18.977,2.984],[18.735,2.751],[18.566,2.535],[18.476,2.361],[18.456,2.227],[18.54,2.155],[18.751,2.074],[19.325,2.003]]] };
+  FS.teslaValve = function (o) {
+    o = Object.assign({ U: 0.3, gap: 8 }, o || {}); const G = o.geom || TESLA;
+    const sk = base("water"), k = S(mm), xs = G.outer.map((p) => p[0]), xe = Math.max(...xs), ends = {};
+    for (const [dy, rev] of [[0, false], [o.gap, true]]) {
+      const P = G.outer.map((p) => [p[0], p[1] + dy]);
+      for (let i = 0; i < P.length; i++) {
+        const a = P[i], b = P[(i + 1) % P.length], e = sk.add(new FS.Line(k(a), k(b)));
+        if (Math.abs(a[0]) < 1e-9 && Math.abs(b[0]) < 1e-9) ends[rev ? "lr" : "lf"] = e;
+        if (Math.abs(a[0] - xe) < 1e-9 && Math.abs(b[0] - xe) < 1e-9) ends[rev ? "rr" : "rf"] = e;
+      }
+      for (const H of G.holes) loop(sk, H.map((p) => k([p[0], p[1] + dy])));
+    }
+    const U = o.U;                                                  // peak of the parabolic inflow; mean 0.2 m/s, Re = 200 on the 1 mm width
+    inlet(ends.lf, U); pres(ends.rf);                               // lower valve: forward (left to right)
+    inlet(ends.rr, U); pres(ends.lr);                               // upper valve: reverse (right to left), same flow
+    phys(sk, { solveHeat: false, h: 0.2 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
     return sk;
   };
 
@@ -326,7 +335,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   const M = (name, about, make) => ({ name, about, make, cat: "Engineering mechanisms" });
   FS.MECHANISMS = [
-    M("Tesla valve (no moving parts)", "Water at Re 400 through four Tesla loops (1 mm channel). Forward flow passes the loops; in reverse they turn the flow back against itself. Compare with “reverse” in the report: diodicity Δp_rev/Δp_fwd.", () => FS.teslaValve()),
+    M("Tesla valve: forward vs reverse (no moving parts)", "Two identical zig-zag Tesla valves (1 mm water channels, Re 200) with the same flow. Lower valve, forward (left → right): the stream follows the zig-zag and passes the loops. Upper valve, reverse (right → left): at every bend the stream runs straight into a loop, is turned through 180° around the teardrop island and shot back against the oncoming flow, and the collision makes vortices that dissipate pressure. Compare the inlet pressures: diodicity Δp_rev / Δp_fwd.", () => FS.teslaValve()),
     M("Venturi flow meter", "Water at 30 mm/s mean through a 2:1 planar Venturi (21° in, 14° out). The throat pressure drop measures the flow; most of it is recovered downstream.", () => FS.venturi()),
     M("Orifice plate flow meter", "Water through a sharp-edged plate with β = 0.5: jet contraction, recirculation behind the plate and a permanent pressure loss.", () => FS.orifice()),
     M("Fluidic oscillator (sweeping jet, transient)", "A 1 mm water jet with two feedback loops switches from wall to wall by itself (Coandă effect). Shown as swirl; press Play.", () => FS.fluidicOscillator()),

@@ -499,7 +499,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             for (let j = 0; j < 6; j++) {
               const jj = (e * 6 + j) * NQ + q;
               C[i * 6 + j] += wNi * (uq * m.dNx[jj] + vq * m.dNy[jj]);
-              if (jac) {
+              if (jac && !this.picard) {     // Picard (Oseen) linearisation drops the derivative of the advecting velocity
                 const wNN = wNi * N2[q][j];
                 Dux[i * 6 + j] += wNN * ux; Duy[i * 6 + j] += wNN * uy; Dvx[i * 6 + j] += wNN * vx; Dvy[i * 6 + j] += wNN * vy;
                 DTx[i * 6 + j] += wNN * Tx; DTy[i * 6 + j] += wNN * Ty;
@@ -536,6 +536,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const tr = this.tr;             // transient: BDF inertia  M (a0 x - H), H from earlier time levels
       if (tr) for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
         const mm = M[o36 + i * 6 + j], n = c[6 * e + j];
+        if (tr.loc) {                // pseudo-transient with a local time step per element: M a0_e (x - x_old)
+          if (fluid) { const a = rho * mm * tr.loc[2 * e]; re[iu + i] += a * (ue[j] - tr.U0[this.ou + n]); re[iv + i] += a * (ve[j] - tr.U0[this.ov + n]); if (jac) { put(iu + i, iu + j, a); put(iv + i, iv + j, a); } }
+          if (heat) { const a = rc * mm * tr.loc[2 * e + 1]; re[iT + i] += a * (Te[j] - tr.U0[this.oT + n]); if (jac) put(iT + i, iT + j, a); }
+          continue;
+        }
         if (fluid && !tr.frozen) {
           const a = rho * mm; re[iu + i] += a * (tr.a0 * ue[j] - tr.H[this.ou + n]); re[iv + i] += a * (tr.a0 * ve[j] - tr.H[this.ov + n]);
           if (jac) { put(iu + i, iu + j, a * tr.a0); put(iv + i, iv + j, a * tr.a0); }
@@ -663,20 +668,28 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     applyDir(R, U) { for (const i of this.dirIdx) R[i] = U[i] - this.gFull[i]; return R; }
     norm(v) { let s = 0; for (let i = 0; i < v.length; i++) s += v[i] * v[i]; return Math.sqrt(s); }
 
-    async newton(U0, s, tol, maxit, hist, keep) {
+    /* Damped Newton. opt.rtol: also stop once the residual has dropped by this factor (loose solves inside the
+       continuation); opt.partial: on running out of iterations return [false, U, rn] with the best state. */
+    async newton(U0, s, tol, maxit, hist, keep, opt) {
+      opt = opt || {};
       this.sNow = s;
       let U = U0.slice();
-      let R = this.applyDir(this.assemble(U, s, false), U), rn = this.norm(R);
-      const r0 = Math.max(rn, 1e-30);
-      let F = (keep && keep.F) || null, refactor = !F, itStart = Date.now();
-      for (let it = 0; it < maxit; it++) {
+      let R = this.applyDir(this.assemble(U, s, false), U), W = null;
+      // merit function: residual scaled by the row equilibration of the first Jacobian (momentum rows are forces,
+      // continuity rows volume fluxes, energy rows heat flows; the raw SI norm mixes them and misjudges descent)
+      const wn = (V) => { if (!W) return this.norm(V); let t = 0; for (let i = 0; i < V.length; i++) { const a = V[i] * W[i]; t += a * a; } return Math.sqrt(t); };
+      let rn = wn(R), r0 = Math.max(rn, 1e-30), ru = this.norm(R);
+      const ru0 = Math.max(ru, 1e-30);
+      let F = (keep && keep.F) || null, refactor = !F, itStart = Date.now(), lastRatio = 1, pic = 0, picUsed = 0; const rh = [];
+      for (let it = 0; it < maxit || (it < 2 * maxit && lastRatio < 0.6 && !opt.noExtend); it++) {     // still contracting well: allow extra iterations
         while (this.paused && !this.cancel) await new Promise((r) => setTimeout(r, 200));      // Pause: wait here, nothing is lost
         if (this.cancel) throw new Error("cancelled");
         hist.push(rn);
-        if (!isFinite(rn) || rn > 1e8 * r0) return [false, U];
-        const fresh = refactor || !F;
+        if (!isFinite(rn) || rn > 1e8 * r0) return [false, U0, Infinity];
+        const fresh = refactor || !F || pic > 0;
         if (fresh) {
-          this.assemble(U, s, true);
+          this.picard = pic > 0;
+          try { this.assemble(U, s, true); } finally { this.picard = false; }
           const Ax = this.A.x, rowOf = this.rowOf;
           for (let p = 0; p < Ax.length; p++) if (this.isDir[rowOf[p]]) Ax[p] = 0;
           for (const i of this.dirIdx) Ax[this.diag[i]] = 1;
@@ -687,34 +700,51 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           for (let i = 0; i < n; i++) rs[i] = rs[i] > 0 ? 1 / rs[i] : 1;
           for (let c = 0; c < n; c++) { let mx = 0; for (let k = Ap[c]; k < Ap[c + 1]; k++) { Ax[k] *= rs[Ai[k]]; mx = Math.max(mx, Math.abs(Ax[k])); } cs[c] = mx > 0 ? 1 / mx : 1; for (let k = Ap[c]; k < Ap[c + 1]; k++) Ax[k] *= cs[c]; }
           this.rs = rs; this.cs = cs;
+          if (!W) { W = rs.slice(); this.W = W; rn = wn(R); r0 = Math.max(rn, 1e-30); }
           try { const tF = Date.now(); F = FS.luFactor(this.A, this.q, 0.001); this.tFact = (Date.now() - tF) / 1000; this.info.luNnz = F.nnz; this.info.nfact = (this.info.nfact || 0) + 1; if (keep) keep.F = F; }
-          catch (err) { this.log("  linear solve failed: " + err.message); return [false, U]; }
+          catch (err) { this.log("  linear solve failed: " + err.message); return [false, U, rn, r0]; }
         }
         const b = new Float64Array(R.length); for (let i = 0; i < R.length; i++) b[i] = -R[i] * this.rs[i];
         const tS = Date.now(), dU = FS.luSolveRefined(this.A, F, b); this.tSolve = (Date.now() - tS) / 1000;
         for (let i = 0; i < dU.length; i++) dU[i] *= this.cs[i];
         { let d0 = 0, u0 = 1; for (let i = 0; i < dU.length; i++) { d0 = Math.max(d0, Math.abs(dU[i])); u0 = Math.max(u0, Math.abs(U[i])); }
           if (d0 / u0 < 0.1 * tol) { const Uc = U.slice(); for (let i = 0; i < Uc.length; i++) Uc[i] += dU[i]; hist.push(rn); return [true, Uc]; } }     // correction negligible: converged (no refactorisation at round-off)
-        let alpha = 1, Un, Rn, rnn;
+        let alpha = 1, Un, Rn, rnn, rnu = Infinity;
         for (let ls = 0; ls < 6; ls++) {
           Un = new Float64Array(U.length);
           for (let i = 0; i < U.length; i++) Un[i] = U[i] + alpha * dU[i];
-          const tA = Date.now(); Rn = this.applyDir(this.assemble(Un, s, false), Un); rnn = this.norm(Rn); this.tAsm = (Date.now() - tA) / 1000;
-          if (rnn < (1 - 1e-4 * alpha) * rn || rn < 1e-12) break;
+          const tA = Date.now(); Rn = this.applyDir(this.assemble(Un, s, false), Un); rnn = wn(Rn); this.tAsm = (Date.now() - tA) / 1000;
+          rnu = this.norm(Rn);
+          if (rnn < (1 - 1e-4 * alpha) * rn || rnu < (1 - 1e-4 * alpha) * ru || rn < 1e-12) break;     // descent in the scaled or the raw residual
           alpha *= 0.5;
           if (!fresh && ls >= 1) break;   // stale Jacobian: refactor instead of backtracking further
         }
-        if (!fresh && !(rnn < rn)) { refactor = true; this.log("    (refreshing Jacobian)"); continue; }
-        if (fresh && !(rnn < rn) && rn > 1e-11 * Math.max(r0, 1)) {
+        const desc = rnn < rn || rnu < ru;
+        if (!fresh && !desc) { refactor = true; this.log("    (refreshing Jacobian)"); continue; }
+        if (pic > 0) {            // Picard step: full step unless the residual grows a lot (it is not a descent method)
+          if (!(rnn < 3 * rn)) { this.log("    Picard step failed"); return [false, U, rn, r0]; }
+          pic--; if (!pic) refactor = true;
+          U = Un; R = Rn; rn = rnn; ru = rnu; lastRatio = 1;
+          this.log(`    it ${it + 1}p: |R| = ${rn.toExponential(2)}`);
+          await yieldNow(); continue;
+        }
+        if (fresh && !desc && rn > 1e-11 * Math.max(r0, 1) && picUsed < 1 && this.flow && !opt.noPicard) {
+          let dm = 0, um = 1; for (let i = 0; i < U.length; i++) { dm = Math.max(dm, Math.abs(dU[i])); um = Math.max(um, Math.abs(U[i])); }
+          if (!(dm / um < Math.max(tol, 1e-9) * 10)) { pic = 4; picUsed++; this.log("    no Newton descent: Picard iterations"); continue; }
+        }
+        if (fresh && !desc && rn > 1e-11 * Math.max(r0, 1)) {
           let dm = 0, um = 1; for (let i = 0; i < U.length; i++) { dm = Math.max(dm, Math.abs(dU[i])); um = Math.max(um, Math.abs(U[i])); }
           if (dm / um < Math.max(tol, 1e-9) * 10) { hist.push(rn); return [true, U]; }     // at round-off: the correction is negligible
-          this.log("    no descent: smaller continuation step"); return [false, U];
+          this.log("    no descent"); return [false, U, rn, r0];
         }
         let dmax = 0, umax = 1;
         for (let i = 0; i < U.length; i++) { dmax = Math.max(dmax, Math.abs(dU[i])); umax = Math.max(umax, Math.abs(Un[i])); }
         const ratio = rnn / Math.max(rn, 1e-300);
-        U = Un; R = Rn; rn = rnn;
-        refactor = fresh ? ratio > 0.3 || alpha < 1 : ratio > 0.5;
+        U = Un; R = Rn; rn = rnn; ru = rnu;
+        rh.push(Math.min(rn / r0, ru / ru0));
+        if (rh.length >= 8 && rh[rh.length - 1] > 0.7 * rh[rh.length - 8] && !opt.noStall) { this.log("    stalled (slow progress)"); return [false, U, rn, r0]; }    // creeping: let the caller change strategy
+        refactor = fresh ? ratio > 0.3 || alpha < 1 : ratio > 0.25;      // a stale Jacobian is kept only while it contracts fast
+        lastRatio = ratio;
         this.log(`    it ${it + 1}${fresh ? "" : "*"}: |R| = ${rn.toExponential(2)}  step = ${(alpha * dmax / umax).toExponential(1)}`);
         this.itTime = this.itTime == null ? (Date.now() - itStart) / 1000 : 0.7 * this.itTime + 0.3 * (Date.now() - itStart) / 1000; itStart = Date.now();
         if (this.pctx) {        // within a continuation step: residual decades gained, or iterations done (typically 4-8)
@@ -722,14 +752,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           this.progress(this.pctx.lo + (this.pctx.hi - this.pctx.lo) * inner);
         }
         await yieldNow();
-        if (alpha * dmax / umax < tol || rn <= 1e-11 * Math.max(r0, 1)) { hist.push(rn); return [true, U]; }
+        if (alpha * dmax / umax < tol || rn <= 1e-11 * Math.max(r0, 1) || (opt.rtol && rn <= opt.rtol * r0 && alpha * dmax / umax < 1e-3)) { hist.push(rn); return [true, U]; }
       }
-      return [false, U];
+      return [false, U, rn, r0];
     }
 
     async solve(tol) {
       tol = tol || 1e-9;
       const t0 = Date.now(), hist = this.liveHist = [];
+      delete this.info.unsteady; delete this.info.warning;
       if (!this.prog || this.prog.name !== "steady") this.beginPhase("steady", this._after);
       let U = this.U.slice();
       this.pctx = { lo: 0, hi: 0.05 };
@@ -738,16 +769,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       let [ok, Us] = await this.newton(U, 0, tol, this.flow ? 3 : 40, hist);     // heat only: converge fully (radiation is nonlinear)
       U = Us;
       if (this.flow) {
-        let fails = 0, sd = 0, ds = this.pDriven ? 0.25 : this.heat && this.E.bg.some((v) => v !== 0) && !this.legacy ? 0.5 : 1;   // mixed convection: start gently
+        /* Continuation in s (convection, buoyancy and heat sources ramp from 0 to 1). Intermediate steps are
+           solved loosely (only the end point must be exact). Newton falls back on a few Picard (Oseen)
+           iterations when its direction gives no descent. A failed step is halved; two failures in a row, or a tiny step, hand over to
+           pseudo-transient continuation, which always makes progress. */
+        let sd = 0, ds = this.pDriven ? 0.25 : this.heat && this.E.bg.some((v) => v !== 0) && !this.legacy ? 0.5 : 1;   // mixed convection: start gently
+        let streak = 0, nfail = 0;
+        if (this.forcePTC) { U = await this.ptc(U, hist, tol); sd = 1; }
         while (sd < 1) {
-          const st = Math.min(1, sd + ds);
+          const st = Math.min(1, sd + ds), last = st >= 1;
           this.log(`  convection s = ${st.toFixed(4)}`);
           this.pctx = { lo: 0.05 + 0.95 * sd, hi: 0.05 + 0.95 * st };
-          const [ok2, Un] = await this.newton(U, st, tol, 15, hist);
-          if (ok2) { U = Un; sd = st; ds = Math.min(1, 2 * ds); }
+          const [ok2, Un] = await this.newton(U, st, last ? tol : Math.max(tol, 1e-5), 15, hist, null, last ? null : { rtol: 1e-6 });
+          if (ok2) { U = Un; sd = st; ds = Math.min(1, 2 * ds); streak = 0; }
           else {
-            ds *= 0.5; this.log(`  not converged -> step ${ds}`); fails++;
-            if (fails >= 3 && !this.legacy) { this.log("  switching to pseudo-transient continuation"); U = await this.ptc(U, hist, tol); break; }
+            ds *= 0.5; streak++; this.log(`  not converged -> step ${ds}`);
+            if (!this.legacy && (streak >= 3 || ds < 1 / 16 || ++nfail > 4)) { this.log("  switching to pseudo-transient continuation"); U = await this.ptc(U, hist, tol); break; }
             if (ds < 1 / 512) throw new Error("Newton continuation failed (try a finer mesh, or larger viscosity/diffusivity)");
           }
         }
@@ -808,28 +845,67 @@ var FS = (typeof FS !== "undefined") ? FS : {};
        low speed. Each pseudo step is damped by the inertia term; as the step grows the iteration
        becomes Newton's method on the steady equations, which finishes the solve. */
     async ptc(U, hist, tol) {
-      const m = this.m, E = this.E, tv = [];
-      for (let e = 0; e < m.nt; e++) if (E.fluid[e]) { let A = 0; for (let q = 0; q < NQ; q++) A += m.wdet[e * NQ + q]; tv.push(E.rho[e] * A / E.mu[e]); }
-      tv.sort((a, b) => a - b);
-      const tau = tv[tv.length >> 1] || 1;           // viscous time across a typical element
-      const pc = this.pctx; this.pctx = null; if (pc) this.pctx = { lo: pc.lo, hi: pc.lo };     // pseudo-time reports its own progress
-      let dt = 0.05 * tau;
-      for (let step = 1; step <= 120; step++) {
+      /* Local pseudo-time step per element: dt_e = CFL h_e / (|u| + 2 nu / h_e) for momentum and
+         CFL h_e / (|u| + 2 a / h_e) for heat (a = k / rho c), so every element advances at its own stable
+         pace. The CFL number grows as the steady residual falls (switched evolution relaxation) and is cut
+         back when a step fails; once it is large the iteration is Newton's method on the steady equations.
+         If no steady state is reached (unsteady flow), the state with the smallest residual is returned with
+         a warning instead of failing. */
+      const m = this.m, E = this.E, n2 = m.n2, nt = m.nt;
+      const he = new Float64Array(nt);
+      for (let e = 0; e < nt; e++) { let A = 0; for (let q = 0; q < NQ; q++) A += m.wdet[e * NQ + q]; he[e] = Math.sqrt(2 * Math.abs(A)); }
+      const steadyRes = (V) => { const t = this.tr; this.tr = null; const R = this.applyDir(this.assemble(V, 1, false), V), W = this.W; this.tr = t;
+        if (!W) return this.norm(R); let r = 0; for (let i = 0; i < R.length; i++) { const a = R[i] * W[i]; r += a * a; } return Math.sqrt(r); };
+      const loc = new Float64Array(2 * nt);
+      const setLoc = (V, cfl) => {
+        for (let e = 0; e < nt; e++) {
+          let um = 0; for (let i = 0; i < 6; i++) { const nn = m.conn[6 * e + i]; um = Math.max(um, Math.hypot(V[this.ou + nn] || 0, V[this.ov + nn] || 0)); }
+          if (!this.flow || !E.fluid[e]) um = 0;
+          const h = he[e], nu = E.mu[e] / Math.max(E.rho[e], 1e-30), al = E.k[e] / Math.max(E.rc[e], 1e-30);
+          loc[2 * e] = (um + 2 * nu / h) / (cfl * h);
+          loc[2 * e + 1] = (um + 2 * al / h) / (cfl * h);
+        }
+      };
+      const pc = this.pctx; this.pctx = null; const lo = pc ? pc.lo : 0;
+      let cfl = 1, r = steadyRes(U); const r0 = r;
+      let best = { U, r }, fails = 0;
+      this.log(`  pseudo-time: steady residual ${r.toExponential(2)}`);
+      for (let step = 1; step <= 400; step++) {
         if (this.cancel) throw new Error("cancelled");
-        const H = new Float64Array(this.ndof); for (let i = 0; i < H.length; i++) H[i] = U[i] / dt;
-        this.tr = { a0: 1 / dt, H, frozen: false };
-        const [ok, Un] = await this.newton(U, 1, 1e-7, 8, hist);
+        setLoc(U, cfl);
+        this.tr = { loc, U0: U };
+        const [ok, Un, rn, rs0] = await this.newton(U, 1, 1e-4, 3, hist, null, { rtol: 1e-3, noExtend: true, noPicard: true });
         this.tr = null;
-        if (!ok) { dt *= 0.3; this.log(`  pseudo-time step failed -> dt = ${dt.toExponential(1)} s`); if (dt < 1e-6 * tau) break; continue; }
-        const ch = this.change(U, Un); U = Un;
-        { const lo = this.pctx ? this.pctx.lo : 0, a = Math.max(Math.log(dt / (0.05 * tau)) / Math.log(2e5), Math.log(0.1 / Math.max(ch, 1e-12)) / Math.log(1e3), 0);
-          this.progress(lo + (1 - lo) * Math.min(0.95, a)); }
-        let vm = 0; if (this.flow) for (let i = 0; i < this.m.n2; i++) vm = Math.max(vm, Math.hypot(U[i], U[this.m.n2 + i]));
-        this.log(`  pseudo-time step ${step}: dt = ${dt.toExponential(1)} s, change ${ch.toExponential(1)}, max speed ${vm.toPrecision(3)} m/s`);
-        if (dt > 1e4 * tau || ch < 1e-4) { const [ok2, Uf] = await this.newton(U, 1, tol, 12, hist); if (ok2) return Uf; }
-        dt *= ch < 0.01 ? 4 : ch < 0.1 ? 2 : 1.25;
+        const accept = ok || (isFinite(rn) && rn < 0.5 * rs0);
+        const rNew = accept ? steadyRes(Un) : Infinity;
+        if (!accept || !(rNew < 10 * r)) {
+          cfl *= 0.35; fails++;
+          this.log(`  pseudo-time step ${step} rejected -> CFL ${cfl.toPrecision(2)}`);
+          if (cfl < 1e-3 || fails > 40) break;
+          continue;
+        }
+        const ch = this.change(U, Un);
+        U = Un;
+        cfl = Math.min(1e8, cfl * Math.min(4, Math.max(0.5, Math.pow(r / Math.max(rNew, 1e-300), 1.2))) * (ok ? 1.5 : 1));   // SER
+        r = rNew;
+        if (r < best.r) best = { U, r };
+        let vm = 0; if (this.flow) for (let i = 0; i < n2; i++) vm = Math.max(vm, Math.hypot(U[i], U[n2 + i]));
+        this.log(`  pseudo-time step ${step}: CFL ${cfl.toPrecision(2)}, residual ${r.toExponential(2)}, change ${ch.toExponential(1)}, max speed ${vm.toPrecision(3)} m/s`);
+        this.progress(lo + (1 - lo) * Math.min(0.95, Math.max(Math.log(cfl) / Math.log(1e6), Math.log(r0 / Math.max(r, 1e-300)) / Math.log(1e8), 0)));
+        if (cfl > 1e4 || r < 1e-6 * r0 || ch < 1e-6) {
+          const [ok2, Uf] = await this.newton(U, 1, tol, 15, hist);
+          if (ok2) return Uf;
+          this.log("  final Newton did not converge: more pseudo-time steps");
+          cfl = Math.min(cfl, 1e3);
+        }
+        await yieldNow();
       }
-      throw new Error("Steady solve failed: the flow may have no steady state (try a transient analysis, a finer mesh, or lower speeds)");
+      // no steady state found: return the best state, flagged
+      this.info.unsteady = true;
+      this.info.warning = "No exact steady state: the flow appears to be unsteady (vortex shedding or a wandering jet). The result shown is the most nearly steady state found; run a transient analysis to see the time-dependent flow.";
+      this.log("  WARNING: " + this.info.warning);
+      (this.warnings = this.warnings || []).unshift("No exact steady state (unsteady flow): showing the most nearly steady state. Try a transient analysis.");
+      return best.U;
     }
 
     /* Transient analysis with BDF2 (first step backward Euler), constant time step.

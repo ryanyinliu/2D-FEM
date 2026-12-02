@@ -106,35 +106,88 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* geometric nested dissection on a node graph.
      xy: Float64Array(2n), adj: array of Int32Array neighbours -> node order */
+  /* Fill-reducing order by nested dissection on the node graph. Each part is split by the smallest of
+     several separators: straight cuts across the x, y and principal axes (good on compact shapes) and a
+     level set of a breadth-first search from a far node (follows long or winding channels, where a
+     straight cut would slice the domain many times). Parts that fall apart are ordered separately. */
   FS.nestedDissection = function (xy, adj, leaf) {
     leaf = leaf || 48;
-    const n = adj.length, order = [], side = new Int8Array(n);
-    const stack = [{ nodes: Int32Array.from({ length: n }, (_, i) => i), out: order }];
+    const n = adj.length, order = [], side = new Int8Array(n), mark = new Int32Array(n).fill(-1), lev = new Int32Array(n);
+    let stamp = 0;
+    const inSet = new Int32Array(n).fill(-1);
+    // BFS within the set (inSet == id) from r: returns nodes in BFS order, sets lev[]
+    function bfs(r, id) {
+      const st = ++stamp, out = [r]; mark[r] = st; lev[r] = 0;
+      for (let h = 0; h < out.length; h++) { const v = out[h]; for (const w of adj[v]) if (inSet[w] === id && mark[w] !== st) { mark[w] = st; lev[w] = lev[v] + 1; out.push(w); } }
+      return out;
+    }
+    let ids = 0;
+    function thin(nodes, S) {        // separator nodes touching only one side move to that side
+      for (const v of S) {
+        let a = false, b = false;
+        for (const w of adj[v]) { if (side[w] === 1) a = true; else if (side[w] === 2) b = true; }
+        if (!(a && b)) side[v] = a ? 1 : b ? 2 : 1;
+      }
+    }
     function rec(nodes) {
       if (nodes.length <= leaf) { for (const v of nodes) order.push(v); return; }
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (const v of nodes) { const x = xy[2 * v], y = xy[2 * v + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      const ax = (x1 - x0) >= (y1 - y0) ? 0 : 1;
-      const vals = Float64Array.from(nodes, (v) => xy[2 * v + ax]).sort();
-      const med = vals[vals.length >> 1];
-      for (const v of nodes) side[v] = xy[2 * v + ax] < med ? 1 : 2;
-      // candidate separators on both sides of the cut; keep the smaller one
-      const S1 = [], S2 = [];
-      for (const v of nodes) {
-        let cross = false;
-        for (const w of adj[v]) if (side[w] && side[w] !== side[v]) { cross = true; break; }
-        if (cross) (side[v] === 1 ? S1 : S2).push(v);
+      const id = ++ids; for (const v of nodes) inSet[v] = id;
+      // connected components
+      const r0 = bfs(nodes[0], id);
+      if (r0.length < nodes.length) {
+        const st = stamp, comps = [r0];
+        for (const v of nodes) if (mark[v] !== st && inSet[v] === id) { const c = bfs(v, id); for (const w of c) mark[w] = st; comps.push(c); }
+        for (const c of comps) { for (const v of c) inSet[v] = -1; }
+        for (const c of comps) rec(Int32Array.from(c));
+        return;
       }
-      const sepSide = S1.length <= S2.length ? 1 : 2;
-      const S = sepSide === 1 ? S1 : S2, inS = new Set(S);
-      const L = [], R = [];
-      for (const v of nodes) { if (inS.has(v)) continue; (side[v] === 1 ? L : R).push(v); }
-      for (const v of nodes) side[v] = 0;
-      if (!L.length || !R.length) { for (const v of nodes) order.push(v); return; }
-      rec(L); rec(R);
+      const N = nodes.length;
+      let best = null;
+      const consider = (S, cnt1) => {        // S: separator list, side[] holds 1/2/3(sep)
+        const c2 = N - S.length - cnt1, bal = Math.min(cnt1, c2) / N;
+        if (bal < 0.2) return;
+        const score = S.length / Math.min(1, bal / 0.4);
+        if (!best || score < best.score) best = { score, sd: Int8Array.from(nodes, (v) => side[v]) };
+      };
+      // (a) straight cuts
+      let mx = 0, my = 0; for (const v of nodes) { mx += xy[2 * v]; my += xy[2 * v + 1]; } mx /= N; my /= N;
+      let sxx = 0, sxy = 0, syy = 0; for (const v of nodes) { const dx = xy[2 * v] - mx, dy = xy[2 * v + 1] - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+      const th = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+      for (const [cx, cy] of [[1, 0], [0, 1], [Math.cos(th), Math.sin(th)]]) {
+        const vals = Float64Array.from(nodes, (v) => xy[2 * v] * cx + xy[2 * v + 1] * cy).sort(), med = vals[N >> 1];
+        for (const v of nodes) side[v] = xy[2 * v] * cx + xy[2 * v + 1] * cy < med ? 1 : 2;
+        const S1 = [], S2 = [];
+        for (const v of nodes) { for (const w of adj[v]) if (inSet[w] === id && side[w] !== side[v]) { (side[v] === 1 ? S1 : S2).push(v); break; } }
+        const S = S1.length <= S2.length ? S1 : S2;
+        for (const v of S) side[v] = 3;
+        thin(nodes, S);
+        const Sf = S.filter((v) => side[v] === 3); let c1 = 0; for (const v of nodes) if (side[v] === 1) c1++;
+        consider(Sf, c1);
+      }
+      // (b) BFS level set from a pseudo-peripheral node
+      let L = bfs(r0[r0.length - 1], id);
+      { const d1 = lev[L[L.length - 1]], L2 = bfs(L[L.length - 1], id); if (lev[L2[L2.length - 1]] >= d1) L = L2; else L = bfs(L[0], id); }
+      const nl = lev[L[L.length - 1]] + 1;
+      if (nl >= 3) {
+        const cnt = new Int32Array(nl); for (const v of L) cnt[lev[v]]++;
+        let acc = 0, bestK = -1, bestS = Infinity;
+        for (let k = 1; k < nl - 1; k++) { acc += cnt[k - 1]; const c1 = acc, c2 = N - acc - cnt[k];
+          const bal = Math.min(c1, c2) / N; if (bal < 0.3) continue; const sc = cnt[k] / Math.min(1, bal / 0.4); if (sc < bestS) { bestS = sc; bestK = k; } }
+        if (bestK > 0) {
+          const S = []; for (const v of L) { const l = lev[v]; side[v] = l < bestK ? 1 : l > bestK ? 2 : 3; if (l === bestK) S.push(v); }
+          thin(nodes, S);
+          const Sf = S.filter((v) => side[v] === 3); let c1 = 0; for (const v of nodes) if (side[v] === 1) c1++;
+          consider(Sf, c1);
+        }
+      }
+      for (const v of nodes) { side[v] = 0; inSet[v] = -1; }
+      if (!best) { for (const v of nodes) order.push(v); return; }
+      const A = [], B = [], S = [];
+      nodes.forEach((v, i) => { const s = best.sd[i]; (s === 1 ? A : s === 2 ? B : S).push(v); });
+      rec(Int32Array.from(A)); rec(Int32Array.from(B));
       for (const v of S) order.push(v);
     }
-    rec(stack[0].nodes);
+    rec(Int32Array.from({ length: n }, (_, i) => i));
     return order;
   };
 })(FS);
