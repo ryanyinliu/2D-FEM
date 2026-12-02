@@ -250,8 +250,70 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       sk.add(FS.entityFromJSON(d));
     }
     const p = nd.physics;
+    if (o.transient) sk.physics.transient = Object.assign({ on: true, every: 4, T0: o.T0 }, o.transient);
     Object.assign(sk.physics, { solveFlow: p.solveFlow !== false, solveHeat: !!p.solveHeat, h: p.h * L, Tref: o.Tref || o.T0 + 0.5 * (o.dT || 0), showField: p.showField || (p.solveHeat ? "T" : "speed") });
     if (!p.solveHeat) sk.physics.Tref = o.T0;
+    if (o.show) sk.physics.showField = o.show;
+    return sk;
+  };
+
+  /* ---- starter templates ---- */
+  /* channel flow: water enters a 10 mm × 150 mm channel with a flat profile at 1 cm/s (Re = 100) and develops
+     into the parabolic Poiseuille profile within about 6 mm (entrance length ≈ 0.06 Re H); outlet open at 0 Pa */
+  FS.channelFlow = function () {
+    const sk = FS.newSketch({ system: "mm", over: {} }), [b, r, t, l] = FS.rectangle(sk, 0, 0, 0.15, 0.01);
+    l.bc.flow = "inlet"; l.bc.flowVal = [0.01, 0]; r.bc.flow = "pressure"; r.bc.flowVal = [0]; void [b, t];
+    sk.regionDefaults.outer = FS.matCopy(FS.matById("water"));
+    Object.assign(sk.physics, { solveHeat: false, h: 0.001, showField: "speed", Tref: 293.15 });
+    return sk;
+  };
+  /* heated plate: water at 20 °C flows at 2 cm/s (parabolic peak) over a 2 mm aluminium plate that is heated
+     from below with 2000 W/m² (100 W per metre over 50 mm): conjugate heat transfer, a thermal boundary layer
+     grows along the plate; transient warm-up included */
+  FS.heatedPlate = function () {
+    const sk = FS.newSketch({ system: "mm", over: {} }), [bot, right, top, left] = FS.rectangle(sk, 0, -0.002, 0.05, 0.005);
+    sk.add(new FS.Line([0, 0], [0.05, 0]));
+    sk.regions.push({ seed: [0.025, 0.0025], mat: FS.matCopy(FS.matById("water")), q: 0, Tb: 293.15 }, { seed: [0.025, -0.001], mat: FS.matCopy(FS.matById("al")), q: 0, label: "Aluminium plate" });
+    left.bc.flow = "inlet"; left.bc.flowVal = [0.02, 1]; left.bc.heat = "temperature"; left.bc.heatVal = [293.15, 0];
+    right.bc.flow = "pressure"; right.bc.flowVal = [0]; bot.bc.heat = "flux"; bot.bc.heatVal = [2000, 0]; void top;
+    Object.assign(sk.physics, { h: 0.0008, Tref: 298.15, g: 0, showField: "T", transient: { on: true, mode: "thermal", dt: 0.1, tEnd: 10, every: 2, T0: 293.15 } });
+    sk.mesh.wallRefine = 0.4;
+    return sk;
+  };
+
+  /* ---- transient flow showcases ---- */
+  /* Kármán vortex street: olive oil past a 10 mm cylinder in a 41 mm channel at Re = 100 (the DFG 2D-2
+     benchmark geometry). The flow starts from rest; the wake becomes unstable and sheds vortices
+     alternately from each side, about 27 times a second (Strouhal number ≈ 0.3). */
+  FS.vortexStreet = function () {
+    const nd = bench("Cylinder"); nd.entities.find((e) => e.bc.flow === "inlet").bc.flowVal = [1.5, 1];
+    const sk = FS.toSI(nd, { L: 0.1, fluid: "olive", T0: 293.15, show: "p", transient: { mode: "coupled", dt: 0.0025, tEnd: 0.8, every: 4 } });
+    sk.physics.h = 0.005; sk.entities.find((e) => e.kind === "circle").h = 0.001;
+    sk.physics.display = { overlay: "none" };
+    return sk;
+  };
+  /* starting jet: water enters a 60 × 120 mm tank through a 4 mm slot at 5 cm/s peak (Re ≈ 130) and rolls
+     up into a mushroom-shaped vortex pair that travels up the tank; the top is open (0 Pa). */
+  FS.startingJet = function () {
+    const sk = FS.newSketch({ system: "mm", over: {} }), L = (a, b) => sk.add(new FS.Line(a, b));
+    const W = 0.06, H = 0.12, s0 = 0.028, s1 = 0.032;
+    L([0, 0], [s0, 0]); const jet = L([s0, 0], [s1, 0]); L([s1, 0], [W, 0]); L([W, 0], [W, H]); const top = L([W, H], [0, H]); L([0, H], [0, 0]);
+    jet.bc.flow = "inlet"; jet.bc.flowVal = [0.05, 1]; top.bc.flow = "pressure"; top.bc.flowVal = [0];
+    sk.regionDefaults.outer = FS.matCopy(FS.matById("water"));
+    Object.assign(sk.physics, { display: { overlay: "lines" }, solveHeat: false, h: 0.004, showField: "speed", transient: { on: true, mode: "coupled", dt: 0.025, tEnd: 3, every: 3 } });
+    sk.mesh.zones.push({ type: "rect", a: [0.018, 0], b: [0.042, 0.085], h: 0.002 });
+    return sk;
+  };
+  /* rising thermal plume: a 4 mm wire dissipating 600 W/m² (7.5 W per metre) near the floor of an
+     80 × 100 mm box of 20 °C air; the warm air rises as a plume with a mushroom cap that spreads
+     under the lid (natural convection, from rest). */
+  FS.risingPlume = function () {
+    const sk = FS.newSketch({ system: "mm", over: {} }), [b, r, t, l] = FS.rectangle(sk, 0, 0, 0.08, 0.1);
+    const wire = sk.add(new FS.Circle([0.04, 0.015], 0.002)); wire.bc.heat = "flux"; wire.bc.heatVal = [600, 0];
+    t.bc.heat = "convection"; t.bc.heatVal = [10, 293.15]; void [b, r, l];
+    sk.regions.push({ seed: [0.01, 0.05], mat: FS.matCopy(FS.matById("air")), q: 0, Tb: 293.15 }, { seed: [0.04, 0.015], mat: FS.matCopy(FS.matById("void")), q: 0 });
+    Object.assign(sk.physics, { display: { overlay: "lines" }, solveHeat: true, h: 0.006, Tref: 293.15, showField: "T", transient: { on: true, mode: "coupled", dt: 0.03, tEnd: 3.6, every: 3, T0: 293.15 } });
+    sk.mesh.zones.push({ type: "rect", a: [0.029, 0], b: [0.051, 0.1], h: 0.0025 });
     return sk;
   };
   const C = 273.15;
@@ -268,24 +330,49 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       make() { return FS.chipCooling(); }
     },
     {
+      name: "Template: channel flow (water)",
+      about: "A 10 mm water channel: 1 cm/s flat inflow develops into the parabolic Poiseuille profile. A clean start for your own flow cases.",
+      make() { return FS.channelFlow(); }
+    },
+    {
+      name: "Template: heated plate (water over aluminium)",
+      about: "Water at 20 °C over an aluminium plate heated with 2000 W/m² from below: conjugate heat transfer and a growing thermal boundary layer; steady state and warm-up.",
+      make() { return FS.heatedPlate(); }
+    },
+    {
+      name: "Kármán vortex street (transient, Re 100)",
+      about: "Olive oil past a 10 mm cylinder at 0.89 m/s mean: from rest the wake starts shedding vortices from alternate sides, about 27 per second. Shown as pressure; press Play.",
+      make() { return FS.vortexStreet(); }
+    },
+    {
+      name: "Starting jet in a water tank (transient)",
+      about: "Water enters through a 4 mm slot at 5 cm/s and rolls up into a mushroom-shaped vortex pair that rises through the tank. Shown as speed; press Play.",
+      make() { return FS.startingJet(); }
+    },
+    {
+      name: "Rising thermal plume (transient)",
+      about: "A hot wire (600 W/m², 7.5 W per metre) near the floor of a box of 20 °C air starts a plume with a mushroom cap that spreads under the lid. Shown as temperature; press Play.",
+      make() { return FS.risingPlume(); }
+    },
+    {
       name: "Electronics cooling duct (air, 5 mm)",
       about: "20 °C air at 0.35 m/s mean (Re 100) cools a chip (500 W/m²), two capacitors (300 W/m²) and a finned heat sink (200 W/m²) through a curved 5 mm duct; outlet open at 0 Pa.",
-      make() { return FS.toSI(FS.coolingDuct().sk, { L: 0.005, fluid: "air", T0: 20 + C, dT: 50, flux: { 0.8: 500, 0.6: 300, 1: 200 } }); }
+      make() { return FS.toSI(FS.coolingDuct().sk, { L: 0.005, fluid: "air", T0: 20 + C, dT: 50, flux: { 0.8: 500, 0.6: 300, 1: 200 }, transient: { mode: "thermal", dt: 0.005, tEnd: 0.3, every: 2 } }); }
     },
     {
       name: "Heat-sink duct (air, 5 mm)",
       about: "20 °C air at 0.35 m/s mean (Re 100) rises past a 45 °C resistor and a five-fin heat sink taking 200 W/m² through its walls; outlet open at 0 Pa.",
-      make() { return FS.toSI(FS.heatSink().sk, { L: 0.005, fluid: "air", T0: 20 + C, dT: 50, flux: { 1: 200 } }); }
+      make() { return FS.toSI(FS.heatSink().sk, { L: 0.005, fluid: "air", T0: 20 + C, dT: 50, flux: { 1: 200 }, transient: { mode: "thermal", dt: 0.005, tEnd: 0.3, every: 2 } }); }
     },
     {
       name: "Lid-driven cavity (glycerin, Re 100)",
       about: "A lid sliding at 0.63 m/s over a 100 mm square cavity of glycerin at 20 °C (Re 100).",
-      make() { return FS.toSI(bench("Lid"), { L: 0.1, fluid: "glycerin", T0: 20 + C }); }
+      make() { return FS.toSI(bench("Lid"), { L: 0.1, fluid: "glycerin", T0: 20 + C, show: "speed", transient: { mode: "coupled", dt: 0.02, tEnd: 2, every: 2 } }); }
     },
     {
       name: "Heated cavity (air, Ra ≈ 1e5)",
       about: "A 50 mm square air cavity, left wall 26 °C, right wall 18 °C, top and bottom insulated: natural convection, Ra ≈ 1e5.",
-      make() { return FS.toSI(bench("Heated cavity"), { L: 0.05, fluid: "air", T0: 18 + C, dT: 8 }); }
+      make() { return FS.toSI(bench("Heated cavity"), { L: 0.05, fluid: "air", T0: 18 + C, dT: 8, transient: { mode: "coupled", dt: 0.25, tEnd: 40, every: 4, T0: 22 + C } }); }
     },
     {
       name: "Cylinder in channel (olive oil, Re 20)",
@@ -295,17 +382,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     {
       name: "Heated cylinder in cross-flow (air, 3 mm wire)",
       about: "A 3 mm wire dissipating 700 W/m² (6.6 W per metre) in 20 °C air at 0.17 m/s (Re 30), with gravity: it settles near 60 °C.",
-      make() { return FS.toSI(bench("Heated cylinder"), { L: 0.01, fluid: "air", T0: 20 + C, dT: 40, flux: { 1: 700 } }); }
+      make() { return FS.toSI(bench("Heated cylinder"), { L: 0.01, fluid: "air", T0: 20 + C, dT: 40, flux: { 1: 700 }, transient: { mode: "thermal", dt: 0.05, tEnd: 6, every: 3 } }); }
     },
     {
       name: "Backward-facing step (water)",
       about: "Water at 20 °C enters a 5 mm channel at 15 mm/s peak, separates over a 5 mm step and leaves through an opening at 0 Pa.",
-      make() { return FS.toSI(bench("Backward"), { L: 0.01, fluid: "water", T0: 20 + C }); }
+      make() { return FS.toSI(bench("Backward"), { L: 0.01, fluid: "water", T0: 20 + C, show: "speed", transient: { mode: "coupled", dt: 0.05, tEnd: 4, every: 2 } }); }
     },
     {
       name: "Rounded enclosure, convective arc (air)",
       about: "Air in a 30 mm tall enclosure heated by a 45 °C wall; the rounded end loses heat to 20 °C surroundings (h = 10 W/(m²·K)).",
-      make() { return FS.toSI(bench("Rounded"), { L: 0.05, fluid: "air", T0: 20 + C, dT: 25, conv: [10, 20 + C] }); }
+      make() { return FS.toSI(bench("Rounded"), { L: 0.05, fluid: "air", T0: 20 + C, dT: 25, conv: [10, 20 + C], transient: { mode: "coupled", dt: 0.25, tEnd: 40, every: 4 } }); }
     },
   ];
 })(FS);

@@ -163,6 +163,71 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const P = []; for (let i = 0; i < n; i++) { const a = (rot || 0) + TAU * i / n + Math.PI / 2; P.push([c[0] + R * Math.cos(a), c[1] + R * Math.sin(a)]); }
     return P.map((p, i) => sk.add(new FS.Line(p, P[(i + 1) % n])));
   };
+  /* ---- extend, split, move / copy / rotate / scale ---- */
+  // nearest entity to (x, y) within maxDist (construction included)
+  function nearestEntity(sk, x, y, maxDist, kinds) {
+    let best = null, bd = maxDist;
+    for (const e of sk.entities) { if (kinds && !kinds.includes(e.kind)) continue; const q = e.project([x, y]).pt, d = Math.hypot(q[0] - x, q[1] - y); if (d < bd) { bd = d; best = e; } }
+    return best;
+  }
+  // first crossing (smallest t > 0) of the ray p + t·u with the other entities
+  function rayHit(sk, skip, p, u) {
+    let best = Infinity; const eps = 1e-9 * sk.scale();
+    for (const e of sk.entities) {
+      if (e === skip) continue;
+      if (e.kind === "line") {
+        const d = [e.p1[0] - e.p0[0], e.p1[1] - e.p0[1]], den = u[0] * d[1] - u[1] * d[0];
+        if (Math.abs(den) < 1e-15) continue;
+        const w = [e.p0[0] - p[0], e.p0[1] - p[1]], t = (w[0] * d[1] - w[1] * d[0]) / den, s = (w[0] * u[1] - w[1] * u[0]) / den;
+        if (t > eps && s >= -1e-9 && s <= 1 + 1e-9) best = Math.min(best, t);
+      } else {
+        const w = [p[0] - e.c[0], p[1] - e.c[1]], b = w[0] * u[0] + w[1] * u[1], c = w[0] * w[0] + w[1] * w[1] - e.r * e.r, D = b * b - c;
+        if (D < 0) continue;
+        for (const t of [-b - Math.sqrt(D), -b + Math.sqrt(D)]) {
+          if (!(t > eps)) continue;
+          const q = [p[0] + t * u[0], p[1] + t * u[1]];
+          if (e.kind === "arc") { const pr = e.project(q); if (Math.hypot(pr.pt[0] - q[0], pr.pt[1] - q[1]) > 1e-7 * sk.scale()) continue; }
+          best = Math.min(best, t);
+        }
+      }
+    }
+    return best;
+  }
+  /* Extend: lengthen the line nearest (x, y), at its end closest to the tap, up to the first entity it meets */
+  FS.extendAt = function (sk, x, y, maxDist) {
+    const e = nearestEntity(sk, x, y, maxDist, ["line"]); if (!e) return null;
+    const end = Math.hypot(x - e.p1[0], y - e.p1[1]) < Math.hypot(x - e.p0[0], y - e.p0[1]) ? "p1" : "p0";
+    const p = e[end], q = end === "p1" ? e.p0 : e.p1, L = Math.hypot(p[0] - q[0], p[1] - q[1]), u = [(p[0] - q[0]) / L, (p[1] - q[1]) / L];
+    const t = rayHit(sk, e, p, u);
+    if (!isFinite(t)) throw new Error("Nothing to extend to in that direction");
+    e[end] = [p[0] + t * u[0], p[1] + t * u[1]]; sk._reg = null;
+    return { e, end, by: t };
+  };
+  /* Split: cut the entity nearest (x, y) into two at that point (a circle into two arcs, at the point and opposite) */
+  FS.splitAt = function (sk, x, y, maxDist) {
+    const e = nearestEntity(sk, x, y, maxDist); if (!e) return null;
+    const t = e.project([x, y]).t, idx = sk.entities.indexOf(e);
+    if (e.kind !== "circle" && (t < 1e-6 || t > 1 - 1e-6)) throw new Error("Tap away from the ends of the edge");
+    const parts = e.kind === "circle" ? [FS.subEntity(e, t, t + 0.5), FS.subEntity(e, t + 0.5, t + 1)] : [FS.subEntity(e, 0, t), FS.subEntity(e, t, 1)];
+    sk.remove(e); for (const n of parts) sk.add(n);
+    sk.entities = sk.entities.filter((z) => !parts.includes(z)); sk.entities.splice(Math.max(0, idx), 0, ...parts); sk._reg = null;
+    return parts;
+  };
+  /* Move (dx, dy), rotate (angle about c) or scale (factor about c) entities in place; copies=n makes n moved copies instead */
+  FS.transformEntities = function (sk, ents, kind, prm) {
+    const c = prm.c || [0, 0], a = (prm.angle || 0), k = prm.factor || 1;
+    const fOf = (i) => kind === "move" || kind === "copy" ? (p) => [p[0] + i * prm.dx, p[1] + i * prm.dy]
+      : kind === "rotate" ? (p) => { const ca = Math.cos(a * i), sa = Math.sin(a * i), X = p[0] - c[0], Y = p[1] - c[1]; return [c[0] + ca * X - sa * Y, c[1] + sa * X + ca * Y]; }
+      : (p) => [c[0] + Math.pow(k, i) * (p[0] - c[0]), c[1] + Math.pow(k, i) * (p[1] - c[1])];
+    if (kind === "copy") { const out = []; for (let i = 1; i <= Math.max(1, prm.n || 1); i++) for (const e of ents) out.push(sk.add(transformed(e, fOf(i), false))); sk._reg = null; return out; }
+    const f = fOf(1);
+    for (const e of ents) {
+      if (e.kind === "line") { e.p0 = f(e.p0); e.p1 = f(e.p1); }
+      else { e.c = f(e.c); if (kind === "scale") e.r *= k; if (e.kind === "arc" && kind === "rotate") e.a0 += a; }
+    }
+    sk._reg = null; return ents;
+  };
+
   FS.polylineShape = function (sk, P) { return P.map((p, i) => sk.add(new FS.Line(p, P[(i + 1) % P.length]))); };
   /* slot (stadium): straight length L between the two end-arc centres, width w, rotated by ang */
   FS.slotShape = function (sk, c, L, w, ang) {

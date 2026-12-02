@@ -1,0 +1,200 @@
+/* vibrant.js - real-time interactive flow for "super vibrant mode".
+   A fast grid solver (stable fluids: semi-Lagrangian advection, pressure projection by Jacobi iterations,
+   Boussinesq buoyancy, vorticity confinement) on the model's own geometry: fluid areas flow, solid areas
+   conduct heat, empty areas are walls. Inlets push fluid in, open edges let it out, heated edges and heat
+   sources warm it. Touch adds heat, cold, suction (negative pressure), push (positive pressure) or stirs.
+   It is for exploring and showing flow; quantitative results come from the finite-element solver. */
+var FS = (typeof FS !== "undefined") ? FS : {};
+(function (FS) {
+  "use strict";
+  const FLUID = 1, SOLID = 2, WALL = 0;
+  class VibrantSim {
+    constructor(sk, opt) {
+      opt = opt || {};
+      this.sk = sk; this.opt = opt;
+      const [lo, hi] = sk.bbox(), w = Math.max(hi[0] - lo[0], 1e-9), h = Math.max(hi[1] - lo[1], 1e-9), N = Math.max(32, Math.min(320, opt.res || 140));
+      // at least ~24 cells across the narrow side (channels), at most ~60 000 cells in all
+      let dx = Math.min(Math.max(w, h) / N, Math.min(w, h) / 24);
+      if ((w / dx) * (h / dx) > 60000) dx = Math.sqrt(w * h / 60000);
+      this.NX = Math.max(8, Math.round(w / dx) + 2); this.NY = Math.max(8, Math.round(h / dx) + 2);
+      this.dx = dx; this.x0 = lo[0] - dx; this.y0 = lo[1] - dx;
+      const n = this.NX * this.NY;
+      this.kind = new Uint8Array(n); this.u = new Float32Array(n); this.v = new Float32Array(n); this.u2 = new Float32Array(n); this.v2 = new Float32Array(n);
+      this.T = new Float32Array(n); this.T2 = new Float32Array(n); this.p = new Float32Array(n); this.div = new Float32Array(n); this.src = new Float32Array(n);
+      this.pFix = new Float32Array(n).fill(NaN);          // open edges: fixed pressure
+      this.uIn = new Float32Array(n); this.vIn = new Float32Array(n); this.inl = new Uint8Array(n);
+      this.Tfix = new Float32Array(n).fill(NaN); this.Tadd = new Float32Array(n); this.Trel = new Float32Array(n); this.Tinf = new Float32Array(n);
+      this.time = 0; this.touches = new Map();
+      this.classify(); this.boundaries();
+    }
+    idx(i, j) { return j * this.NX + i; }
+    cellXY(i, j) { return [this.x0 + (i + 0.5) * this.dx, this.y0 + (j + 0.5) * this.dx]; }
+    classify() {
+      let R = null; try { R = FS.regions(this.sk); } catch (e) { R = null; }
+      this.R = R;
+      const ph = this.sk.physics, Tamb = this.Tamb = +(ph.transient && ph.transient.T0) || +ph.Tref || 293.15;
+      // temperature scale: the largest difference the model's own conditions produce (at least 10 K)
+      let dT = 10;
+      for (const e of this.sk.entities) if (e.bc.heat === "temperature") dT = Math.max(dT, Math.abs(+e.bc.heatVal[0] - Tamb));
+      this.dTref = dT;
+      for (let j = 0; j < this.NY; j++) for (let i = 0; i < this.NX; i++) {
+        const [x, y] = this.cellXY(i, j), k = this.idx(i, j);
+        let fi = R ? R.face(x, y) : -1;
+        if (fi < 0) { this.kind[k] = WALL; continue; }
+        const f = R.faces[fi];
+        this.kind[k] = f.kind === "fluid" ? FLUID : f.kind === "solid" ? SOLID : WALL;
+        if (f.q && this.kind[k] !== WALL) this.Tadd[k] = Math.sign(+f.q) * 0.35;           // heat sources: steady warming
+      }
+    }
+    // cells next to an edge (within 1.6 cells), with the inward normal of the edge
+    near(e, cb) {
+      const L = e.length(), n = Math.max(2, Math.ceil(L / (this.dx * 0.5)));
+      const seen = new Set();
+      for (let s = 0; s <= n; s++) {
+        const t = s / n, p = e.point(t), q = e.point(Math.min(1, t + 1e-3)), d = [q[0] - p[0], q[1] - p[1]], dl = Math.hypot(d[0], d[1]) || 1;
+        let nx = -d[1] / dl, ny = d[0] / dl;                      // left normal; flipped below to point into the fluid
+        for (let r = 0.3; r <= 1.6; r += 0.65) for (const sg of [1, -1]) {
+          const x = p[0] + sg * nx * r * this.dx, y = p[1] + sg * ny * r * this.dx;
+          const i = Math.floor((x - this.x0) / this.dx), j = Math.floor((y - this.y0) / this.dx);
+          if (i < 0 || j < 0 || i >= this.NX || j >= this.NY) continue;
+          const k = this.idx(i, j); if (this.kind[k] === WALL || seen.has(k)) continue;
+          seen.add(k); cb(k, sg * nx, sg * ny);
+        }
+      }
+    }
+    boundaries() {
+      const U = this.opt.flowSpeed == null ? 1 : this.opt.flowSpeed;
+      const vis = 0.22 * Math.max(this.NX, this.NY) * U;         // inlet speed shown: cells per second, scaled to the screen
+      for (const e of this.sk.entities) {
+        if (e.construction) continue;
+        const b = e.bc, f = b.flow, val = +(b.flowVal || [0])[0];
+        if (this.opt.inflow !== false && (f === "inlet" || f === "flowrate")) this.near(e, (k, nx, ny) => { if (this.kind[k] !== FLUID) return; this.inl[k] = 1; this.uIn[k] = nx * vis; this.vIn[k] = ny * vis; });
+        if (f === "outlet" || f === "pressure") this.near(e, (k) => { if (this.kind[k] === FLUID) this.pFix[k] = this.opt.inflow !== false && f === "pressure" ? Math.sign(val) * 0.6 * vis * this.dx : 0; });
+        if (f === "moving") { const U2 = Math.hypot(+b.flowVal[0], +b.flowVal[1]) || 1; this.near(e, (k) => { if (this.kind[k] !== FLUID) return; this.inl[k] = 1; this.uIn[k] = (+b.flowVal[0] / U2) * vis * 0.8; this.vIn[k] = (+b.flowVal[1] / U2) * vis * 0.8; }); }
+        const hb = b.heat;
+        if (hb === "temperature") { const th = (+b.heatVal[0] - this.Tamb) / this.dTref; this.near(e, (k) => { this.Tfix[k] = th; }); }
+        else if (hb === "flux" && +b.heatVal[0]) this.near(e, (k) => { this.Tadd[k] += Math.sign(+b.heatVal[0]) * 1.2; });
+        else if (hb === "convection" || hb === "convrad") { const th = (+b.heatVal[1] - this.Tamb) / this.dTref; this.near(e, (k) => { this.Trel[k] = 0.6; this.Tinf[k] = th; }); }
+      }
+      // inflow arrives at the ambient temperature unless a temperature is set on the inlet
+      for (let k = 0; k < this.inl.length; k++) if (this.inl[k] && isNaN(this.Tfix[k])) this.Tfix[k] = 0;
+    }
+    /* touches: id -> { x, y (world), vx, vy (world per s), tool, strength, radius (world) } */
+    setTouch(id, t) { if (t) this.touches.set(id, t); else this.touches.delete(id); }
+    sample(a, x, y) {              // bilinear sample at grid coordinates (cell centres at integers)
+      const NX = this.NX, NY = this.NY;
+      x = Math.max(0, Math.min(NX - 1.001, x)); y = Math.max(0, Math.min(NY - 1.001, y));
+      const i = x | 0, j = y | 0, fx = x - i, fy = y - j, k = j * NX + i;
+      return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + NX] * (1 - fx) + a[k + NX + 1] * fx) * fy;
+    }
+    step(dt) {
+      const NX = this.NX, NY = this.NY, K = this.kind, u = this.u, v = this.v, T = this.T, o = this.opt;
+      const g = o.gravity === false ? 0 : (o.buoyancy == null ? 1 : o.buoyancy) * 0.9 * Math.max(NX, NY);
+      const gd = this.sk.physics.gdir || [0, -1];
+      this.src.fill(0);
+      // touches
+      for (const t of this.touches.values()) {
+        const ci = (t.x - this.x0) / this.dx - 0.5, cj = (t.y - this.y0) / this.dx - 0.5, r = Math.max(1, t.radius / this.dx), r2 = r * r, S = t.strength || 1;
+        const i0 = Math.max(1, Math.floor(ci - 2 * r)), i1 = Math.min(NX - 2, Math.ceil(ci + 2 * r)), j0 = Math.max(1, Math.floor(cj - 2 * r)), j1 = Math.min(NY - 2, Math.ceil(cj + 2 * r));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const k = j * NX + i; if (K[k] === WALL) continue;
+          const d2 = (i - ci) * (i - ci) + (j - cj) * (j - cj), wgt = Math.exp(-d2 / r2); if (wgt < 0.02) continue;
+          if (t.tool === "heat") T[k] += 6 * S * wgt * dt;
+          else if (t.tool === "cold") T[k] -= 6 * S * wgt * dt;
+          else if (K[k] === FLUID) {
+            if (t.tool === "suction") this.src[k] -= 6 * S * wgt;
+            else if (t.tool === "push") this.src[k] += 6 * S * wgt;
+            else if (t.tool === "stir") { u[k] += (t.vx / this.dx - u[k]) * Math.min(1, 6 * dt * S) * wgt; v[k] += (t.vy / this.dx - v[k]) * Math.min(1, 6 * dt * S) * wgt; }
+          }
+        }
+      }
+      // buoyancy, inflow
+      for (let k = 0; k < K.length; k++) {
+        if (K[k] !== FLUID) { u[k] = 0; v[k] = 0; continue; }
+        if (g) { u[k] -= gd[0] * g * T[k] * dt; v[k] -= gd[1] * g * T[k] * dt; }
+        if (this.inl[k]) { u[k] = this.uIn[k]; v[k] = this.vIn[k]; }
+      }
+      // advect velocity (semi-Lagrangian, grid units)
+      const u2 = this.u2, v2 = this.v2;
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+        const k = j * NX + i; if (K[k] !== FLUID) { u2[k] = 0; v2[k] = 0; continue; }
+        const x = i - dt * u[k], y = j - dt * v[k];
+        u2[k] = this.sample(u, x, y); v2[k] = this.sample(v, x, y);
+      }
+      // vorticity confinement keeps the swirls lively
+      const eps = (o.swirl == null ? 1 : o.swirl) * 2.2;
+      if (eps > 0) {
+        const w = this.p;                                   // reuse as scratch for |ω|
+        for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) { const k = j * NX + i; w[k] = K[k] === FLUID ? 0.5 * ((v2[k + 1] - v2[k - 1]) - (u2[k + NX] - u2[k - NX])) : 0; }
+        for (let j = 2; j < NY - 2; j++) for (let i = 2; i < NX - 2; i++) {
+          const k = j * NX + i; if (K[k] !== FLUID) continue;
+          const gx = 0.5 * (Math.abs(w[k + 1]) - Math.abs(w[k - 1])), gy = 0.5 * (Math.abs(w[k + NX]) - Math.abs(w[k - NX])), L = Math.hypot(gx, gy) + 1e-6;
+          u2[k] += eps * dt * (gy / L) * w[k]; v2[k] -= eps * dt * (gx / L) * w[k];
+        }
+      }
+      u.set(u2); v.set(v2);
+      for (let k = 0; k < K.length; k++) if (this.inl[k]) { u[k] = this.uIn[k]; v[k] = this.vIn[k]; }
+      // pressure projection: ∇²p = ∇·u − source, walls Neumann, open edges fixed
+      const p = this.p, div = this.div, pf = this.pFix;
+      for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+        const k = j * NX + i;
+        div[k] = K[k] === FLUID ? 0.5 * (u[k + 1] - u[k - 1] + v[k + NX] - v[k - NX]) - this.src[k] : 0;     // the result has ∇·u = source
+      }
+      p.fill(0);
+      const it = o.iterations || 34;
+      for (let n = 0; n < it; n++) {
+        for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+          const k = j * NX + i; if (K[k] !== FLUID) continue;
+          if (!isNaN(pf[k])) { p[k] = pf[k]; continue; }
+          let s = 0, c = 0;
+          const nb = [k - 1, k + 1, k - NX, k + NX];
+          for (let q = 0; q < 4; q++) { const m = nb[q]; if (K[m] === FLUID) { s += p[m]; c++; } }
+          p[k] = c ? (s - div[k]) / c : 0;
+        }
+      }
+      for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+        const k = j * NX + i; if (K[k] !== FLUID || this.inl[k]) continue;
+        const pl = K[k - 1] === FLUID ? p[k - 1] : p[k], pr = K[k + 1] === FLUID ? p[k + 1] : p[k], pd = K[k - NX] === FLUID ? p[k - NX] : p[k], pu = K[k + NX] === FLUID ? p[k + NX] : p[k];
+        u[k] -= 0.5 * (pr - pl); v[k] -= 0.5 * (pu - pd);
+      }
+      // temperature: advect in the fluid, diffuse everywhere that is not a wall, boundary heating
+      const T2 = this.T2, kap = (o.diffusion == null ? 1 : o.diffusion) * 0.9;
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+        const k = j * NX + i;
+        if (K[k] === WALL) { T2[k] = 0; continue; }
+        T2[k] = K[k] === FLUID ? this.sample(T, i - dt * u[k], j - dt * v[k]) : T[k];
+      }
+      for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+        const k = j * NX + i; if (K[k] === WALL) { T[k] = 0; continue; }
+        let s = 0, c = 0; const nb = [k - 1, k + 1, k - NX, k + NX];
+        for (let q = 0; q < 4; q++) { const m = nb[q]; if (K[m] !== WALL) { s += T2[m] - T2[k]; c++; } }
+        let t = T2[k] + Math.min(0.24, kap * dt) * s + this.Tadd[k] * dt;
+        if (this.Trel[k]) t += (this.Tinf[k] - t) * Math.min(1, this.Trel[k] * dt);
+        if (!isNaN(this.Tfix[k])) t = this.Tfix[k];
+        T[k] = t > 6 ? 6 : t < -6 ? -6 : t;
+      }
+      this.time += dt;
+    }
+    /* a field for display, as values per cell (NaN for walls) */
+    field(name, out) {
+      const K = this.kind, NX = this.NX, NY = this.NY, u = this.u, v = this.v;
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+        const k = j * NX + i;
+        if (K[k] === WALL) { out[k] = NaN; continue; }
+        if (name === "T") out[k] = this.T[k];
+        else if (name === "speed") out[k] = K[k] === FLUID ? Math.hypot(u[k], v[k]) : 0;
+        else if (name === "p") out[k] = K[k] === FLUID ? this.p[k] : 0;
+        else out[k] = K[k] === FLUID && i > 0 && j > 0 && i < NX - 1 && j < NY - 1 ? 0.5 * ((v[k + 1] - v[k - 1]) - (u[k + NX] - u[k - NX])) : 0;
+      }
+      return out;
+    }
+  }
+  FS.VibrantSim = VibrantSim;
+  // vivid colour maps for the vibrant mode: diverging "fire & ice" (cold cyan · dark · hot yellow-white) and others
+  FS.VIBRANT_MAPS = {
+    fireice: [[220, 255, 255], [0, 229, 255], [41, 98, 255], [26, 20, 92], [8, 8, 22], [96, 10, 40], [255, 61, 0], [255, 196, 0], [255, 255, 220]],
+    aurora: [[6, 6, 18], [20, 40, 120], [0, 160, 200], [0, 230, 160], [160, 255, 80], [255, 255, 200]],
+    neon: [[10, 2, 30], [90, 0, 180], [200, 0, 220], [255, 40, 140], [255, 140, 40], [255, 240, 80], [240, 255, 255]],
+    lava: [[4, 2, 4], [60, 0, 20], [170, 20, 10], [255, 90, 0], [255, 200, 40], [255, 255, 230]],
+  };
+})(FS);

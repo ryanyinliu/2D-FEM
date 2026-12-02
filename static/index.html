@@ -17,6 +17,17 @@
     <div id="title">FluidSim <span>2D</span></div>
     <button class="iconbtn" id="btnUndo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button class="iconbtn" id="btnRedo" aria-label="Redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <button class="iconbtn gearbtn" id="btnSettings" aria-label="Settings" title="Settings"><svg viewBox="0 0 120 120" aria-hidden="true">
+      <defs>
+        <linearGradient id="gearG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b939b"/><stop offset="1" stop-color="#5f6b78"/></linearGradient>
+        <linearGradient id="ringG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfd2d5"/><stop offset="1" stop-color="#fbfbfb"/></linearGradient>
+        <linearGradient id="dotG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1266ad"/><stop offset="1" stop-color="#174f88"/></linearGradient>
+        <mask id="gearM"><rect width="120" height="120" fill="#fff"/>
+          <g fill="#000"><circle cx="60" cy="4" r="15"/><circle cx="108.5" cy="32" r="15"/><circle cx="108.5" cy="88" r="15"/><circle cx="60" cy="116" r="15"/><circle cx="11.5" cy="88" r="15"/><circle cx="11.5" cy="32" r="15"/></g></mask>
+      </defs>
+      <circle cx="60" cy="60" r="50" fill="url(#gearG)" mask="url(#gearM)"/>
+      <circle cx="60" cy="60" r="26" fill="url(#ringG)"/><circle cx="60" cy="60" r="17.5" fill="url(#dotG)"/>
+    </svg></button>
     <button class="iconbtn" id="btnHelp" aria-label="Help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 4"/><circle cx="12" cy="17.6" r=".6" fill="currentColor"/></svg></button>
   </header>
   <nav id="tabs">
@@ -32,6 +43,8 @@
     <div id="coord" class="pill hidden"></div>
     <div id="hint" class="hint"></div>
     <button id="selPill" class="selpill hidden" aria-label="Show the selected edges"></button>
+    <nav id="rail" class="rail hidden" aria-label="Sketch tools"></nav>
+    <div id="flyout" class="flyout hidden" role="menu"></div>
     <button id="btnFit" class="fab" aria-label="Fit view" title="Fit view (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <div id="chainbar" class="chips floating hidden">
       <button id="btnChainClose" class="chip">Close shape</button>
@@ -57,13 +70,26 @@
   <div id="sheetBody"></div>
 </section>
 
+<!-- super vibrant mode: full screen, no annotations; exits: swipe up from the bottom edge → Exit, Esc, Back -->
+<div id="vib" class="hidden" aria-label="Super vibrant mode">
+  <canvas id="vibcv"></canvas>
+  <div id="vibhint">Swipe up from the bottom edge for the menu · Esc or Back exits</div>
+  <div id="vibedge" aria-hidden="true"></div>
+  <div id="vibpanel" class="hidden" role="dialog" aria-label="Vibrant mode menu">
+    <div class="vgrab"></div>
+    <div class="vrow" id="vtools"></div>
+    <div class="vrow" id="vfields"></div>
+    <div class="vrow vbtns"><button id="vPause" class="vb">Pause</button><button id="vReset" class="vb">Reset</button><button id="vExit" class="vb vexit">Exit</button></div>
+  </div>
+</div>
 <div id="busy" class="hidden">
   <div class="busycard">
     <div class="spinner"></div>
     <div id="busyTitle">Solving…</div>
     <div id="busyEta" class="hidden"><div class="pbar"><i id="busyBar"></i></div><div id="busyEtaText"></div></div>
+    <canvas id="busyRes" class="hidden" width="320" height="90" aria-label="Residual history"></canvas>
     <pre id="busyLog"></pre>
-    <button id="btnCancel" class="btn">Cancel</button>
+    <div class="btnrow busybtns"><button id="btnPause" class="btn hidden">Pause</button><button id="btnStopKeep" class="btn hidden">Stop &amp; keep</button><button id="btnCancel" class="btn">Cancel</button></div>
   </div>
 </div>
 
@@ -79,9 +105,13 @@
 <script src="js/sparse.js"></script>
 <script src="js/fem.js"></script>
 <script src="remote.js"></script>
+<script src="js/compressible.js"></script>
 <script src="js/examples.js"></script>
+<script src="js/mechanisms.js"></script>
 <script src="js/render.js"></script>
 <script src="js/labels.js"></script>
+<script src="js/checks.js"></script>
+<script src="js/vibrant.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,139 @@
+/* checks.js - pre-solve checks: problems that would make a run fail or give nonsense, found before it starts.
+   FS.preflight(sk, mesh?) returns [{ level: "error" | "warn" | "info", msg, ents?: [ids] }]. Errors block the
+   run (the solve would fail or the answer is undefined); warnings let you run anyway. */
+var FS = (typeof FS !== "undefined") ? FS : {};
+(function (FS) {
+  "use strict";
+  FS.preflight = function (sk, mesh) {
+    if (FS.ensureModel) FS.ensureModel(sk);                         // legacy / bare sketches: units and materials as the app sets them
+    const out = [], add = (level, msg, ents) => out.push({ level, msg, ents: ents || [] }), ph = sk.physics, U = FS.U;
+    const fmt = (v, q) => (U && U.fmt ? U.fmt(v, q, 3) : String(+v.toPrecision(3)));
+    let R = null; try { R = FS.regions(sk); } catch (e) { add("error", "The sketch cannot be split into areas: " + e.message); return out; }
+    const live = R.faces.filter((f) => f.kind !== "void");
+    if (!live.length) { add("error", "There is no closed area to simulate: draw a closed shape (or close the open ends marked with red circles)."); return out; }
+    if (R.dangling.length) add("warn", `${R.dangling.length} line piece(s) do not close an area and are ignored (red circles mark open ends).`);
+    const nd = sk.units && sk.units.system === "nd";
+    const ents = sk.entities.filter((e) => !e.construction);
+    const fluids = live.filter((f) => f.kind === "fluid"), flowOn = ph.solveFlow !== false && fluids.length > 0, heatOn = !!ph.solveHeat;
+    if (!flowOn && !heatOn) add("error", "Neither flow nor heat is switched on (Physics).");
+    const tr = ph.transient && ph.transient.on ? ph.transient : null;
+    if (ph.comp && ph.comp.on) {                                         // compressible gas: its own checks
+      const c = ph.comp, ins = ents.filter((e) => e.bc.flow === "inlet"), outs = ents.filter((e) => e.bc.flow === "outlet" || e.bc.flow === "pressure");
+      if (!fluids.length) add("error", "The compressible solver needs a gas area (a fluid area).");
+      if (!(+c.M >= 0)) add("error", "Free-stream Mach number must be ≥ 0.");
+      if (!(+c.p > 0) || !(+c.T > 0)) add("error", "Free-stream pressure and temperature must be > 0.");
+      if (+c.M > 0 && !ins.length) add("error", "Set at least one edge to Inlet: it carries the free stream into the model.");
+      if (+c.M > 0 && !outs.length && !ins.some((e) => true)) add("warn", "No outlet: the flow has nowhere to leave.");
+      if (+c.M > 0 && +c.M < 0.3) add("warn", `Mach ${c.M} is nearly incompressible: the incompressible model is faster and more accurate here.`);
+      if (+c.M > 8) add("warn", `Mach ${c.M}: real air dissociates above about Mach 8; this ideal-gas model overestimates the temperature.`);
+      if (c.viscous) { const [lo, hi] = sk.bbox(), L = Math.max(hi[0] - lo[0], hi[1] - lo[1]), a = Math.sqrt(1.4 * 287.05 * c.T), rho = c.p / (287.05 * c.T), Re = rho * c.M * a * L / FS.sutherland(c.T); if (Re > 5e5) add("warn", `Reynolds number ≈ ${Re.toExponential(1)}: the boundary layers are far thinner than the mesh can resolve (and real ones turbulent). Use inviscid (Euler) for the shock pattern, or a smaller model.`); }
+      if (mesh && mesh.nt > 60000) add("warn", `The mesh has ${mesh.nt.toLocaleString()} cells: the explicit compressible solver will take long on a phone.`);
+      return out;
+    }
+    // materials
+    for (const f of live) {
+      const p = FS.matProps(f.mat, ph.Tref, ph.pref);
+      if (!(p.k > 0) || !(p.rho > 0) || !(p.cp > 0) || (f.kind === "fluid" && !(p.mu > 0))) add("error", `Area “${f.mat.name}”: a material property is missing or not positive (ρ, c_p, k${f.kind === "fluid" ? ", μ" : ""}).`);
+    }
+    // flow: something must drive it, and mass must be able to leave
+    const by = (pred) => ents.filter(pred);
+    const inl = by((e) => e.bc.flow === "inlet" || e.bc.flow === "flowrate"), outl = by((e) => e.bc.flow === "outlet" || e.bc.flow === "pressure" || e.bc.flow === "periodic");
+    const movers = by((e) => e.bc.flow === "moving" || e.bc.flow === "rotating"), pDrive = by((e) => e.bc.flow === "pressure" && +(e.bc.flowVal || [0])[0] !== 0);
+    if (flowOn) {
+      const buoy = heatOn && (+ph.g || 0) > 0;
+      if (!inl.length && !movers.length && !pDrive.length && !buoy && !by((e) => e.bc.flow === "periodic").length) add("warn", "Nothing drives the flow (no inlet, moving wall, pressure difference or buoyancy): the fluid will stay at rest.");
+      if (inl.length && !outl.length) add("error", "There is an inlet but no outlet or pressure boundary: the fluid has nowhere to go (mass cannot be conserved).", inl.map((e) => e.id));
+      for (const e of inl) { const v = Math.abs(+(e.bc.flowVal || [0])[0]); if (!nd && v > 60) add("warn", `Edge #${e.id}: inlet speed ${fmt(v, "velocity")} is very high for incompressible, laminar flow.`, [e.id]); }
+      for (const e of pDrive) { const p = Math.abs(+e.bc.flowVal[0]); if (!nd && p > 1e5) add("warn", `Edge #${e.id}: ${fmt(p, "pressure")} is a very large pressure difference for laminar flow (check the unit).`, [e.id]); }
+      // Reynolds number estimate
+      if (!nd) {
+        // Re from each inlet's own width (jets, ducts) and from the model size for moving walls (cavities)
+        const [lo, hi] = sk.bbox(), Lm = Math.min(hi[0] - lo[0], hi[1] - lo[1]) || sk.scale();
+        let Re = 0, Umax = 0, L = Lm, ext = false;
+        const fl = fluids[0], p = FS.matProps(fl.mat, ph.Tref, ph.pref), nu = p.mu / p.rho;
+        // flow around a body (wing, probe, cylinder) in a wide stream: the body size sets Re, not the inlet width
+        let Lb = 0; for (const f of R.faces) if (f.depth >= 1 && f.kind !== "fluid" && f.outer && f.outer.length) { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const [x, y] of f.outer) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } Lb = Math.max(Lb, x1 - x0, y1 - y0); }
+        for (const e of inl) { const U = Math.abs(+(e.bc.flowVal || [0])[0]) * (e.bc.flow === "flowrate" ? 1 / Math.max(e.length(), 1e-12) : 1), Le = Lb > 0 ? Lb : e.length(), r = U * Le / nu; if (r > Re) { Re = r; Umax = U; L = Le; ext = Le === Lb; } }
+        for (const e of movers) { const U = Math.hypot(+e.bc.flowVal[0] || 0, +e.bc.flowVal[1] || 0) * (e.bc.flow === "rotating" ? (e.r || 0) : 1), r = U * Lm / nu; if (r > Re) { Re = r; Umax = U; L = Lm; } }
+        const Rc = ext ? 5e5 : 2300;                                    // body in a stream: boundary layers stay laminar to ~5e5
+        if (Umax > 0 && Re > Rc) add("warn", `Reynolds number ≈ ${Math.round(Re).toLocaleString()} (speed ${fmt(Umax, "velocity")}, size ${fmt(L, "length")}): real flow is likely turbulent or unsteady; this solver is laminar. Use a transient (coupled) run, or lower speeds.`);
+        else if (Umax > 0 && Re > (ext ? 47 : 300) && !tr) add("info", `Reynolds number ≈ ${Math.round(Re)}: a steady laminar state may not exist; if the steady solve struggles, run a coupled transient.`);
+      }
+    }
+    // heat: something must heat or cool, and heat must be able to leave for a steady state
+    if (heatOn) {
+      const temp = by((e) => e.bc.heat === "temperature"), loss = by((e) => ["convection", "radiation", "convrad"].includes(e.bc.heat)), flux = by((e) => e.bc.heat === "flux" && +e.bc.heatVal[0] !== 0);
+      const src = live.some((f) => +f.q), advOut = flowOn && outl.length > 0;
+      const Ts = new Set(temp.map((e) => +e.bc.heatVal[0]));
+      if (!src && !flux.length && Ts.size < 2 && !(temp.length && loss.length) && !(loss.length && Ts.size >= 1) && !(inl.length && temp.length)) add("warn", "Nothing heats or cools the model (no heat source, heat flux or temperature difference): the temperature will be uniform.");
+      if ((src || flux.length) && !temp.length && !loss.length && !advOut && !tr) add("error", "Heat is added but can never leave (no fixed temperature, convection, radiation or outflow): there is no steady state. Add a cooling condition, or run a transient.");
+      for (const e of temp) { const T = +e.bc.heatVal[0]; if (!nd && (T < 0 || T > 3000)) add("error", `Edge #${e.id}: temperature ${fmt(T, "temperature")} is outside 0 … 3000 K (check the unit).`, [e.id]); }
+      for (const e of by((e) => e.bc.heat === "convection" || e.bc.heat === "convrad")) if (!(+e.bc.heatVal[0] >= 0)) add("error", `Edge #${e.id}: the heat transfer coefficient must be ≥ 0.`, [e.id]);
+      for (const e of flux) { const q = Math.abs(+e.bc.heatVal[0]); if (!nd && q > 1e7) add("warn", `Edge #${e.id}: heat flux ${fmt(q, "heatflux")} is extreme (check the unit).`, [e.id]); }
+    }
+    // time stepping
+    if (tr) {
+      const dt = +tr.dt, tEnd = +tr.tEnd, n = Math.round(tEnd / dt);
+      if (!(dt > 0) || !(tEnd > 0)) add("error", "Transient: the time step and the end time must be > 0.");
+      else {
+        if (n < 5) add("warn", `Transient: only ${n} time step(s); use a smaller Δt to see the evolution.`);
+        if (n > 3000) add("warn", `Transient: ${n.toLocaleString()} time steps; this will take long on a phone. A larger Δt or a shorter end time is faster.`);
+        if (flowOn && tr.mode === "coupled" && !nd) {
+          let Umax = 0; for (const e of inl) Umax = Math.max(Umax, Math.abs(+(e.bc.flowVal || [0])[0])); for (const e of movers) Umax = Math.max(Umax, Math.hypot(+e.bc.flowVal[0] || 0, +e.bc.flowVal[1] || 0));
+          const h = +ph.h || sk.scale() / 30, cfl = Umax * dt / h;
+          if (cfl > 4) add("warn", `Transient: Courant number U·Δt/h ≈ ${cfl.toFixed(1)} (speed ${fmt(Umax, "velocity")}, Δt ${fmt(dt, "time")}, element ${fmt(h, "length")}): fast features will be smeared or the run may fail; Δt ≤ ${fmt(2 * h / Umax, "time")} is safer.`);
+        }
+      }
+    }
+    // mesh size
+    if (mesh && mesh.nt > 150000) add("warn", `The mesh has ${mesh.nt.toLocaleString()} elements: the solve may take long and use a lot of memory on a phone.`);
+    return out;
+  };
+  /* sensible time stepping for any model: FS.suggestTransient(sk, mode?) -> { mode, dt, tEnd, every, T0, why }
+     flow: ${through ? "about three flow-through times" : "about ten turnover times"} L/U, Courant number U dt/h near 1, at most ~400 steps;
+     heat (flow frozen): about a third of the diffusion time L^2/alpha of the slowest area. */
+  FS.suggestTransient = function (sk, mode) {
+    if (FS.ensureModel) FS.ensureModel(sk);
+    const ph = sk.physics, ents = sk.entities.filter((e) => !e.construction);
+    let R = null; try { R = FS.regions(sk); } catch (e) { R = null; }
+    const live = R ? R.faces.filter((f) => f.kind !== "void") : [];
+    const fluids = live.filter((f) => f.kind === "fluid"), flowOn = ph.solveFlow !== false && fluids.length > 0, heatOn = !!ph.solveHeat;
+    const [lo, hi] = sk.bbox(), L = Math.max(hi[0] - lo[0], hi[1] - lo[1]) || 1, Lmin = Math.min(hi[0] - lo[0], hi[1] - lo[1]) || L;
+    const h = +ph.h || L / 30, Tref = +ph.Tref || 0;
+    const nice = (x) => { const p = Math.pow(10, Math.floor(Math.log10(x))), m = x / p; return +((m < 1.5 ? 1 : m < 2.25 ? 2 : m < 3.5 ? 2.5 : m < 7.5 ? 5 : 10) * p).toPrecision(3); };
+    // flow speed scale
+    let U = 0, why = "", through = false, buoyant = false;
+    const fp = fluids.length ? FS.matProps(fluids[0].mat, Tref, ph.pref) : null, nu = fp ? fp.mu / fp.rho : 1;
+    for (const e of ents) {
+      const b = e.bc, v = b.flowVal || [];
+      if (b.flow === "inlet" || b.flow === "flowrate" || (b.flow === "pressure" && +v[0])) through = true;
+      if (b.flow === "inlet") U = Math.max(U, Math.abs(+v[0] || 0));
+      else if (b.flow === "flowrate") U = Math.max(U, Math.abs(+v[0] || 0) / Math.max(e.length(), 1e-12));
+      else if (b.flow === "moving") U = Math.max(U, Math.hypot(+v[0] || 0, +v[1] || 0));
+      else if (b.flow === "rotating") U = Math.max(U, Math.abs(+v[0] || 0) * (e.r || 0));
+      else if (b.flow === "pressure" && fp && +v[0]) { const dp = Math.abs(+v[0]); U = Math.max(U, Math.min(Math.sqrt(2 * dp / fp.rho), dp * Lmin * Lmin / (12 * fp.mu * L))); }
+    }
+    if (!U && heatOn && flowOn && fp && (+ph.g || 0) > 0) {
+      let Tlo = Infinity, Thi = -Infinity; for (const e of ents) if (e.bc.heat === "temperature") { Tlo = Math.min(Tlo, +e.bc.heatVal[0]); Thi = Math.max(Thi, +e.bc.heatVal[0]); }
+      const dT = isFinite(Thi - Tlo) && Thi > Tlo ? Thi - Tlo : 10; U = Math.sqrt((+ph.g) * (fp.beta || 0) * dT * L) * 0.3; buoyant = U > 0;
+    }
+    if (!U && flowOn) U = 10 * nu / L;
+    // diffusion time of the slowest area
+    let alpha = Infinity; for (const f of live) { const p = FS.matProps(f.mat, Tref, ph.pref); if (p.k > 0 && p.rho > 0 && p.cp > 0) alpha = Math.min(alpha, p.k / (p.rho * p.cp)); }
+    const tDiff = isFinite(alpha) ? Lmin * Lmin / alpha : 1;
+    if (!mode) mode = flowOn ? (heatOn && !buoyant ? "thermal" : "coupled") : "thermal";   // buoyancy-driven flow develops with the heat
+    if (!heatOn) mode = "coupled"; if (!flowOn) mode = "thermal";
+    let tEnd, dt;
+    if (mode === "coupled") {
+      const tFlow = L / Math.max(U, 1e-30);                             // closed, recirculating flows need several turnovers
+      tEnd = nice((through ? 3 : 10) * tFlow); dt = nice(Math.max(h / U, tEnd / 300)); if (heatOn) tEnd = nice(Math.max(tEnd, Math.min(0.3 * tDiff, 300 * dt)));
+      why = `flow speed ≈ ${+U.toPrecision(2)} m/s over ${+L.toPrecision(2)} m: ${through ? "about three flow-through times" : "about ten turnover times"}, Courant number ≈ ${+(U * dt / h).toPrecision(2)}`;
+    } else {
+      tEnd = nice(0.3 * tDiff); dt = nice(tEnd / 120);
+      why = `diffusion time L²/α of the slowest area ≈ ${+tDiff.toPrecision(2)} s: the warm-up is well under way after a third of it`;
+    }
+    const n = Math.round(tEnd / dt), every = Math.max(1, Math.round(n / 60));
+    let T0 = Tref; for (const e of ents) if (e.bc.flow === "inlet" && e.bc.heat === "temperature") { T0 = +e.bc.heatVal[0]; break; }
+    return { mode, dt, tEnd, every, T0, why };
+  };
+})(FS);

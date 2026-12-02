@@ -175,6 +175,35 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return new Promise((r) => { yieldQ.push(r); yieldCh.port2.postMessage(0); });
   }
   FS.yieldNow = yieldNow;
+  /* round a range outward to tidy values (steps of 1, 2, 2.5 or 5 × 10^k, about n steps) */
+  FS.niceRange = function (lo, hi, n) {
+    if (!(hi > lo)) return [lo, hi, 0];
+    const raw = (hi - lo) / (n || 8), p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+    const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
+    const r = (x) => +x.toPrecision(12);
+    return [r(Math.floor(lo / step + 1e-9) * step), r(Math.ceil(hi / step - 1e-9) * step), step];
+  };
+  /* min and max of a field over every saved frame of a transient run (cached per field) */
+  FS.runRange = function (s, name) {
+    s._runRange = s._runRange || {};
+    if (s._runRange[name]) return s._runRange[name];
+    // temperature: true extremes (heating is smooth); flow fields: robust percentiles over the run, so a brief
+    // start-up spike or a thin wall layer does not wash out the colours of everything else
+    const q = name === "T" ? 0 : name === "vort" ? 0.02 : 0.005, vals = [];
+    let lo = Infinity, hi = -Infinity;
+    const keep = [s.U, s.cache];
+    const nF = s.frames.length, stride = Math.max(1, Math.round(nF / 40));
+    for (let k = 0; k < nF; k += stride) {
+      s.U = s.frames[k].U; s.cache = {};
+      const f = s.field(name), st = Math.max(1, Math.floor(f.length / 4000));
+      for (let i = 0; i < f.length; i++) { if (f[i] < lo) lo = f[i]; if (f[i] > hi) hi = f[i]; if (q && i % st === 0 && isFinite(f[i])) vals.push(f[i]); }
+    }
+    [s.U, s.cache] = keep;
+    if (q && vals.length > 50) { vals.sort((x, y) => x - y); lo = vals[Math.floor(q * (vals.length - 1))]; hi = vals[Math.ceil((1 - q) * (vals.length - 1))]; }
+    return (s._runRange[name] = [lo, hi]);
+  };
+
+
 
   class Solver {
     constructor(mesh, sk, log) {
@@ -221,6 +250,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         E.tref[e] = ra && ra.Tb != null && isFinite(+ra.Tb) ? +ra.Tb : Tref;
         const por = f.assigned >= 0 && sk.regions[f.assigned] && sk.regions[f.assigned].porous;     // Darcy-Forchheimer zone
         if (por && +por.K > 0) { E.kinv[e] = 1 / +por.K; E.fch[e] = (+por.CF || 0) * E.rho[e] / Math.sqrt(+por.K); }
+        // shallow channel of depth d (micro-fluidic chips, Hele-Shaw cells): the depth-averaged flow feels the friction of the
+        // top and bottom walls, -12 mu u / d^2 (parabolic profile across the depth); same form as a Darcy term with K = d^2/12
+        const dep = +this.ph.depth; if (dep > 0 && pr.kind === "fluid") E.kinv[e] += 12 / (dep * dep);
         if (!(E.k[e] > 0) || !(E.rc[e] > 0) || (E.fluid[e] && !(E.mu[e] > 0 && E.rho[e] > 0))) throw new Error(`Material “${f.mat.name}” is missing a property (k, ρ, c_p${E.fluid[e] ? ", μ" : ""} must be > 0)`);
       }
       this.E = E; this.nFluid = nF; this.regions = R;
@@ -638,6 +670,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const r0 = Math.max(rn, 1e-30);
       let F = (keep && keep.F) || null, refactor = !F, itStart = Date.now();
       for (let it = 0; it < maxit; it++) {
+        while (this.paused && !this.cancel) await new Promise((r) => setTimeout(r, 200));      // Pause: wait here, nothing is lost
         if (this.cancel) throw new Error("cancelled");
         hist.push(rn);
         if (!isFinite(rn) || rn > 1e8 * r0) return [false, U];
@@ -696,7 +729,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     async solve(tol) {
       tol = tol || 1e-9;
-      const t0 = Date.now(), hist = [];
+      const t0 = Date.now(), hist = this.liveHist = [];
       if (!this.prog || this.prog.name !== "steady") this.beginPhase("steady", this._after);
       let U = this.U.slice();
       this.pctx = { lo: 0, hi: 0.05 };
@@ -810,10 +843,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const o = Object.assign({ dt: 1, tEnd: 60, every: 1, mode: "thermal" }, this.ph.transient || {});
       const dt = +o.dt, nstep = Math.max(1, Math.round(+o.tEnd / dt));
       if (!(dt > 0)) throw new Error("Time step must be > 0");
-      const thermal = o.mode !== "coupled" || !this.flow;
-      if (thermal && !this.heat) throw new Error("A thermal transient needs “Solve heat” switched on");
+      const thermal = (o.mode !== "coupled" && this.heat) || !this.flow;     // flow only: always coupled (unsteady flow)
+      if (thermal && !this.heat) throw new Error("A transient needs flow or heat switched on");
       const every = Math.max(1, Math.round(+o.every || 1), Math.ceil(nstep / 150));     // at most ~150 saved frames
-      const t0 = Date.now(), hist = [], n2 = this.m.n2;
+      const t0 = Date.now(), n2 = this.m.n2;
       const T0 = o.T0 != null && isFinite(+o.T0) ? +o.T0 : this.legacy ? 0 : +this.ph.Tref || 0;
       let U;
       const saveDir = [this.dirIdx, this.isDir, this.gFull];
@@ -838,7 +871,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       if (this.heat) for (let i = 0; i < n2; i++) U[this.oT + i] = T0;
       for (const i of this.dirIdx) U[i] = this.gFull[i];
-      const frames = [], keep = {};
+      const frames = [], keep = {}, hist = this.liveHist = [];
       this.beginPhase("transient", null, this.prog && this.prog.name === "steady" ? stepCost() : null);
       this.history = { t: [], Tmax: [], areas: this.areaList() };
       if (this.steady && this.heat) { const sv = this.areaTmax(this.steady); this.history.areas.forEach((ar, k) => (ar.steady = sv[k])); let T = -Infinity; for (let i = 0; i < n2; i++) T = Math.max(T, this.steady[this.oT + i]); this.history.steadyMax = T; }
@@ -851,7 +884,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       let Uold = U, Uolder = null;
       try {
         for (let k = 1; k <= nstep; k++) {
+          while (this.paused && !this.cancel && !this.stopKeep) await new Promise((r) => setTimeout(r, 200));
           if (this.cancel) throw new Error("cancelled");
+          if (this.stopKeep) {                      // Stop & keep: end here, with every step computed so far
+            if (frames[frames.length - 1].step !== k - 1) save((k - 1) * dt, Uold, k - 1);
+            this.log(`  stopped at t = ${((k - 1) * dt).toPrecision(4)} (step ${k - 1}/${nstep})`); this.info.stoppedAt = k - 1; break;
+          }
           const H = new Float64Array(this.ndof), bdf2 = k > 1, a0 = bdf2 ? 1.5 / dt : 1 / dt;
           for (let i = 0; i < this.ndof; i++) H[i] = bdf2 ? (2 * Uold[i] - 0.5 * Uolder[i]) / dt : Uold[i] / dt;
           if (k === 2) keep.F = null;                        // a0 changed
@@ -861,6 +899,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (!ok) throw new Error(`time step ${k} (t = ${(k * dt).toPrecision(4)} s) did not converge: use a smaller time step`);
           Uolder = Uold; Uold = Un;
           const t = k * dt; record(t, Un);
+          if (this.onStep) { const U0 = this.U; this.U = Un; this._R = null; try { this.onStep(t, Un); } finally { this.U = U0; this._R = null; } }   // per-step probes (forces, monitors)
           if (k % every === 0 || k === nstep) { this.log(`  t = ${t.toPrecision(4)}  (step ${k}/${nstep})`); save(t, Un, k); }
           this.progress(k / nstep);
           if (k % 2 === 0) await yieldNow();
@@ -869,12 +908,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         [this.dirIdx, this.isDir, this.gFull] = saveDir;
       }
       this.tr = null; this.frames = frames; this.nframes = frames.length; this.times = frames.map((f) => f.t);
-      this.info.time = (Date.now() - t0) / 1000; this.info.ndof = this.ndof; this.info.hist = hist; this.info.steps = nstep; this.info.transient = o.mode;
+      this.info.time = (Date.now() - t0) / 1000; this.info.ndof = this.ndof; this.info.hist = hist; this.info.steps = this.info.stoppedAt != null ? this.info.stoppedAt : nstep; this.info.transient = o.mode;
       await this.loadFrame(frames.length - 1);
       return this.U;
     }
     async loadFrame(k) {
       const f = this.frames[k]; this.frame = k; this.t = f.t; this.U = f.U; this._R = null; this.cache = {}; this.frameDiag = f.diag;
+    }
+    /* a state between saved frames k and k+1 (a in [0, 1)), for smooth playback; values are blended linearly */
+    blendFrame(k, a) {
+      const A = this.frames[k], B = this.frames[Math.min(k + 1, this.frames.length - 1)];
+      if (!(a > 0) || A === B) return this.loadFrame(k);
+      const U = new Float64Array(A.U.length); for (let i = 0; i < U.length; i++) U[i] = A.U[i] + a * (B.U[i] - A.U[i]);
+      this.frame = k; this.t = A.t + a * (B.t - A.t); this.U = U; this._R = null; this.cache = {}; this.frameDiag = a < 0.5 ? A.diag : B.diag;
     }
     /* heated / solid areas tracked over time: every area that has a heat source or is solid */
     areaList() {

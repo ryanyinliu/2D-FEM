@@ -78,7 +78,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const corners = mc.autoCorners ? FS.singularCorners(sk) : [];
     const cornerPts = corners.map((p) => ({ p, h0: hg * Math.min(1, Math.max(0.005, +mc.cornerRatio || 0.25)), g: +mc.cornerGrowth || 0.25, R: Infinity }));
     const allPts = points.map((p) => ({ p: p.p, h0: +p.h0, g: +(p.g == null ? G : p.g), R: +p.R > 0 ? +p.R : Infinity })).concat(cornerPts);
+    // refinement near no-slip walls (velocity and thermal boundary layers): h = wallH + growth * distance
+    const wr = +mc.wallRefine > 0 ? Math.min(1, +mc.wallRefine) : 0, wallH = wr * hg;
+    const walls = wr ? sk.entities.filter((e) => !e.construction && ["wall", "moving", "rotating"].includes(e.bc.flow)) : [];
     let hmin = hg;
+    if (wr) hmin = Math.min(hmin, wallH);
     for (const z of zones) hmin = Math.min(hmin, +z.h);
     for (const p of allPts) hmin = Math.min(hmin, p.h0);
     const floor = 1e-6 * scale;
@@ -96,9 +100,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const v = +z.h + gz * d; if (v < h) h = v;
       }
       for (const p of allPts) { const r = Math.hypot(x - p.p[0], y - p.p[1]); if (r <= p.R) { const v = p.h0 + p.g * r; if (v < h) h = v; } }
+      if (wr) for (const e of walls) { const q = e.project([x, y]).pt, v = wallH + G * Math.hypot(q[0] - x, q[1] - y); if (v < h) h = v; }
       return Math.max(h, floor);
     };
-    return { at, hmin: Math.max(hmin, floor), growth: G, corners };
+    return { at, hmin: Math.max(hmin, floor), growth: G, corners, wallH, walls };
   };
   /* re-entrant (interior angle > ~198 deg) corners of the meshed (non-empty) region: velocity gradients
      and heat fluxes are singular there and the mesh should be graded radially */

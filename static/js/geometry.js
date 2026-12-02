@@ -3,7 +3,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const TAU = 2 * Math.PI;
-  FS.VERSION = "1.9.0";
+  FS.VERSION = "1.10.0";
   FS.CAPS = FS.CAPS || { transient: true };    // the in-browser solver runs transient analyses (BDF2)
   FS.ELEMENT = FS.ELEMENT || "P2";
   FS.FLOW_TYPES = ["wall", "moving", "rotating", "inlet", "flowrate", "pressure", "outlet", "slip", "periodic"];
@@ -114,7 +114,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      distance); zones = refinement regions {type:"circle",c,r,h} / {type:"rect",a,b,h};
      points = singularity refinement {p,h0,g,R}: h(r) = h0 + g r for r < R;
      autoCorners = radial refinement at re-entrant (singular) corners, h0 = cornerRatio * h */
-  FS.defaultMeshControls = () => ({ growth: 0.3, zones: [], points: [], autoCorners: true, cornerRatio: 0.25, cornerGrowth: 0.25 });
+  FS.defaultMeshControls = () => ({ growth: 0.3, zones: [], points: [], autoCorners: true, cornerRatio: 0.25, cornerGrowth: 0.25, wallRefine: 0 });
   FS.DEFAULT_PHYSICS = { nu: 0.01, kappa: 0.01, beta: 0, gdir: [0, -1], Tref: 0, Q: 0, g: 1, solveFlow: true, solveHeat: true, h: 0.05 };
   /* real-unit physics for new sketches: gravity g [m/s2], reference temperature Tref [K], mesh size h [m] */
   FS.REAL_PHYSICS = { gdir: [0, -1], g: 9.81, Tref: 293.15, pref: 101325, Q: 0, solveFlow: true, solveHeat: true, h: 0.002 };

@@ -16,6 +16,7 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
     multi: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><path d="M13 7h4v4"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
     phys: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
     mesh: '<path d="M3 20 12 4l9 16zM7.5 12h9M12 20l-4.5-8M12 20l4.5-8"/>',
     play: '<path d="M7 4l13 8-13 8z" fill="currentColor"/>',
@@ -39,6 +40,30 @@
     modify: '<path d="M4 20c0-8 8-16 16-16"/><path d="M4 20h6M4 20v-6"/>',
     ring: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
     tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8" r="1.6"/>',
+    neonflow: '<path d="M3 8c3-3 6 3 9 0s6 3 9 0M3 16c3-3 6 3 9 0s6 3 9 0"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>',
+    pencil: '<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M14 6l4 4"/>',
+    cline: '<path d="M3 21 21 3" stroke-dasharray="4 3 1 3"/>',
+    extend: '<path d="M3 17h11" /><path d="M14 17h6" stroke-dasharray="2 2"/><path d="M20 12v10"/>',
+    split: '<path d="M3 12h7M14 12h7"/><path d="M12 6v12" stroke-dasharray="2 2"/>',
+    fillet: '<path d="M4 4v8a8 8 0 0 0 8 8h8"/>',
+    chamfer: '<path d="M4 4v10l6 6h10"/>',
+    offset: '<path d="M4 18 18 4"/><path d="M8 21 21 8" stroke-dasharray="3 2"/>',
+    mirror: '<path d="M12 3v18" stroke-dasharray="3 2"/><path d="M9 7 4 17h5zM15 7l5 10h-5z"/>',
+    linpat: '<rect x="3" y="9" width="5" height="6"/><rect x="10" y="9" width="5" height="6"/><rect x="17" y="9" width="4" height="6"/>',
+    cirpat: '<circle cx="12" cy="12" r="8" stroke-dasharray="2 3"/><circle cx="12" cy="4" r="1.8"/><circle cx="19" cy="16" r="1.8"/><circle cx="5" cy="16" r="1.8"/>',
+    move: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="1"/><path d="M4 16V4h12"/>',
+    rotate: '<path d="M20 12a8 8 0 1 1-3-6.3"/><path d="M20 4v5h-5"/>',
+    scale: '<rect x="3" y="11" width="10" height="10"/><path d="M13 11l8-8M15 3h6v6"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    construct: '<path d="M3 20 20 3" stroke-dasharray="3 3"/><circle cx="3" cy="20" r="1.5"/><circle cx="20" cy="3" r="1.5"/>',
+    spline: '<path d="M3 18c4-14 9 10 18-12"/>',
+    ellipse: '<ellipse cx="12" cy="12" rx="9" ry="5.5"/>',
+    parabola: '<path d="M4 4c2 16 14 16 16 0"/>',
+    conic: '<path d="M4 20C6 8 14 4 20 4"/><path d="M4 20h16" stroke-dasharray="2 2"/>',
+    point: '<circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 4v3M12 17v3M4 12h3M17 12h3"/>',
+    text: '<path d="M5 6h14M12 6v13"/>',
+    picture: '<rect x="3" y="5" width="18" height="14" rx="1"/><circle cx="8" cy="10" r="1.6"/><path d="M5 17l5-5 4 4 2-2 3 3"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
@@ -134,6 +159,7 @@
       V.W = W - left; V.fit(lo, hi, 0.05, 40, st.tab === "sketch" ? 56 : 10); V.W = W;
       V.cx -= (left / 2) / V.s;
     } else V.fit(lo, hi, 0.06, 44, res ? 60 : (st.tab === "sketch" ? 64 : 14));
+    if (railOn()) { const rw = 60, W = V.W, cx = V.cx; V.W = W - rw; V.fit(lo, hi, 0.06, 44, 64); V.W = W; V.cx = (lo[0] + hi[0]) / 2 + (LS.get("fsm.rail", "left") === "right" ? 1 : -1) * (rw / 2) / V.s; void cx; }
     st.raster = null; render();
   }
   const gridStep = () => st.snapGrid === "auto" ? U.fromDisp(FS.niceStep(U.toDisp(20 / V.s, "length")), "length") : +st.snapGrid;
@@ -170,8 +196,12 @@
   const dispCmap = () => { const c = st.disp.cmap[st.field]; return c && c !== "auto" ? c : FS.FIELD_INFO[st.field].cmap; };
   function dispOpts(s) {
     const r = st.disp.range[st.field] || { mode: "auto" };
-    const mode = r.mode === "auto" ? (FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode;
-    return { cmap: dispCmap(), bands: st.disp.bands, vibrance: st.disp.vibrance, range: FS.fieldRange(s, st.field, mode, [r.lo, r.hi]) };
+    // Auto: whole-run scale for transient results (tidy limits, the same in every frame), else this result
+    const mode = r.mode === "auto" ? (s.frames && s.frames.length > 1 ? "run" : FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode === "frame" ? (FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode;
+    const range = FS.fieldRange(s, st.field, mode, [r.lo, r.hi]), cm = dispCmap();
+    // diverging maps across zero: zero is always the middle colour (white for "balance")
+    const center = FS.DIVERGING.includes(cm) && st.field !== "T" && st.field !== "speed" && range[0] < 0 && range[1] > 0 ? 0 : null;
+    return { cmap: cm, bands: st.disp.bands, vibrance: st.disp.vibrance, range, center };
   }
   const darkMap = (c) => !["coolwarm", "gray", "spectral"].includes(c);
   // low-resolution raster of the WHOLE domain: drawn underneath while you pan/zoom so nothing goes blank
@@ -206,7 +236,7 @@
         const R = FS.rasterField(vq, s, st.field, opts);
         const c = document.createElement("canvas"); c.width = R.W; c.height = R.H;
         c.getContext("2d").putImageData(R.img, 0, 0);
-        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, v: Object.assign(new FS.View(), V) };
+        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, center: R.center, v: Object.assign(new FS.View(), V) };
         drawColorbar();
       }
       ctx.drawImage(st.raster.canvas, 0, 0, V.W, V.H);
@@ -238,13 +268,19 @@
       im.data[o] = lut[3 * k]; im.data[o + 1] = lut[3 * k + 1]; im.data[o + 2] = lut[3 * k + 2]; im.data[o + 3] = 255;
     }
     g.putImageData(im, 0, 0);
+    // tick marks at tidy values between the limits
+    const lo0 = st.raster.lo, hi0 = st.raster.hi;
+    for (const v of FS.ticksQ(lo0, hi0, 6, FIELD_Q[st.field])) {
+      const t = FS.cmapPos(v, lo0, hi0, st.raster.center); if (t < 0.02 || t > 0.98) continue;
+      g.fillStyle = "rgba(255,255,255,.9)"; if (vert) g.fillRect(0, Math.round((1 - t) * 255), 10, 1); else g.fillRect(Math.round(t * 255), 0, 1, 10);
+    }
     $("cbmin").textContent = fF(st.raster.lo, st.field); $("cbmax").textContent = fF(st.raster.hi, st.field); $("cbname").textContent = info.label;
   }
   const fmtN = (x) => Math.abs(x) >= 1e4 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(2) : (+x.toPrecision(4)).toString();
   // every number with a unit is shown through the unit system of the sketch (FS.U)
   const U = FS.U;
   const fU = (v, q, p) => U.fmt(+v, q, p);
-  const FIELD_Q = { speed: "velocity", u: "velocity", v: "velocity", p: "pressure", vort: "rate", T: "temperature" };
+  const FIELD_Q = { speed: "velocity", u: "velocity", v: "velocity", p: "pressure", vort: "rate", T: "temperature", mach: "ratio", rho: "density", schlieren: "ratio", pt: "pressure" };
   const fF = (v, f, p) => fU(v, FIELD_Q[f] || "ratio", p);
   const pt2 = (p) => `(${fU(p[0], "length")}, ${fU(p[1], "length")})`;
   function describeEnt(e) {
@@ -367,6 +403,9 @@
       if (MODE === "simple") return "Add shapes with exact sizes (Rectangle, Circle, …). Each shape can add material or cut it out. Tap inside an area for its material.";
       if (st.tool === "select") return st.multi ? "Multi-select: tap edges to add/remove, then Modify." : "Tap a shape to edit it · drag an end point to move it (relations are kept). Drag empty space to pan.";
       if (st.tool === "trim") return "Tap the part of an edge to remove (between its crossings).";
+      if (st.tool === "extend") return "Tap a line near the end to extend: it grows to the first edge it meets.";
+      if (st.tool === "split") return "Tap an edge where it should be split in two.";
+      if (st.tool === "line" && st.constr) return "Centerline: tap points; construction lines guide and mirror, but bound no area.";
       if (st.tool === "relate") return relHint();
       if (st.tool === "dim") return "Tap a line (length), a circle/arc (radius), or two items (distance / angle).";
       const step = { line: ["Tap the start point", "Tap the next point · tap the first point to close"], rect: ["Tap the first corner", "Tap the opposite corner"], circle: ["Tap the centre", "Tap a point on the circle"], carc: ["Tap the centre", "Tap the start point", "Tap the end point"], arc3: ["Tap the start point", "Tap the end point", "Tap a point on the arc"], poly: ["Tap the centre", `Tap a corner (${st.polyN || 6} sides)`], slot: ["Tap the first end centre", "Tap the second end centre", "Tap to set the width"] }[st.tool];
@@ -406,20 +445,22 @@
       else h += btn("refine", "refine", "Sizes") + btn("madd:circle", "circle", "+ Circle") + btn("madd:rect", "rect", "+ Box") + btn("madd:poly", "line", "+ Polygon") + btn("madd:point", "probe", "+ Point") +
         btn("marcs", "carc", "Radii") + btn("mcorners", "refine", "Corners") + btn("msize", "sliders", "Size map", st.showSize) + btn("mquality", "sum", "Quality") + btn("mesh", "mesh", "Mesh", false, "big green");
     } else if (st.tab === "solve") {
-      h += btn("phys", "phys", "Physics") + btn("solve", "play", "Solve", false, "big green");
+      h += btn("phys", "phys", "Physics") + btn("trans", "clock", st.sk.physics.transient && st.sk.physics.transient.on ? "Transient" : "Steady", !!(st.sk.physics.transient && st.sk.physics.transient.on)) + btn("check", "sum", "Check") + btn("sweep", "linpat", "Sweep") + btn("vibrant", "neonflow", "Vibrant") + btn("solve", "play", "Solve", false, "big green");
     } else {
       const s = st.solver;
-      for (const [f, lab] of [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["T", "T"]]) {
-        if (s && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) continue;
-        h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", T: "temp." }[f]}</span></button>`;
+      const FL = s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["T", "T"]];
+      for (const [f, lab] of FL) {
+        if (s && !s.compressible && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) continue;
+        h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", T: "temp.", mach: "Mach", rho: "density", schlieren: "schlieren", pt: "total p" }[f]}</span></button>`;
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") + btn("edgeplot", "lines", "Edge plot", !!st.edgePick) +
-        (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
+        (s ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("vibrant", "neonflow", "Vibrant") + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
       if (s && s.history && s.heat) h += btn("thist", "lines", "T vs time");
       if (s && s.nframes > 1) h += '<div class="sep"></div>' + btn("fprev", "prev", "Back") + btn("fplay", st.playing ? "pause" : "play", st.playing ? "Pause" : "Play", st.playing) + btn("fnext", "next", "Step");
     }
     tb.innerHTML = h;
     toolbarCues();
+    railUpdate();
   }
   // fade + arrow cues when tools are scrolled out of view (horizontal strip, or vertical in landscape)
   function toolbarCues() {
@@ -437,7 +478,8 @@
     const b = ev.target.closest("[data-act]"); if (!b) return;
     const a = b.dataset.act;
     if (a.startsWith("tool:")) {
-      st.tool = a.slice(5); st.pts = []; st.chainStart = null; st.sel = []; st.relSel = []; if (!DRAW_TOOLS.includes(st.tool)) st.cutting = false;
+      st.tool = a.slice(5); st.constr = st.tool === "cline"; if (st.constr) st.tool = "line";      // Centerline = line tool drawing construction lines
+      st.railAct = a; st.pts = []; st.chainStart = null; st.sel = []; st.relSel = []; if (!DRAW_TOOLS.includes(st.tool)) st.cutting = false;
       if (st.tool === "poly") polySidesSheet();
       buildToolbar(); render(); return;
     }
@@ -445,11 +487,11 @@
     if (a.startsWith("madd:")) { startMeshPlace(a.slice(5)); return; }
     if (a.startsWith("field:")) { st.field = a.slice(6); st.raster = null; buildToolbar(); render(); return; }
     ({
-      xy: xySheet, snap: snapSheet, clear: clearSheet, modify: modifySheet, cut: cutSheet, edges: edgeList, phys: physicsSheet, mesh: () => doMesh(true), solve: doSolve, summary: summarySheet,
+      xy: xySheet, snap: snapSheet, clear: clearSheet, modify: modifySheet, cut: cutSheet, edges: edgeList, phys: physicsSheet, trans: timeSheet, mesh: () => doMesh(true), solve: doSolve, summary: summarySheet,
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, selmenu: selectionSheet, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, labels: labelsSheet, edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
+      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, labels: labelsSheet, check: () => runChecks(true), sweep: () => sweepSheet(), vibrant: () => vibrantSheet(), edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
       mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
       mpdone() { finishPoly(); }, mfine: finenessSheet, marcs: radiiSheet, mcorners: cornersSheet, mquality: qualitySheet,
       msize() { st.showSize = !st.showSize; buildToolbar(); render(); },
@@ -467,7 +509,16 @@
   }
   function stopPlay() { st.playing = false; }
   async function playLoop() {
-    while (st.playing && st.solver && st.tab === "results") { await showFrame(st.solver.frame + 1); await sleep(90); }
+    // smooth playback: three blended states between saved frames
+    const SUB = 3;
+    while (st.playing && st.solver && st.tab === "results") {
+      const s = st.solver, k = s.frame, n = s.nframes;
+      for (let j = 1; j <= SUB && st.playing; j++) {
+        if (j < SUB && k + 1 < n) s.blendFrame(k, j / SUB); else await s.loadFrame((k + 1) % n);
+        st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; render(); await sleep(40);
+      }
+      st.diag = s.diagnostics(); buildToolbar();
+    }
     st.playing = false; buildToolbar();
   }
 
@@ -529,7 +580,7 @@
       if (!P.length) { st.pts = [p]; st.chainStart = p; st.chainEnts = []; }
       else {
         if (same(p, P[P.length - 1])) return;
-        snapshot(); (st.chainEnts = st.chainEnts || []).push(st.sk.add(new FS.Line(P[P.length - 1], p)));
+        snapshot(); { const ln = st.sk.add(new FS.Line(P[P.length - 1], p)); if (st.constr) ln.construction = true; (st.chainEnts = st.chainEnts || []).push(ln); }
         if (same(p, st.chainStart)) { st.pts = []; st.chainStart = null; if (st.cutting) afterShape(st.chainEnts); else toast("Shape closed ✓"); st.chainEnts = []; }
         else st.pts = [p];
         changed();
@@ -742,6 +793,16 @@
     return best;
   }
   function tap(x, y, add) {
+    if (st.tab === "sketch" && (st.tool === "extend" || st.tool === "split")) {
+      snapshot();
+      try {
+        const r = st.tool === "extend" ? FS.extendAt(st.sk, V.wx(x), V.wy(y), 24 / V.s) : FS.splitAt(st.sk, V.wx(x), V.wy(y), 24 / V.s);
+        if (!r) { st.undo.pop(); return toast("Tap closer to an edge", true); }
+        st.sk.rel = (st.sk.rel || []).filter((q) => FS.relationEntities(q).every((id) => st.sk.byId(id)));
+        changed(); toast(st.tool === "extend" ? `Extended by ${fU(r.by, "length")}` : "Split into two edges");
+      } catch (err) { st.undo.pop(); toast(err.message, true); }
+      return;
+    }
     if (st.tab === "sketch" && st.tool === "trim") {
       snapshot(); const r = FS.trimAt(st.sk, V.wx(x), V.wy(y), 24 / V.s);
       if (!r) { st.undo.pop(); toast("Tap closer to an edge", true); return; }
@@ -1295,7 +1356,8 @@
       <h3>Render quality</h3>${chips("q", [["draft", "Draft (fast)"], ["standard", "Standard"], ["high", "High (screen)"], ["max", "Max (smoothest)"]], D.quality)}
       <h3>Colour bands</h3>${chips("bd", [[0, "Smooth"], [8, "8"], [12, "12"], [16, "16"], [24, "24"]], D.bands)}
       <h3>${f === "T" ? "Isotherms" : "Contour lines"}</h3>${chips("is", [[0, "Off"], [6, "6"], [10, "10"], [16, "16"]], D.iso)}
-      <h3>Range</h3>${chips("rg", [["auto", "Auto"], ["sym", "Symmetric ±"], ["custom", "Custom"]], r.mode)}
+      <h3>Range</h3>${chips("rg", [["auto", st.solver && st.solver.nframes > 1 ? "Whole run (fixed)" : "Auto"]].concat(st.solver && st.solver.nframes > 1 ? [["frame", "This frame only"]] : []).concat([["sym", "Symmetric ±"], ["custom", "Custom"]]), r.mode)}
+      ${st.solver && st.solver.nframes > 1 && r.mode === "auto" ? '<div class="sub">One colour scale for the whole transient, with tidy limits: a colour means the same value in every frame, so you see things heat up, cool down and speed up.</div>' : ""}
       ${r.mode === "custom" ? `<div class="row">${inpU("rlo", "Min", lo, FIELD_Q[f])}${inpU("rhi", "Max", hi, FIELD_Q[f])}</div>` : `<div class="sub">Now ${fF(lo, f)} … ${fF(hi, f)}</div>`}
       <div class="btnrow"><button class="btn" id="bReset">Reset</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
       const set = (fn, redraw) => { fn(); saveDisp(); st.raster = null; st.rasterFull = null; st.iso = null; buildToolbar(); render(); displaySheet(); };
@@ -1359,6 +1421,19 @@
       for (let x = Math.floor(x0); x < x1; x++) { const i = Math.round((x - x0) / (x1 - x0) * 255); g.fillStyle = `rgb(${lut[3 * i]},${lut[3 * i + 1]},${lut[3 * i + 2]})`; g.fillRect(x, y, 1.5, bh); }
       g.fillStyle = ink; g.textBaseline = "top"; const ty = y + bh + fs * 0.35;
       g.font = `500 ${Math.round(fs * 0.8)}px ui-monospace, monospace`;
+      // tick marks with values at tidy steps (labels only where they do not collide)
+      const [rl, rh] = opts.range, used = [];
+      g.font = `500 ${Math.round(fs * 0.8)}px ui-monospace, monospace`;
+      const wMin = g.measureText(fF(rl, st.field)).width, wMax = g.measureText(fF(rh, st.field)).width;
+      g.font = `700 ${Math.round(fs * 0.85)}px system-ui, sans-serif`; const wName = g.measureText(info.label).width; g.font = `500 ${Math.round(fs * 0.8)}px ui-monospace, monospace`;
+      used.push([x0, x0 + wMin + fs * 0.6], [x1 - wMax - fs * 0.6, x1], [(x0 + x1) / 2 - wName / 2, (x0 + x1) / 2 + wName / 2]);
+      for (const v of FS.ticksQ(rl, rh, 6, FIELD_Q[st.field])) {
+        const t = FS.cmapPos(v, rl, rh, opts.center); if (t < 0.01 || t > 0.99) continue;
+        const x = x0 + t * (x1 - x0); g.fillStyle = ink; g.fillRect(Math.round(x), y + bh, Math.max(1, Math.round(fs * 0.08)), Math.round(fs * 0.25));
+        const lab = fF(v, st.field, 4), w = g.measureText(lab).width, a = x - w / 2, b = x + w / 2;
+        if (used.some(([p, q]) => a < q + fs * 0.4 && p < b + fs * 0.4)) continue;
+        used.push([a, b]); g.textAlign = "center"; g.fillText(lab, x, ty);
+      }
       g.textAlign = "left"; g.fillText(fF(opts.range[0], st.field), x0, ty);
       g.textAlign = "right"; g.fillText(fF(opts.range[1], st.field), x1, ty);
       g.textAlign = "center"; g.font = `700 ${Math.round(fs * 0.85)}px system-ui, sans-serif`; g.fillText(info.label, (x0 + x1) / 2, ty); g.textAlign = "left";
@@ -1611,6 +1686,8 @@
       <div class="btnrow" style="margin-top:4px"><button class="btn" id="addC">+ Circle</button><button class="btn" id="addR">+ Box</button><button class="btn" id="addP">+ Point</button></div>
       <div class="sub">Tap the canvas to place it (snaps to corners and points), then set its size. A point grades the mesh with the radius: h(r) = h0 + g·r.</div>
       <div class="list">${rows || '<p class="sub">None yet.</p>'}</div>
+      <h3>Near walls (boundary layers)</h3>${chipRow("mwr", [["0", "Off"], ["0.5", "h/2"], ["0.25", "h/4"], ["0.125", "h/8"]], String(mc.wallRefine || 0))}
+      <div class="sub">Smaller elements along every no-slip wall, growing back to the global size: resolves velocity and thermal boundary layers (wall shear, heat flux).</div>
       <h3>Edge sizes</h3><div class="sub">${edges.length ? '<div class="list">' + edges.map((e) => `<div data-hl="${e.id}" style="padding:6px 0;border-bottom:1px solid var(--line)">#${e.id} ${e.kind}: h = ${fU(e.h, "length")}</div>`).join("") + "</div>" : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
       <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)} · ${cellText()}` : "Not meshed yet."} With these sizes expect ≈ ${est.toLocaleString()} elements (≈ ${(est * 6.5).toLocaleString()} unknowns for flow + heat)${est > 60000 ? ". <b>Very fine:</b> meshing works up to about 2.5 million elements; solving more than about 50 000 elements is slow on a phone." : "."}</div>
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bMesh">Mesh now</button></div>`, (root) => {
@@ -1619,6 +1696,7 @@
       root.querySelector("#mg").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { mc.growth = Math.min(2, Math.max(0.05, v)); }); };
       root.querySelectorAll("[data-mgc]").forEach((b) => b.onclick = () => set(() => { mc.growth = +b.dataset.mgc; }));
       root.querySelector("#mac").onchange = (e) => set(() => { mc.autoCorners = e.target.checked; });
+      root.querySelectorAll("[data-mwr]").forEach((b) => b.onclick = () => set(() => { mc.wallRefine = +b.dataset.mwr; }));
       root.querySelectorAll("[data-mcr]").forEach((b) => b.onclick = () => set(() => { mc.cornerRatio = +b.dataset.mcr; }));
       root.querySelector("#mcg").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { mc.cornerGrowth = v; }); };
       root.querySelector("#addC").onclick = () => startMeshPlace("circle");
@@ -1805,8 +1883,17 @@
     const mats = R ? Array.from(new Map(R.faces.filter((f) => f.kind !== "void").map((f) => [f.mat.name, f.mat])).values()) : [];
     const mrow = (m) => { const q = FS.matProps(m, p.Tref, p.pref); return `<tr><td><span class="swatch" style="display:inline-block;background:${FS.matColor(m)}"></span> ${m.name}</td><td>${q.kind === "fluid" ? `ν ${fU(q.mu / q.rho, "kinvisc", 3)}<br>Pr ${fU(q.mu * q.cp / q.k, "ratio", 3)}` : `k ${fU(q.k, "conductivity", 3)}`}</td></tr>`; };
     openSheet(`<h2>Physics</h2><div class="sub">Materials are set per area: tap inside an area in the Setup tab. ${nd ? "This benchmark is non-dimensional: all values are [–]." : "All values in the units chosen under ☰ → Units."}</div>
+      ${FS.COMP_READY || (p.comp && p.comp.on) ? `<h3>Flow model</h3>${chipRow("cmpm", [["0", "Incompressible (liquids, slow gas)"], ["1", "Compressible gas (shocks, Mach > 0.3)"]], p.comp && p.comp.on ? "1" : "0")}
+      ${p.comp && p.comp.on ? `<div class="sub">Ideal-gas air (γ = 1.4, Sutherland viscosity, Pr 0.72), finite volumes with shock capturing (HLLC). Edges: <b>Inlet</b> = free stream, <b>Outlet/Pressure</b> = outflow, <b>Slip</b> = inviscid wall or symmetry, other edges = walls (no-slip when viscous; fixed temperature = isothermal).</div>
+        <div class="row">${inp("cM", "Free-stream Mach number", p.comp.M)}${inpU("cA", "Angle of attack", p.comp.angle || 0, "angle")}</div>
+        <div class="row">${inpU("cP", "Free-stream pressure", p.comp.p, "pressure")}${inpU("cT", "Free-stream temperature", p.comp.T, "temperature")}</div>
+        <label class="switch">Viscous (Navier–Stokes: boundary layers, heating)<input type="checkbox" id="cV" ${p.comp.viscous ? "checked" : ""}></label>
+        <label class="switch">Axisymmetric about the x axis (bullets, capsules, nozzles)<input type="checkbox" id="cX" ${p.comp.axisym ? "checked" : ""}></label>
+        <div class="row">${inp("cC", "CFL number", p.comp.cfl || 0.8)}${inp("cI", "Max. iterations", p.comp.maxIter || 20000)}</div>` : ""}` : ""}
       <label class="switch">Solve flow (Navier–Stokes)<input type="checkbox" id="sf" ${p.solveFlow ? "checked" : ""}></label>
       <label class="switch">Solve heat (energy equation, conjugate)<input type="checkbox" id="sh" ${p.solveHeat ? "checked" : ""}></label>
+      <h3>Channel depth (out of the screen)</h3>${chipRow("dep", [["0", "Deep (true 2D)"], ["1", "Shallow channel of depth d"]], +p.depth > 0 ? "1" : "0")}
+      ${+p.depth > 0 ? `<div class="row">${inpU("dd", "Depth d", p.depth, "length", "top and bottom walls add friction −12μu/d²")}</div>` : ""}<div class="sub">Shallow: micro-fluidic chips and thin gaps whose depth is small compared with their width. The flow is depth-averaged (exact for slow flow; the extra friction of the top and bottom walls is included).</div>
       <h3>Gravity & buoyancy</h3>
       ${sliderU("gg", "Gravity g", p.g == null ? 9.81 : p.g, "accel", 0, nd ? 1e6 : 30, nd ? "ρβg of the custom fluid = β × g" : "0 = no buoyancy")}
       ${sliderU("ga", "Direction θ", Math.atan2(p.gdir[1], p.gdir[0]) * R2D, "angle", -180, 180, "−90° = down")}
@@ -1821,9 +1908,15 @@
       const setv = (id, key, q, geom) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v == null) return; snapshot(); p[key] = v; changed(!!geom); }; };
       setv("gg", "g", "accel"); setv("tr", "Tref", "temperature"); setv("pa", "pref", "pressure"); setv("h", "h", "length", true);
       root.querySelector("#ga").onchange = (e) => { const a = num(e.target.value); if (a == null) return; snapshot(); p.gdir = [Math.cos(a * D2R), Math.sin(a * D2R)].map((v) => +v.toPrecision(12)); changed(false); };
+      root.querySelectorAll("[data-dep]").forEach((b) => b.onclick = () => { snapshot(); p.depth = b.dataset.dep === "1" ? (+p.depth > 0 ? p.depth : +(st.sk.scale() / 20).toPrecision(2)) : 0; if (b.dataset.dep !== "1") p.depth = 0; changed(false); physicsSheet(); });
+      setv("dd", "depth", "length");
+      root.querySelectorAll("[data-cmpm]").forEach((b) => b.onclick = () => { snapshot(); p.comp = Object.assign({ M: 2, p: 101325, T: 288.15, angle: 0, viscous: false, axisym: false, cfl: 0.8, maxIter: 20000 }, p.comp || {}, { on: b.dataset.cmpm === "1" }); changed(false); physicsSheet(); });
+      const cset = (id, key, q, int) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = q ? numU(el.value, q) : num(el.value); if (v == null || !isFinite(v)) return; snapshot(); p.comp[key] = int ? Math.round(v) : v; changed(false); }; };
+      cset("cM", "M"); cset("cA", "angle", "angle"); cset("cP", "p", "pressure"); cset("cT", "T", "temperature"); cset("cC", "cfl"); cset("cI", "maxIter", null, true);
+      for (const [id, key] of [["cV", "viscous"], ["cX", "axisym"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { snapshot(); p.comp[key] = el.checked; changed(false); }; }
       root.querySelector("#sf").onchange = (e) => { p.solveFlow = e.target.checked; changed(false); };
       root.querySelector("#sh").onchange = (e) => { p.solveHeat = e.target.checked; changed(false); };
-      root.querySelectorAll("[data-an]").forEach((b) => b.onclick = () => { tr.on = b.dataset.an === "1"; changed(false); physicsSheet(); });
+      root.querySelectorAll("[data-an]").forEach((b) => b.onclick = () => { if (b.dataset.an === "1" && !tr.on) return timeSheet(true); tr.on = b.dataset.an === "1"; changed(false); physicsSheet(); });
       root.querySelectorAll("[data-eng]").forEach((b) => b.onclick = () => { FS.useEngine(b.dataset.eng); LS.set("fsm.engine", b.dataset.eng); try { localStorage.setItem("fsm.engine", b.dataset.eng); } catch (e) { } st.mesh = null; changed(false); buildToolbar(); physicsSheet(); });
       root.querySelectorAll("[data-tm]").forEach((b) => b.onclick = () => { tr.mode = b.dataset.tm; changed(false); physicsSheet(); });
       const t0e = root.querySelector("#t0"); if (t0e) t0e.onchange = (e) => { const v = numU(e.target.value, "temperature"); if (v != null) { tr.T0 = v; changed(false); } };
@@ -1831,6 +1924,37 @@
       root.querySelector("#bClose").onclick = closeSheet;
       root.querySelector("#bSolve").onclick = () => { closeSheet(); doSolve(); };
     });
+  }
+
+  /* steady or transient, one tap from the Solve toolbar: any model can be run in time. Switching to transient
+     fills in a time step, an end time and the mode from the model (FS.suggestTransient); every value stays editable. */
+  function timeSheet(turnOn) {
+    const p = st.sk.physics, tr = p.transient = Object.assign({ on: false }, p.transient || {});
+    const flowOK = p.solveFlow !== false, heatOK = !!p.solveHeat;
+    const apply = (mode) => { const g = FS.suggestTransient(st.sk, mode); Object.assign(tr, { mode: g.mode, dt: g.dt, tEnd: g.tEnd, every: g.every, T0: tr.T0 != null ? tr.T0 : g.T0 }); return g; };
+    if (turnOn === true || (turnOn !== false && !tr.on && turnOn !== undefined)) { snapshot(); tr.on = true; if (!(tr.dt > 0 && tr.tEnd > 0)) apply(); changed(false); }
+    if (tr.on && !heatOK) tr.mode = "coupled"; if (tr.on && !flowOK) tr.mode = "thermal";
+    const g = FS.suggestTransient(st.sk, tr.mode), n = tr.on && tr.dt > 0 ? Math.round(tr.tEnd / tr.dt) : 0;
+    const modes = [["thermal", "Heat only (flow frozen at steady state)"], ["coupled", "Flow + heat together (unsteady flow)"]].filter(([k]) => (k === "thermal" ? heatOK && flowOK : flowOK) || !flowOK && k === "thermal");
+    openSheet(`<h2>Steady or transient</h2><div class="sub">Any model can be solved in time. A steady solve finds the final state; a transient run marches from the start and saves frames to play back.</div>
+      ${chipRow("tson", [["0", "Steady"], ["1", "Transient (in time)"]], tr.on ? "1" : "0")}
+      ${tr.on ? `${modes.length > 1 ? `<h3>What changes in time</h3>${chipRow("tmode", modes, tr.mode)}` : `<div class="sub">${flowOK ? "Unsteady flow from rest" + (heatOK ? " with heat" : "") : "Heat conduction in time"}.</div>`}
+        <div class="sub">${tr.mode === "thermal" ? "Solves the steady flow first, then warms the solids and fluid from the initial temperature: fast, and right when the flow settles much quicker than things heat up." : "Starts from rest and marches " + (heatOK ? "velocity, pressure and temperature" : "velocity and pressure") + " together: start-up flows, vortex shedding, plumes, oscillators."}</div>
+        <div class="row">${inpU("tdt", "Time step Δt", tr.dt, "time")}${inpU("tte", "End time", tr.tEnd, "time")}</div>
+        <div class="row">${inp("tev", "Save every (steps)", tr.every)}${heatOK ? inpU("tt0", "Initial temperature T₀", tr.T0 != null ? tr.T0 : p.Tref, "temperature") : ""}</div>
+        <div class="sub">${n.toLocaleString()} time steps, about ${Math.floor(n / Math.max(1, tr.every)) + 1} frames.${n > 1500 ? " <b>That is a long run on a phone.</b>" : ""}</div>
+        <div class="sub">Suggested for this model: Δt = ${fU(g.dt, "time")}, end ${fU(g.tEnd, "time")} (${g.why}).</div>
+        <button class="btn block" id="tSug">Use suggested values</button>` : ""}
+      <div class="btnrow"><button class="btn" id="tClose">Close</button><button class="btn primary" id="tSolve">Solve ▶</button></div>`, (root) => {
+      root.querySelectorAll("[data-tson]").forEach((b) => b.onclick = () => { const on = b.dataset.tson === "1"; if (on === !!tr.on) return; if (on) return timeSheet(true); snapshot(); tr.on = false; changed(false); buildToolbar(); timeSheet(false); });
+      root.querySelectorAll("[data-tmode]").forEach((b) => b.onclick = () => { snapshot(); apply(b.dataset.tmode); changed(false); timeSheet(false); });
+      const set = (id, key, q) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = q ? numU(el.value, q) : Math.round(num(el.value)); if (!(v > 0) && key !== "T0") return toast("Enter a value > 0", true); if (v == null) return; snapshot(); tr[key] = v; changed(false); timeSheet(false); }; };
+      set("tdt", "dt", "time"); set("tte", "tEnd", "time"); set("tev", "every", null); set("tt0", "T0", "temperature");
+      const sg = root.querySelector("#tSug"); if (sg) sg.onclick = () => { snapshot(); apply(tr.mode); changed(false); timeSheet(false); toast("Suggested time stepping applied"); };
+      root.querySelector("#tClose").onclick = () => { closeSheet(); buildToolbar(); };
+      root.querySelector("#tSolve").onclick = () => { closeSheet(); buildToolbar(); doSolve(); };
+    });
+    buildToolbar();
   }
 
   // ---------------------------------------------------------- relations & dimensions
@@ -1937,17 +2061,17 @@
     }
     ctx.restore();
   }
-  function modifySheet() {
+  function modifySheet(focus) {
     const sel = st.sel, n = sel.length, lines = sel.filter((e) => e.kind === "line");
     const axis = lines[lines.length - 1];
     st.nextHL = { a: st.sel };
     openSheet(`<h2>Modify</h2><div class="sub">${n ? `${n} edge(s) selected` : "Select edges first: Select tool → Multi-select (or Shift+click / box select)."} </div>
-      <h3>Corners (two lines that meet)</h3><div class="row">${inpU("fr", "Fillet radius", st.lastFillet || "", "length")}${inpU("cd", "Chamfer length", st.lastChamfer || "", "length")}</div>
+      <h3 id="msFil">Corners (two lines that meet)</h3><div class="row">${inpU("fr", "Fillet radius", st.lastFillet || "", "length")}${inpU("cd", "Chamfer length", st.lastChamfer || "", "length")}</div>
       <div class="btnrow"><button class="btn" id="bFil" ${lines.length === 2 ? "" : "disabled"}>Fillet</button><button class="btn" id="bCha" ${lines.length === 2 ? "" : "disabled"}>Chamfer</button></div>
-      <h3>Offset (one edge)</h3><div class="row">${inpU("od", "Offset distance", st.lastOffset || "", "length", "lines: to the left of start → end; arcs: outwards")}</div><div class="btnrow"><button class="btn" id="bOff" ${n === 1 ? "" : "disabled"}>Offset copy</button></div>
-      <h3>Mirror</h3><div class="sub">Mirrors the other selected edges about the last selected line.</div><div class="btnrow"><button class="btn" id="bMir" ${n >= 2 && axis ? "" : "disabled"}>Mirror</button></div>
-      <h3>Linear pattern</h3><div class="row">${inp("ln", "Count (incl. original)", st.patN || 3)}${inpU("ldx", "Spacing Δx", st.patDx || 0, "length")}${inpU("ldy", "Spacing Δy", st.patDy || 0, "length")}</div><div class="btnrow"><button class="btn" id="bLin" ${n ? "" : "disabled"}>Linear pattern</button></div>
-      <h3>Circular pattern</h3><div class="row">${inp("cn", "Count (incl. original)", st.patCn || 6)}${inpU("ca", "Total angle", st.patCa || 360, "angle")}</div><div class="row">${inpU("ccx", "Centre x", st.patC ? st.patC[0] : 0, "length")}${inpU("ccy", "Centre y", st.patC ? st.patC[1] : 0, "length")}</div><div class="btnrow"><button class="btn" id="bCir" ${n ? "" : "disabled"}>Circular pattern</button></div>
+      <h3 id="msOff">Offset (one edge)</h3><div class="row">${inpU("od", "Offset distance", st.lastOffset || "", "length", "lines: to the left of start → end; arcs: outwards")}</div><div class="btnrow"><button class="btn" id="bOff" ${n === 1 ? "" : "disabled"}>Offset copy</button></div>
+      <h3 id="msMir">Mirror</h3><div class="sub">Mirrors the other selected edges about the last selected line.</div><div class="btnrow"><button class="btn" id="bMir" ${n >= 2 && axis ? "" : "disabled"}>Mirror</button></div>
+      <h3 id="msLin">Linear pattern</h3><div class="row">${inp("ln", "Count (incl. original)", st.patN || 3)}${inpU("ldx", "Spacing Δx", st.patDx || 0, "length")}${inpU("ldy", "Spacing Δy", st.patDy || 0, "length")}</div><div class="btnrow"><button class="btn" id="bLin" ${n ? "" : "disabled"}>Linear pattern</button></div>
+      <h3 id="msCir">Circular pattern</h3><div class="row">${inp("cn", "Count (incl. original)", st.patCn || 6)}${inpU("ca", "Total angle", st.patCa || 360, "angle")}</div><div class="row">${inpU("ccx", "Centre x", st.patC ? st.patC[0] : 0, "length")}${inpU("ccy", "Centre y", st.patC ? st.patC[1] : 0, "length")}</div><div class="btnrow"><button class="btn" id="bCir" ${n ? "" : "disabled"}>Circular pattern</button></div>
       <h3>Other</h3><div class="btnrow"><button class="btn" id="bCon" ${n ? "" : "disabled"}>Toggle construction</button><button class="btn danger" id="bDel" ${n ? "" : "disabled"}>Delete</button></div>
       <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
       const g = (id, q) => q ? numU(root.querySelector("#" + id).value, q) : num(root.querySelector("#" + id).value);
@@ -1959,6 +2083,7 @@
       root.querySelector("#bLin").onclick = () => { st.patN = Math.max(2, Math.round(g("ln") || 2)); st.patDx = g("ldx", "length") || 0; st.patDy = g("ldy", "length") || 0; run(() => FS.linearPattern(st.sk, sel, st.patN, st.patDx, st.patDy), (r) => `${r.length} edge(s) added`); };
       root.querySelector("#bCir").onclick = () => { st.patCn = Math.max(2, Math.round(g("cn") || 2)); st.patCa = g("ca", "angle") || 360; st.patC = [g("ccx", "length") || 0, g("ccy", "length") || 0]; run(() => FS.circularPattern(st.sk, sel, st.patCn, st.patC, st.patCa * D2R), (r) => `${r.length} edge(s) added`); };
       root.querySelector("#bCon").onclick = () => run(() => { for (const e of sel) e.construction = !e.construction; }, () => "Construction toggled (construction edges bound no area)");
+      if (focus) { const h = root.querySelector("#" + focus); if (h) { h.scrollIntoView({ block: "start" }); h.style.color = "var(--acc)"; } }
       root.querySelector("#bDel").onclick = () => run(() => { for (const e of sel) st.sk.remove(e); st.sk.rel = (st.sk.rel || []).filter((q) => FS.relationEntities(q).every((id) => st.sk.byId(id))); st.sel = []; }, () => "Deleted");
       root.querySelector("#bOk").onclick = closeSheet;
     });
@@ -2072,14 +2197,14 @@
       <table class="kv">${matPropsRows(m)}</table>${src ? `<div class="sub" style="margin-top:6px">Source: ${src}</div>` : ""}
       ${m.kind === "void" ? "" : `<h3>Heat generated in this area</h3>${sliderU("aq", "Volumetric heat source q‴", f.q || 0, "volheat", 0, st.sk.units.system === "nd" ? 10 : 1e7, "0 = none; e.g. a chip or a resistor")}`}
       ${fluidish ? (() => { const por = f.assigned >= 0 && st.sk.regions[f.assigned] ? st.sk.regions[f.assigned].porous : null; return `<h3>Porous zone (Darcy–Forchheimer)</h3><label class="switch">Packed bed, foam, filter or fin array as a porous medium<input type="checkbox" id="apo" ${por ? "checked" : ""}></label>${por ? `<div class="row">${inpU("aK", "Permeability K", por.K, "area")}${inpU("aC", "Forchheimer C_F", por.CF || 0, "ratio", "≈ 0.55 for packed beds")}</div><div class="sub">Momentum sink −(μ/K)u − (C_F ρ/√K)|u|u.</div>` : ""}`; })() : ""}
-      <div class="btnrow"><button class="btn" id="bVoid">Make empty (cut out)</button><button class="btn" id="bCustom">Edit / custom</button></div>
+      <div class="btnrow"><button class="btn" id="bVoid">Make empty (cut out)</button><button class="btn" id="bCustom">Edit properties</button></div>
       <div class="btnrow"><button class="btn" id="bDone">Done</button><button class="btn primary" id="bPick">Change material</button></div>`, (root) => {
       const aq = root.querySelector("#aq"); if (aq) aq.onchange = () => { const v = numU(aq.value, "volheat"); if (v == null) return; setAreaMaterial(fi, m, v); regionSheet(fi); };
       root.querySelector("#bPick").onclick = () => matPicker(fi);
       const apo = root.querySelector("#apo"); if (apo) apo.onchange = () => { setAreaPorous(fi, apo.checked ? { K: U.nd() ? 0.01 : 1e-8, CF: 0.55 } : null); regionSheet(fi); };
       const porIn = (id, key, q) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v == null || v < 0) return; const cur = Object.assign({}, st.sk.regions[FS.regions(st.sk).faces[fi].assigned].porous); cur[key] = v; setAreaPorous(fi, cur); }; };
       porIn("aK", "K", "area"); porIn("aC", "CF", "ratio");
-      root.querySelector("#bCustom").onclick = () => customMatSheet(fi, m);
+      root.querySelector("#bCustom").onclick = () => { st.customKind = null; customMatSheet(fi, m); };
       root.querySelector("#bVoid").onclick = () => { setAreaMaterial(fi, FS.matById("void")); regionSheet(fi); };
       root.querySelector("#bDone").onclick = () => { st.selFace = null; closeSheet(); render(); };
     });
@@ -2102,7 +2227,8 @@
       <div class="btnrow"><button class="btn" id="bBack">Back</button><button class="btn" id="bCustom">Custom…</button><button class="btn" id="bOnline">Search online</button></div>`, (root) => {
       const bindRows = () => root.querySelectorAll("[data-mid]").forEach((b) => b.onclick = () => {
         const id = decodeURIComponent(b.dataset.mid), m = all.find((x) => x.id === id && ((x.cat === "My materials") === (b.dataset.mine === "1")));
-        setAreaMaterial(fi, m); toast(`Area ${fi + 1}: ${m.name}`); regionSheet(fi);
+        setAreaMaterial(fi, m); toast(`Area ${fi + 1}: ${m.name}`);
+        if (m.kind === "void") regionSheet(fi); else { st.customKind = null; customMatSheet(fi, m); }   // properties pop up, ready to edit
       });
       bindRows();
       const ms = root.querySelector("#ms");
@@ -2113,24 +2239,38 @@
       root.querySelector("#bOnline").onclick = () => onlineSheet(fi, ms.value);
     });
   }
+  /* material properties: shown when a material is chosen (or Custom…), every value editable; Apply uses the
+     values for this area (an edited copy if anything changed), Save also keeps it in My materials */
   function customMatSheet(fi, base, note) {
     const b = base && base.kind !== "void" ? FS.matProps(base, st.sk.physics.Tref, st.sk.physics.pref) : { kind: "solid", rho: "", cp: "", k: "", mu: "", beta: "" };
     const kind = st.customKind || b.kind || "solid";
+    const tdep = base && (base.fn || base.gas);
     st.nextFace = fi;
-    openSheet(`<h2>Custom material</h2><div class="sub">${note || "Constant properties. Saved to “My materials” on this device and stored in the sketch."}</div>
-      <div class="field"><label for="cn">Name</label><input id="cn" type="text" value="${base && base.kind !== "void" ? (base.name || "").replace(/"/g, "") + (base.cat === "Custom" || base.src === "U" ? "" : " (custom)") : "My material"}"></div>
+    const sub = note || (base && base.kind !== "void" ? `Area ${fi + 1} (highlighted). Type any value to change it.${tdep ? ` Air, water and gases depend on temperature: these are the values at T_ref = ${fU(st.sk.physics.Tref, "temperature")}; editing one makes a constant-property copy.` : ""} Source: ${FS.MAT_SOURCES[base.src] || base.src || "user"}.` : "Constant properties. Saved to “My materials” on this device and stored in the sketch.");
+    openSheet(`<h2>${base && base.kind !== "void" ? "Material properties" : "Custom material"}</h2><div class="sub">${sub}</div>
+      <div class="field"><label for="cn">Name</label><input id="cn" type="text" value="${base && base.kind !== "void" ? (base.name || "").replace(/"/g, "") : "My material"}"></div>
       ${chipRow("ck", [["solid", "Solid"], ["fluid", "Fluid (liquid or gas)"]], kind)}
       <div class="row">${inpU("cr", "Density ρ", b.rho, "density")}${inpU("cc", "Specific heat c_p", b.cp, "cp")}</div>
       <div class="row">${inpU("ckk", "Conductivity k", b.k, "conductivity")}</div>
       ${kind === "fluid" ? `<div class="row">${inpU("cm", "Viscosity μ", b.mu, "dynvisc")}${inpU("cb", "Expansion β", b.beta, "expansion", "0 = no buoyancy")}</div>` : ""}
-      <div class="btnrow"><button class="btn" id="bBack">Back</button><button class="btn primary" id="bSave">Save & apply</button></div>`, (root) => {
+      <div class="btnrow grid2"><button class="btn" id="bBack">Back</button><button class="btn" id="bApply">Apply to area</button><button class="btn primary" id="bSave">Save to My materials</button>${base && base.kind !== "void" ? '<button class="btn" id="bLib">Reset values</button>' : ""}</div>`, (root) => {
       root.querySelectorAll("[data-ck]").forEach((x) => x.onclick = () => { st.customKind = x.dataset.ck; customMatSheet(fi, readM() || base, note); });
       const g = (id, q) => { const el = root.querySelector("#" + id); return el ? numU(el.value, q) : null; };
       const readM = () => ({ id: "my-" + Date.now().toString(36), name: root.querySelector("#cn").value.trim() || "My material", cat: "Custom", kind, rho: g("cr", "density"), cp: g("cc", "cp"), k: g("ckk", "conductivity"), mu: kind === "fluid" ? g("cm", "dynvisc") : undefined, beta: kind === "fluid" ? (g("cb", "expansion") || 0) : undefined, src: base && base.src === "W" ? "W" : "U" });
-      root.querySelector("#bBack").onclick = () => regionSheet(fi);
+      root.querySelector("#bBack").onclick = () => { st.customKind = null; regionSheet(fi); };
+      const changed0 = (m) => !base || base.kind === "void" || kind !== b.kind || ["rho", "cp", "k"].concat(kind === "fluid" ? ["mu", "beta"] : []).some((q) => !(Math.abs((+m[q] || 0) - (+b[q] || 0)) <= 1e-9 * Math.max(Math.abs(+b[q] || 0), 1e-30)));
+      const valid = (m) => (m.rho > 0 && m.cp > 0 && m.k > 0) && (kind !== "fluid" || m.mu > 0);
+      root.querySelector("#bApply").onclick = () => {
+        const m = readM(); if (!valid(m)) return toast(`Enter ρ, c_p, k${kind === "fluid" ? " and μ" : ""} (all > 0)`, true);
+        st.customKind = null;
+        if (!changed0(m)) { setAreaMaterial(fi, base); toast(`Area ${fi + 1}: ${base.name}`); return regionSheet(fi); }
+        if (base && base.kind !== "void" && m.name === base.name) m.name = base.name.replace(/ \(.*\)$/, "") + " (edited)";
+        snapshot(); setAreaMaterial(fi, m); toast(`Area ${fi + 1}: ${m.name}`); regionSheet(fi);
+      };
+      const lib = root.querySelector("#bLib"); if (lib) lib.onclick = () => { st.customKind = null; customMatSheet(fi, base, note); };
       root.querySelector("#bSave").onclick = () => {
         const m = readM();
-        if (!(m.rho > 0 && m.cp > 0 && m.k > 0) || (kind === "fluid" && !(m.mu > 0))) return toast(`Enter ρ, c_p, k${kind === "fluid" ? " and μ" : ""} (all > 0)`, true);
+        if (!valid(m)) return toast(`Enter ρ, c_p, k${kind === "fluid" ? " and μ" : ""} (all > 0)`, true);
         const mine = MY_MATS().filter((x) => x.name !== m.name); mine.push(m); LS.set("fsm.mats", mine);
         st.customKind = null; setAreaMaterial(fi, m); toast(`Saved “${m.name}”`); regionSheet(fi);
       };
@@ -2255,11 +2395,153 @@
       <div class="btnrow"><button class="btn primary" id="bOk">Close</button></div>`, (root) => { root.querySelector("#bOk").onclick = closeSheet; });
   }
 
+  /* ---- sketch tool panel (side rail): SolidWorks-style groups; a group opens its flyout when you hover over it
+     with a mouse or an S Pen / EMR pen (pointer events report pen hover), or when you tap it */
+  const NA = "not available yet";
+  const RAIL = [
+    { id: "select", icon: "select", label: "Select", act: "tool:select" },
+    { id: "draw", icon: "pencil", label: "Draw", items: [
+      ["tool:line", "line", "Line"], ["tool:cline", "cline", "Centerline", "construction line"], ["tool:rect", "rect", "Rectangle"], ["tool:slot", "slot", "Slot"],
+      ["tool:circle", "circle", "Circle"], ["tool:carc", "carc", "Centre-point arc"], ["tool:arc3", "arc3", "3-point arc"], ["tool:poly", "poly", "Polygon"],
+      [null, "spline", "Spline", NA], [null, "ellipse", "Ellipse", NA], [null, "parabola", "Parabola", NA], [null, "conic", "Conic", NA], [null, "point", "Point", NA], [null, "text", "Text", NA]] },
+    { id: "modify", icon: "trim", label: "Modify", items: [
+      ["tool:trim", "trim", "Trim", "power trim: tap a piece"], ["tool:extend", "extend", "Extend", "to the next edge"], ["tool:split", "split", "Split", "at a tapped point"],
+      ["mod:msFil", "fillet", "Sketch fillet", "two selected lines"], ["mod:msFil", "chamfer", "Sketch chamfer", "two selected lines"], ["mod:msOff", "offset", "Offset entities", "one selected edge"],
+      ["cut", "cut", "Cut (shape subtraction)"], [null, "copy", "Convert entities", NA], [null, "cline", "Intersection curve", NA]] },
+    { id: "copy", icon: "move", label: "Copy & arrange", items: [
+      ["mod:msMir", "mirror", "Mirror entities", "about the last selected line"], ["mod:msLin", "linpat", "Linear sketch pattern"], ["mod:msCir", "cirpat", "Circular sketch pattern"],
+      ["xf:move", "move", "Move entities"], ["xf:copy", "copy", "Copy entities"], ["xf:rotate", "rotate", "Rotate entities"], ["xf:scale", "scale", "Scale entities"],
+      [null, "mirror", "Dynamic mirror", NA], [null, "scale", "Stretch entities", NA]] },
+    { id: "define", icon: "dim", label: "Define", items: [
+      ["tool:dim", "dim", "Smart dimension"], ["tool:relate", "relate", "Add relations"], ["rel:list", "list", "Display / delete relations"], ["rel:full", "lock", "Fully define sketch"]] },
+    { id: "help", icon: "construct", label: "Helpers", items: [
+      ["constr", "construct", "Construction geometry", "toggle on the selection"], ["xy", "xy", "Type XY"], ["snap", "snap", "Snapping"], ["clear", "trash", "Clear all"], [null, "picture", "Sketch picture", NA]] },
+  ];
+  const railOn = () => st.tab === "sketch" && MODE !== "simple" && LS.get("fsm.rail", "left") !== "off";
+  const actGroup = () => { const a = st.railAct || "tool:" + st.tool; for (const g of RAIL) if (g.act === a || (g.items || []).some((it) => it[0] === a)) return g.id; return null; };
+  let railOpen = null, railTimer = null;
+  function runAct(a) {                     // the same actions as the toolbar (one code path)
+    if (a.startsWith("mod:")) { st.railAct = null; return modifySheet(a.slice(4)); }
+    if (a.startsWith("xf:")) return transformSheet(a.slice(3));
+    if (a === "rel:list") return relListSheet();
+    if (a === "rel:full") return fullyDefineSheet();
+    if (a === "constr") {
+      if (!st.sel.length) return toast("Select edges first (Select tool), then toggle construction", true);
+      snapshot(); for (const e of st.sel) e.construction = !e.construction; changed(); return toast("Construction toggled: construction edges bound no area");
+    }
+    const b = document.createElement("button"); b.dataset.act = a; b.style.display = "none"; $("toolbar").appendChild(b); b.click(); b.remove();
+  }
+  function railUpdate() {
+    const r = $("rail"), on = railOn(), side = LS.get("fsm.rail", "left");
+    r.classList.toggle("hidden", !on); r.classList.toggle("right", side === "right");
+    if (!on) { closeFly(); return; }
+    const cur = actGroup();
+    r.innerHTML = RAIL.map((g, i) => `${i === 1 ? '<div class="rsep"></div>' : ""}<button class="rgrp ${g.act ? "plain" : ""} ${cur === g.id ? "on" : ""} ${railOpen === g.id ? "open" : ""}" data-rg="${g.id}" title="${g.label}" aria-label="${g.label}" ${g.items ? 'aria-haspopup="true"' : ""}>${svg(g.icon)}</button>`).join("");
+    r.querySelectorAll("[data-rg]").forEach((b) => {
+      const g = RAIL.find((x) => x.id === b.dataset.rg);
+      b.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse" || e.pointerType === "pen") { clearTimeout(railTimer); if (g.items) openFly(g, b); else closeFly(); } });
+      b.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" || e.pointerType === "pen") railTimer = setTimeout(closeFly, 380); });
+      b.addEventListener("click", () => { if (g.act) { closeFly(); runAct(g.act); return; } if (railOpen === g.id) closeFly(); else openFly(g, b); });
+    });
+  }
+  function openFly(g, btn) {
+    railOpen = g.id; const f = $("flyout"), cur = st.railAct || "tool:" + st.tool;
+    f.innerHTML = `<h4>${g.label}</h4>` + g.items.map(([a, ic, lab, note]) => `<button class="fitem ${a && a === cur ? "on" : ""}" role="menuitem" ${a ? `data-fa="${a}"` : "disabled"}>${svg(ic)}<span>${lab}${note ? `<small>${note}</small>` : ""}</span></button>`).join("");
+    f.classList.remove("hidden");
+    const sr = stage.getBoundingClientRect(), br = btn.getBoundingClientRect(), rr = $("rail").getBoundingClientRect(), right = $("rail").classList.contains("right");
+    f.style.left = right ? "auto" : (rr.right - sr.left + 6) + "px"; f.style.right = right ? (sr.right - rr.left + 6) + "px" : "auto";
+    const h = Math.min(f.scrollHeight, sr.height - 16); f.style.maxHeight = (sr.height - 16) + "px";
+    f.style.top = Math.max(8, Math.min(br.top - sr.top - 6, sr.height - h - 8)) + "px";
+    f.querySelectorAll("[data-fa]").forEach((b) => b.addEventListener("click", () => { const a = b.dataset.fa; closeFly(); runAct(a); railUpdate(); }));
+    $("rail").querySelectorAll("[data-rg]").forEach((b) => b.classList.toggle("open", b.dataset.rg === g.id));
+  }
+  function closeFly() { railOpen = null; $("flyout").classList.add("hidden"); $("rail").querySelectorAll(".rgrp.open").forEach((b) => b.classList.remove("open")); }
+  $("flyout").addEventListener("pointerenter", () => clearTimeout(railTimer));
+  $("flyout").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" || e.pointerType === "pen") railTimer = setTimeout(closeFly, 380); });
+  document.addEventListener("pointerdown", (e) => { if (railOpen && !e.target.closest("#flyout") && !e.target.closest("#rail")) closeFly(); }, true);
+  window.__rail = { update: () => { railUpdate(); fit(); } };
+
+  /* Move / Copy / Rotate / Scale the selected edges */
+  function transformSheet(kind) {
+    const sel = st.sel; let c = [0, 0];
+    if (sel.length) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const e of sel) for (let k = 0; k <= 8; k++) { const p = e.point(k / 8); x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); } c = [(x0 + x1) / 2, (y0 + y1) / 2]; }
+    const T = st.xf = Object.assign({ dx: 0, dy: 0, n: 1, angle: 90, factor: 2 }, st.xf || {});
+    const title = { move: "Move entities", copy: "Copy entities", rotate: "Rotate entities", scale: "Scale entities" }[kind];
+    st.nextHL = { a: sel };
+    openSheet(`<h2>${title}</h2><div class="sub">${sel.length ? `${sel.length} selected edge(s), highlighted.` : "Select edges first (Select tool; Multi-select or box select for several)."} Relations are re-applied afterwards.</div>
+      ${chipRow("xk", [["move", "Move"], ["copy", "Copy"], ["rotate", "Rotate"], ["scale", "Scale"]], kind)}
+      ${kind === "move" || kind === "copy" ? `<div class="row">${inpU("xdx", "Δx", T.dx, "length")}${inpU("xdy", "Δy", T.dy, "length")}</div>${kind === "copy" ? `<div class="row">${inp("xn", "Number of copies", T.n)}</div>` : ""}` : ""}
+      ${kind === "rotate" ? `<div class="row">${inpU("xa", "Angle (counter-clockwise)", T.angle, "angle")}</div>` : ""}
+      ${kind === "scale" ? `<div class="row">${inp("xs", "Scale factor [–]", T.factor)}</div>` : ""}
+      ${kind === "rotate" || kind === "scale" ? `<div class="row">${inpU("xcx", "Centre x", c[0], "length")}${inpU("xcy", "Centre y", c[1], "length")}</div><div class="sub">Default centre: the middle of the selection.</div>` : ""}
+      <div class="btnrow"><button class="btn" id="xBack">Close</button><button class="btn primary" id="xGo" ${sel.length ? "" : "disabled"}>${title.split(" ")[0]}</button></div>`, (root) => {
+      root.querySelectorAll("[data-xk]").forEach((b) => b.onclick = () => transformSheet(b.dataset.xk));
+      const g = (id, q) => { const el = root.querySelector("#" + id); return el ? (q ? numU(el.value, q) : num(el.value)) : null; };
+      root.querySelector("#xBack").onclick = closeSheet;
+      root.querySelector("#xGo").onclick = () => {
+        const prm = { dx: g("xdx", "length") || 0, dy: g("xdy", "length") || 0, n: Math.max(1, Math.round(g("xn") || 1)), angle: (g("xa", "angle") || 0) * D2R, factor: g("xs") || 1, c: [g("xcx", "length") ?? c[0], g("xcy", "length") ?? c[1]] };
+        if (kind === "scale" && !(prm.factor > 0)) return toast("Scale factor must be > 0", true);
+        Object.assign(T, { dx: prm.dx, dy: prm.dy, n: prm.n, angle: prm.angle * R2D, factor: prm.factor });
+        snapshot();
+        try { const out = FS.transformEntities(st.sk, sel, kind, prm); FS.solveRelations(st.sk); if (kind === "copy") st.sel = sel.concat(out); changed(); toast(kind === "copy" ? `${out.length} edge(s) copied` : `${sel.length} edge(s) ${kind === "move" ? "moved" : kind === "rotate" ? "rotated" : "scaled"}`); transformSheet(kind); }
+        catch (err) { st.undo.pop(); toast(err.message, true); }
+      };
+    });
+  }
+  /* Display / delete relations */
+  function relListSheet() {
+    st.nextHL = { a: [] };
+    openSheet(`<h2>Relations and dimensions</h2><div class="sub">Every relation kept in this sketch. Press a row to highlight its edges; Delete removes it.</div>${relationsList()}
+      <div class="btnrow"><button class="btn primary" id="rOk">Done</button></div>`, (root) => {
+      bindRelList(root, relListSheet); root.querySelector("#rOk").onclick = closeSheet;
+    });
+  }
+  /* Fully define: how many degrees of freedom are left, and fix everything in place if wanted */
+  function fullyDefineSheet() {
+    const r = FS.solveRelations(st.sk), used = new Set((st.sk.rel || []).flatMap((q) => FS.relationEntities(q)));
+    const free = st.sk.entities.filter((e) => !used.has(e.id) && !e.construction);
+    st.nextHL = { a: free };
+    const dof = r.dof;
+    openSheet(`<h2>Fully define sketch</h2>
+      <div class="sub">${dof === 0 ? "The sketch is fully defined: every point is fixed by relations and dimensions." : dof != null ? `<b>${dof}</b> degree(s) of freedom left: the geometry can still move without breaking a relation.` : "The sketch is too large to count degrees of freedom."}
+      ${free.length ? ` ${free.length} edge(s) carry no relation at all (highlighted).` : ""}</div>
+      <div class="sub">To define it the SolidWorks way, add dimensions and relations (Define → Smart dimension / Add relations). Or fix everything where it is now:</div>
+      <div class="btnrow"><button class="btn" id="fClose">Close</button><button class="btn primary" id="fFix" ${dof === 0 ? "disabled" : ""}>Fix all edges in place</button></div>`, (root) => {
+      root.querySelector("#fClose").onclick = closeSheet;
+      root.querySelector("#fFix").onclick = () => {
+        snapshot(); st.sk.rel = st.sk.rel || [];
+        for (const e of st.sk.entities) if (!e.construction && !st.sk.rel.some((q) => q.type === "fix" && q.a === e.id)) st.sk.rel.push({ type: "fix", a: e.id });
+        const r2 = FS.solveRelations(st.sk); changed(); toast(r2.dof === 0 ? "Fully defined" : `${r2.dof} degree(s) of freedom left`); fullyDefineSheet();
+      };
+    });
+  }
+
+  /* Settings (gear in the top bar): everything that changes how the app looks and behaves */
+  function settingsSheet() {
+    openSheet(`<h2>Settings</h2>
+      <h3>Mode</h3>${chipRow("smode", [["simple", "Simple (shapes)"], ["advanced", "Advanced (sketch tools)"]], MODE)}
+      <h3>Sketch tool panel</h3>${chipRow("srail", [["left", "Left side"], ["right", "Right side"], ["off", "Off (toolbar only)"]], LS.get("fsm.rail", "left"))}
+      <div class="sub">The side panel groups the sketch tools (Draw, Modify, Copy & arrange, Define, Helpers); a group opens when you hover over it with a mouse or an S Pen / EMR pen, or when you tap it.</div>
+      <div class="list">
+        <button id="sUnits"><span>Units</span><span class="meta">${({ mm: "Engineering (mm, °C)", si: "SI (m, K)", imp: "Imperial", nd: "Non-dimensional" })[(st.sk.units || {}).system] || ""}</span></button>
+        <button id="sLook"><span>Appearance: colours, dark menus, text size</span><span class="meta">›</span></button>
+        <button id="sBg"><span>Background solving and the progress bubble</span><span class="meta">›</span></button>
+        <button id="sKeys"><span>Keyboard, mouse and pen shortcuts</span><span class="meta">›</span></button>
+      </div>
+      <div class="btnrow"><button class="btn primary" id="sOk">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-smode]").forEach((b) => b.onclick = () => { setMode(b.dataset.smode); settingsSheet(); });
+      root.querySelectorAll("[data-srail]").forEach((b) => b.onclick = () => { LS.set("fsm.rail", b.dataset.srail); if (window.__rail) window.__rail.update(); settingsSheet(); });
+      root.querySelector("#sUnits").onclick = unitsSheet; root.querySelector("#sLook").onclick = appearanceSheet;
+      root.querySelector("#sBg").onclick = backgroundSheet; root.querySelector("#sKeys").onclick = shortcutsSheet;
+      root.querySelector("#sOk").onclick = closeSheet;
+    });
+  }
   function menuSheet() {
     const saved = LS.get("fsm.saved", {});
     const names = Object.keys(saved).sort();
     openSheet(`<h2>Menu</h2>
       <h3>Examples</h3><div class="list">${FS.EXAMPLES.map((x, i) => `<button data-ex="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
+      ${FS.MECHANISMS ? `<h3>Engineering mechanisms</h3><div class="list">${FS.MECHANISMS.map((x, i) => `<button data-mech="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       <h3>Your sketches</h3>
       <div class="row">${'<div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" placeholder="name"></div>'}</div>
       <button class="btn primary block" id="bSave">Save</button>
@@ -2270,6 +2552,7 @@
       <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
       <p class="sub"><b>Open-source notice.</b> Includes Delaunator (github.com/mapbox/delaunator), which bundles robust-predicates (Unlicense).<br><br>ISC License<br><br>Copyright (c) 2026, Mapbox<br><br>Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.<br><br>THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>`, (root) => {
+      root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(FS.EXAMPLES[+b.dataset.ex].make()); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
       root.querySelector("#bSave").onclick = () => { const n = root.querySelector("#sname").value.trim(); if (!n) return toast("Enter a name", true); saved[n] = st.sk.toJSON(); LS.set("fsm.saved", saved); toast("Saved “" + n + "”"); menuSheet(); };
       root.querySelectorAll("[data-open]").forEach((b) => b.onclick = (ev) => {
@@ -2404,10 +2687,24 @@
   });
   document.addEventListener("keyup", (ev) => { if (ev.key === " ") { spaceDown = false; cv.style.cursor = ""; } });
   $("btnHelp").onclick = helpSheet;
+  $("btnSettings").onclick = () => settingsSheet();
 
   // ------------------------------------------------------- mesh / solve
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  function busy(on, title) { $("busy").classList.toggle("hidden", !on); if (title) $("busyTitle").textContent = title; if (on) { $("busyLog").textContent = ""; $("busyEta").classList.add("hidden"); } }
+  function busy(on, title) { $("busy").classList.toggle("hidden", !on); if (title) $("busyTitle").textContent = title; if (on) { $("busyLog").textContent = ""; $("busyEta").classList.add("hidden"); $("busyRes").classList.add("hidden"); $("btnPause").classList.add("hidden"); $("btnStopKeep").classList.add("hidden"); } }
+  // live residual history (Newton): log10 |R| per iteration, newest on the right
+  function drawResiduals() {
+    const s = current, H = s && s.liveHist; if (!H || H.length < 2) return;
+    const c = $("busyRes"); c.classList.remove("hidden");
+    const dpr = window.devicePixelRatio || 1, W = c.clientWidth || 320, Hh = c.clientHeight || 90; c.width = W * dpr; c.height = Hh * dpr;
+    const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, Hh);
+    const v = H.slice(-240).map((r) => Math.log10(Math.max(r, 1e-300))), lo = Math.min(...v), hi = Math.max(...v), span = Math.max(hi - lo, 1);
+    g.strokeStyle = "rgba(120,130,140,.35)"; g.lineWidth = 1; g.font = "10px system-ui"; g.fillStyle = "#6b7785";
+    for (let d = Math.ceil(lo); d <= Math.floor(hi); d += Math.max(1, Math.round(span / 4))) { const y = 6 + (hi - d) / span * (Hh - 18); g.beginPath(); g.moveTo(30, y); g.lineTo(W - 4, y); g.stroke(); g.fillText("1e" + d, 2, y + 3); }
+    g.strokeStyle = "#1e88e5"; g.lineWidth = 1.6; g.beginPath();
+    v.forEach((r, i) => { const x = 30 + i / Math.max(v.length - 1, 1) * (W - 36), y = 6 + (hi - r) / span * (Hh - 18); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke();
+    g.fillStyle = "#6b7785"; g.fillText("residual |R| per Newton iteration", 32, Hh - 3);
+  }
   // ---------------------------------------------------------- solve progress, time left, background solving
   const fmtEta = (s) => s == null ? "estimating time left…" : s < 60 ? `about ${Math.max(1, Math.round(s))} s left` :
     s < 600 ? `about ${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s left` : s < 7200 ? `about ${Math.round(s / 60)} min left` : `about ${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min left`;
@@ -2421,6 +2718,7 @@
     $("busyBar").style.width = (100 * p.f).toFixed(1) + "%";
     const phase = p.phase === "transient" ? "time stepping" : "steady state";
     $("busyEtaText").textContent = `${Math.round(100 * p.f)} % · ${fmtEta(p.eta)} · ${phase}`;
+    drawResiduals();
     document.title = `${Math.round(100 * p.f)} % · ${p.eta == null ? "…" : Math.ceil(p.eta / 60) + " min"} — ${baseTitle}`;
     const N = solveNative(), now = Date.now();
     if (N && now - lastNative > 1000) { lastNative = now; N.update({ f: p.f, eta: p.eta == null ? -1 : p.eta, text: phase }).catch(() => {}); }
@@ -2457,7 +2755,9 @@
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && $("sheet") && !$("sheet").classList.contains("hidden") && $("sheet").querySelector("#bPerm")) backgroundSheet(); });
   function blog(s) { const L = $("busyLog"); L.textContent += s + "\n"; L.scrollTop = L.scrollHeight; }
   let current = null;
-  $("btnCancel").onclick = () => { if (current) current.cancel = true; };
+  $("btnCancel").onclick = () => { if (current) { current.paused = false; current.cancel = true; } };
+  $("btnPause").onclick = () => { if (!current) return; current.paused = !current.paused; $("btnPause").textContent = current.paused ? "Resume" : "Pause"; $("busyTitle").textContent = current.paused ? "Paused (nothing is lost)" : "Solving…"; };
+  $("btnStopKeep").onclick = () => { if (current) { current.paused = false; current.stopKeep = true; $("busyTitle").textContent = "Stopping after this time step…"; } };
 
   function engineOK() {
     if (FS.engine !== "server") return true;
@@ -2487,30 +2787,326 @@
     }
   }
 
-  async function doSolve() {
+  /* ---- parameter sweeps: one input varied over a range, steady solves, outputs compared in a table and a plot */
+  function sweepParams() {
+    const P = [], ents = st.sk.entities.filter((e) => !e.construction);
+    for (const e of ents) {
+      const b = e.bc, nm = `edge #${e.id}`;
+      if (b.flow === "inlet" || b.flow === "flowrate") P.push({ id: "fv" + e.id, label: `Inlet ${b.flow === "flowrate" ? "flow rate" : "speed"} · ${nm}`, q: b.flow === "flowrate" ? "flowline" : "velocity", get: () => +b.flowVal[0], set: (v) => { b.flowVal[0] = v; }, e });
+      if (b.flow === "pressure") P.push({ id: "fp" + e.id, label: `Pressure · ${nm}`, q: "pressure", get: () => +b.flowVal[0], set: (v) => { b.flowVal[0] = v; }, e });
+      if (b.flow === "moving") P.push({ id: "fm" + e.id, label: `Wall speed · ${nm}`, q: "velocity", get: () => +b.flowVal[0], set: (v) => { b.flowVal[0] = v; }, e });
+      if (b.heat === "temperature") P.push({ id: "ht" + e.id, label: `Temperature · ${nm}`, q: "temperature", get: () => +b.heatVal[0], set: (v) => { b.heatVal[0] = v; }, e });
+      if (b.heat === "flux") P.push({ id: "hq" + e.id, label: `Heat flux · ${nm}`, q: "heatflux", get: () => +b.heatVal[0], set: (v) => { b.heatVal[0] = v; }, e });
+      if (b.heat === "convection" || b.heat === "convrad") P.push({ id: "hh" + e.id, label: `Heat transfer coeff. h · ${nm}`, q: "htc", get: () => +b.heatVal[0], set: (v) => { b.heatVal[0] = v; }, e });
+    }
+    (st.sk.regions || []).forEach((r, i) => { if (+r.q) P.push({ id: "aq" + i, label: `Heat source · ${r.label || r.mat.name}`, q: "volheat", get: () => +r.q, set: (v) => { r.q = v; } }); });
+    return P;
+  }
+  function sweepOutputs(s) {
+    const o = {}, m = s.m, n2 = m.n2, d = s.diagnostics();
+    if (s.heat) { let T = -Infinity; for (let i = 0; i < n2; i++) T = Math.max(T, s.U[s.oT + i]); o.Tmax = T; }
+    if (s.flow) {
+      let v = 0; for (let i = 0; i < n2; i++) v = Math.max(v, Math.hypot(s.U[i], s.U[n2 + i])); o.vmax = v; o.Q = d.inflow;
+      let plo = Infinity, phi = -Infinity; const f = s.field("p"); for (let i = 0; i < f.length; i++) { plo = Math.min(plo, f[i]); phi = Math.max(phi, f[i]); } o.dp = phi - plo;
+    }
+    return o;
+  }
+  const SWEEP_OUT = [["Tmax", "Peak temperature", "temperature"], ["vmax", "Maximum speed", "velocity"], ["Q", "Flow rate (per unit depth)", "flowline"], ["dp", "Pressure difference (max − min)", "pressure"]];
+  function sweepSheet() {
+    const P = sweepParams(), S = st.sweep = Object.assign({ pid: P[0] && P[0].id, n: 5 }, st.sweep || {});
+    const par = P.find((x) => x.id === S.pid) || P[0];
+    if (par && (S.lo == null || S.pidUsed !== par.id)) { const v = par.get(); S.lo = v * 0.5 || 0; S.hi = v * 1.5 || 1; S.pidUsed = par.id; }
+    st.nextHL = { a: par && par.e ? [par.e] : [] };
+    openSheet(`<h2>Parameter sweep</h2><div class="sub">Solve the model several times with one input changed, then compare the results. Each run is a steady solve on the current mesh.</div>
+      ${P.length ? `<div class="field"><label for="swp">Input to vary</label><select id="swp">${P.map((x) => `<option value="${x.id}" ${par && x.id === par.id ? "selected" : ""}>${x.label} (now ${fU(x.get(), x.q, 3)})</option>`).join("")}</select></div>
+      <div class="row">${inpU("swlo", "From", S.lo, par.q)}${inpU("swhi", "To", S.hi, par.q)}${inp("swn", "Runs", S.n)}</div>` : '<p class="sub">No boundary condition or heat source with a value to vary: set an inlet, pressure, temperature, heat flux or heat source first.</p>'}
+      ${S.res && S.res.pid === (par && par.id) ? sweepTable(S.res) : ""}
+      <div class="btnrow"><button class="btn" id="swClose">Close</button>${P.length ? '<button class="btn primary" id="swGo">Run sweep ▶</button>' : ""}</div>`, (root) => {
+      root.querySelector("#swClose").onclick = closeSheet;
+      const sel = root.querySelector("#swp"); if (sel) sel.onchange = () => { S.pid = sel.value; S.lo = null; sweepSheet(); };
+      const go = root.querySelector("#swGo"); if (go) go.onclick = () => {
+        S.lo = numU(root.querySelector("#swlo").value, par.q); S.hi = numU(root.querySelector("#swhi").value, par.q); S.n = Math.max(2, Math.min(25, Math.round(num(root.querySelector("#swn").value) || 5)));
+        if (S.lo == null || S.hi == null) return toast("Enter both ends of the range", true);
+        runSweep(par, S);
+      };
+      const cp = root.querySelector("#swCsv"); if (cp) cp.onclick = () => copyText(S.res.csv);
+      root.querySelectorAll("[data-swrun]").forEach((b) => b.onclick = () => { const v = S.res.rows[+b.dataset.swrun].v; snapshot(); par.set(v); changed(false); closeSheet(); toast(`${par.label} = ${fU(v, par.q, 4)}: solving`); doSolve(true); });
+      const c = root.querySelector("#swPlot"); if (c && S.res) plotSweep(c, S.res, S.out || "Tmax");
+      root.querySelectorAll("[data-swo]").forEach((b) => b.onclick = () => { S.out = b.dataset.swo; sweepSheet(); });
+    });
+  }
+  function sweepTable(res) {
+    const cols = SWEEP_OUT.filter(([k]) => res.rows.some((r) => r.o[k] != null && isFinite(r.o[k])));
+    const S = st.sweep; if (!cols.some(([k]) => k === S.out)) S.out = cols[0] && cols[0][0];
+    return `<h3>Results</h3>${chipRow("swo", cols.map(([k, l]) => [k, l]), S.out)}<canvas id="swPlot" style="width:100%;height:170px;border:1px solid var(--line);border-radius:10px"></canvas>
+      <table class="kv"><tr><td><b>${res.label}</b></td>${cols.map(([, l]) => `<td><b>${l}</b></td>`).join("")}<td></td></tr>
+      ${res.rows.map((r, i) => `<tr><td>${fU(r.v, res.q, 4)}</td>${cols.map(([k, , q]) => `<td>${r.err ? "–" : fU(r.o[k], q, 4)}</td>`).join("")}<td><button class="chip" data-swrun="${i}">Show</button></td></tr>`).join("")}</table>
+      <div class="btnrow"><button class="btn" id="swCsv">Copy CSV</button></div>`;
+  }
+  function plotSweep(c, res, key) {
+    const def = SWEEP_OUT.find(([k]) => k === key); if (!def) return;
+    const pts = res.rows.filter((r) => !r.err && isFinite(r.o[key])).map((r) => [r.v, r.o[key]]);
+    const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
+    const g = c.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); if (pts.length < 1) return;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys) === y0 ? y0 + 1 : Math.max(...ys);
+    const ml = 64, mr = 12, mt = 10, mb = 26, X = (v) => ml + (v - x0) / ((x1 - x0) || 1) * (W - ml - mr), Y = (v) => H - mb - (v - y0) / (y1 - y0) * (H - mt - mb);
+    g.font = "11px system-ui"; g.fillStyle = "#5d6b7a"; g.strokeStyle = "#e3e8ee";
+    for (let k = 0; k <= 4; k++) { const v = y0 + (y1 - y0) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(fU(v, def[2], 3), 2, y + 4); }
+    g.fillText(fU(x0, res.q, 3), ml, H - 8); g.textAlign = "right"; g.fillText(fU(x1, res.q, 3), W - mr, H - 8); g.textAlign = "left";
+    g.strokeStyle = "#1e88e5"; g.lineWidth = 2; g.beginPath(); pts.forEach((p, i) => { if (i) g.lineTo(X(p[0]), Y(p[1])); else g.moveTo(X(p[0]), Y(p[1])); }); g.stroke();
+    g.fillStyle = "#1e88e5"; for (const p of pts) { g.beginPath(); g.arc(X(p[0]), Y(p[1]), 3.5, 0, 7); g.fill(); }
+  }
+  async function runSweep(par, S) {
+    if (unsetInterfaces().length) return toast("Choose thin wall / open for the fluid interfaces first (Solve once)", true);
+    if (!st.mesh) { if (!(await doMesh(false))) return; }
+    const v0 = par.get(), vals = Array.from({ length: S.n }, (_, i) => S.lo + (S.hi - S.lo) * i / (S.n - 1)), rows = [];
+    const tr = st.sk.physics.transient, trOn = tr && tr.on; if (trOn) tr.on = false;
+    busy(true, `Sweep: run 1 of ${S.n}…`); await sleep(30);
+    let cancelled = false;
+    try {
+      for (let i = 0; i < vals.length; i++) {
+        $("busyTitle").textContent = `Sweep: run ${i + 1} of ${vals.length} · ${fU(vals[i], par.q, 3)}`;
+        par.set(vals[i]); st.sk._reg = null;
+        const s = new FS.Solver(st.mesh, st.sk, blog); current = s; s.onProgress = onSolveProgress;
+        try { await s.solve(); rows.push({ v: vals[i], o: sweepOutputs(s) }); }
+        catch (e) { if (e.message === "cancelled") { cancelled = true; break; } rows.push({ v: vals[i], o: {}, err: e.message }); }
+      }
+    } finally { par.set(v0); if (trOn) tr.on = true; current = null; busy(false); }
+    const cols = SWEEP_OUT.filter(([k]) => rows.some((r) => r.o[k] != null && isFinite(r.o[k])));
+    S.res = { pid: par.id, label: par.label.split(" · ")[0] + " [" + U.label(par.q).replace(/[\[\]]/g, "") + "]", q: par.q, rows,
+      csv: [par.label].concat(cols.map(([, l, q]) => `${l} ${U.label(q)}`)).join(",") + "\n" + rows.map((r) => [U.toDisp(r.v, par.q)].concat(cols.map(([k, , q]) => r.o[k] != null ? U.toDisp(r.o[k], q) : "")).join(",")).join("\n") };
+    toast(cancelled ? "Sweep cancelled" : `Sweep done: ${rows.length} runs`); sweepSheet();
+  }
+
+  /* ======== super vibrant mode: full screen, interactive, no annotations ========
+     Exits (all always active): swipe up from the bottom edge → Exit; Esc; Android Back / browser Back;
+     any error or a device that cannot keep up also ends it. Nothing else can capture the screen. */
+  const VIB_TOOLS = [["heat", "Heat"], ["cold", "Cold"], ["suction", "Suction (−p)"], ["push", "Push (+p)"], ["stir", "Stir"]];
+  const VIB_FIELDS = [["T", "Temperature"], ["speed", "Speed"], ["vort", "Swirl"], ["p", "Pressure"]];
+  const vibSet = () => Object.assign({ tool: "heat", field: "T", strength: 1, brush: 0.06, cmap: "fireice", glow: true, gravity: true, inflow: true, res: 140, speed: 1 }, LS.get("fsm.vib", {}));
+  function vibrantSheet() {
+    const V0 = vibSet(), save = () => LS.set("fsm.vib", V0);
+    openSheet(`<h2>Super vibrant mode</h2><div class="sub">Full screen and interactive: touch the flow to add heat or cold, suck or push fluid, or stir it. A fast real-time solver runs on this model's geometry: for exploring and showing, not for engineering numbers.<br><b>To leave:</b> swipe up from the bottom edge and tap Exit, or press Back, or Esc on a keyboard.</div>
+      <h3>Your finger</h3>${chipRow("vt", VIB_TOOLS, V0.tool)}
+      <h3>Strength</h3>${chipRow("vs", [[0.5, "Gentle"], [1, "Medium"], [2, "Strong"]], V0.strength)}
+      <h3>Brush size</h3>${chipRow("vbz", [[0.035, "Small"], [0.06, "Medium"], [0.1, "Large"]], V0.brush)}
+      <h3>Show</h3>${chipRow("vf", VIB_FIELDS, V0.field)}
+      <h3>Colours</h3>${chipRow("vc", [["fireice", "Fire & ice"], ["neon", "Neon"], ["aurora", "Aurora"], ["lava", "Lava"]], V0.cmap)}
+      <h3>Physics</h3>
+      <label class="switch">Gravity (warm fluid rises)<input type="checkbox" id="vg" ${V0.gravity ? "checked" : ""}></label>
+      <label class="switch">Inlets and moving walls drive the flow<input type="checkbox" id="vin" ${V0.inflow ? "checked" : ""}></label>
+      <label class="switch">Glow<input type="checkbox" id="vgl" ${V0.glow ? "checked" : ""}></label>
+      <h3>Speed of time</h3>${chipRow("vsp", [[0.5, "Slow"], [1, "Normal"], [2, "Fast"]], V0.speed)}
+      <h3>Detail</h3>${chipRow("vr", [[90, "Fast (older phones)"], [140, "Balanced"], [200, "Fine"]], V0.res)}
+      <div class="btnrow"><button class="btn" id="vClose">Close</button><button class="btn primary" id="vGo">Launch ▶</button></div>`, (root) => {
+      const chip = (grp, key, numeric) => root.querySelectorAll(`[data-${grp}]`).forEach((b) => b.onclick = () => { V0[key] = numeric ? +b.dataset[grp] : b.dataset[grp]; save(); root.querySelectorAll(`[data-${grp}]`).forEach((x) => x.classList.toggle("on", x === b)); });
+      chip("vt", "tool"); chip("vs", "strength", true); chip("vbz", "brush", true); chip("vf", "field"); chip("vc", "cmap"); chip("vsp", "speed", true); chip("vr", "res", true);
+      root.querySelector("#vg").onchange = (e) => { V0.gravity = e.target.checked; save(); };
+      root.querySelector("#vin").onchange = (e) => { V0.inflow = e.target.checked; save(); };
+      root.querySelector("#vgl").onchange = (e) => { V0.glow = e.target.checked; save(); };
+      root.querySelector("#vClose").onclick = closeSheet;
+      root.querySelector("#vGo").onclick = () => { closeSheet(); vibEnter(); };
+    });
+  }
+  const VIB = { on: false };
+  function vibEnter() {
+    if (VIB.on) return;
+    if (!st.sk.entities.length) return toast("Draw or open a model first", true);
+    const S = vibSet();
+    let sim;
+    try { sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow }); }
+    catch (e) { return toast("Vibrant mode cannot start: " + e.message, true); }
+    if (!sim.kind.some((k) => k === 1)) return toast("Vibrant mode needs a fluid area", true);
+    Object.assign(VIB, { on: true, S, sim, paused: false, raf: 0, slow: 0, lastT: 0, range: 1, pointers: new Map(), swipe: null, histPushed: false });
+    const el = $("vib"); el.classList.remove("hidden"); $("vibpanel").classList.add("hidden");
+    const hint = $("vibhint"); hint.classList.remove("gone"); clearTimeout(VIB.hintT); VIB.hintT = setTimeout(() => hint.classList.add("gone"), 2600);
+    try { history.pushState({ vib: 1 }, ""); VIB.histPushed = true; } catch (e) { VIB.histPushed = false; }
+    vibResize(); vibPanelBuild();
+    VIB.lastT = performance.now(); VIB.raf = requestAnimationFrame(vibFrame);
+  }
+  function vibExit(fromPop) {
+    if (!VIB.on) return;
+    VIB.on = false; cancelAnimationFrame(VIB.raf); clearTimeout(VIB.hintT);
+    VIB.pointers.clear(); VIB.sim = null;
+    $("vib").classList.add("hidden"); $("vibpanel").classList.add("hidden");
+    if (VIB.histPushed && !fromPop) { VIB.ignorePop = true; try { history.back(); } catch (e) { } }
+    VIB.histPushed = false;
+    render();
+  }
+  window.addEventListener("popstate", () => { if (VIB.ignorePop) { VIB.ignorePop = false; return; } if (VIB.on) vibExit(true); });
+  window.addEventListener("keydown", (ev) => {
+    if (!VIB.on) return;
+    if (ev.key === "Escape" || ev.key === "Esc") { ev.preventDefault(); vibExit(); }
+    else if (ev.key === " ") { VIB.paused = !VIB.paused; vibPanelBuild(); ev.preventDefault(); }
+    ev.stopImmediatePropagation();                                      // no app shortcuts behind the full screen
+  }, true);
+  document.addEventListener("visibilitychange", () => { if (VIB.on && document.visibilityState === "hidden") VIB.paused = true, vibPanelBuild(); });
+  function vibResize() {
+    const c = $("vibcv"), dpr = Math.min(2, window.devicePixelRatio || 1), W = c.clientWidth || innerWidth, H = c.clientHeight || innerHeight;
+    c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); VIB.dpr = dpr; VIB.W = W; VIB.H = H;
+    const [lo, hi] = st.sk.bbox(), m = 0.04, s = Math.min(W * (1 - 2 * m) / (hi[0] - lo[0]), H * (1 - 2 * m) / (hi[1] - lo[1]));
+    VIB.view = { s, cx: (lo[0] + hi[0]) / 2, cy: (lo[1] + hi[1]) / 2 };
+    // crisp domain edge: clip to the non-empty areas, outlines of the sketch
+    VIB.clip = new Path2D(); let R = null; try { R = FS.regions(st.sk); } catch (e) { R = null; }
+    const P = (q) => [W / 2 + (q[0] - VIB.view.cx) * s, H / 2 - (q[1] - VIB.view.cy) * s];
+    if (R) for (const f of R.faces) { if (f.kind === "void") continue; for (const poly of [f.outer].concat(f.holes)) { poly.forEach((q, i) => { const [x, y] = P(q); if (i) VIB.clip.lineTo(x, y); else VIB.clip.moveTo(x, y); }); VIB.clip.closePath(); } }
+    VIB.off = document.createElement("canvas"); VIB.off.width = VIB.sim.NX; VIB.off.height = VIB.sim.NY;
+    VIB.img = VIB.off.getContext("2d").createImageData(VIB.sim.NX, VIB.sim.NY); VIB.fld = new Float32Array(VIB.sim.NX * VIB.sim.NY);
+  }
+  window.addEventListener("resize", () => { if (VIB.on) vibResize(); });
+  function vibLut(name) {
+    if (VIB.lutName === name) return VIB.lut;
+    const c = FS.VIBRANT_MAPS[name] || FS.VIBRANT_MAPS.fireice, L = new Uint8ClampedArray(256 * 3);
+    for (let i = 0; i < 256; i++) { const t = i / 255 * (c.length - 1), k = Math.min(c.length - 2, Math.floor(t)), f = t - k; for (let j = 0; j < 3; j++) L[3 * i + j] = c[k][j] + f * (c[k + 1][j] - c[k][j]); }
+    VIB.lutName = name; VIB.lut = L; return L;
+  }
+  function vibFrame(now) {
+    if (!VIB.on) return;
+    try {
+      const sim = VIB.sim, S = VIB.S, dtReal = Math.min(0.05, Math.max(0.001, (now - VIB.lastT) / 1000)); VIB.lastT = now;
+      const t0 = performance.now();
+      if (!VIB.paused) { const n = dtReal > 0.025 ? 2 : 1; for (let k = 0; k < n; k++) sim.step((S.speed || 1) * dtReal / n); }
+      const cost = performance.now() - t0;
+      // a phone that cannot keep up: lower the detail; if even that is too slow, leave rather than freeze
+      VIB.slow = cost > 45 ? VIB.slow + 1 : Math.max(0, VIB.slow - 1);
+      if (VIB.slow > 25) {
+        if (S.res > 70) { S.res = Math.round(S.res * 0.7); VIB.sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow }); vibResize(); VIB.slow = 0; }
+        else { vibExit(); toast("Vibrant mode closed: this device is too slow for it", true, 5000); return; }
+      }
+      vibDraw();
+    } catch (e) { vibExit(); toast("Vibrant mode stopped: " + e.message, true, 6000); return; }
+    VIB.raf = requestAnimationFrame(vibFrame);
+  }
+  function vibDraw() {
+    const sim = VIB.sim, S = VIB.S, c = $("vibcv"), g = c.getContext("2d"), dpr = VIB.dpr, W = VIB.W, H = VIB.H, f = sim.field(S.field, VIB.fld);
+    // colour range: temperature fixed (±1.2 of the model's temperature scale); flow fields follow their own peaks smoothly
+    let lo, hi;
+    if (S.field === "T") {           // adaptive: the hottest (or coldest) fluid near the top of the colour scale
+      let m = 0; for (let k = 0; k < f.length; k++) { const a = Math.abs(f[k]); if (a > m && isFinite(a)) m = a; }
+      VIB.rangeT = Math.max(0.25, 0.92 * (VIB.rangeT || 1) + 0.08 * m * 0.85); lo = -VIB.rangeT; hi = VIB.rangeT;
+    } else {
+      let m = 0; for (let k = 0; k < f.length; k++) { const a = Math.abs(f[k]); if (a > m && isFinite(a)) m = a; }
+      VIB.range = Math.max(1e-6, 0.9 * VIB.range + 0.1 * Math.max(m * 0.7, 1e-6));
+      lo = S.field === "speed" ? 0 : -VIB.range; hi = VIB.range;
+    }
+    const L = vibLut(S.field === "speed" && S.cmap === "fireice" ? "neon" : S.cmap), d = VIB.img.data, NX = sim.NX, NY = sim.NY, sc = 255 / (hi - lo);
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i, o = 4 * ((NY - 1 - j) * NX + i), v = f[k];
+      if (!isFinite(v)) { d[o + 3] = 0; continue; }
+      let q = (v - lo) * sc; q = q < 0 ? 0 : q > 255 ? 255 : q; q |= 0;
+      d[o] = L[3 * q]; d[o + 1] = L[3 * q + 1]; d[o + 2] = L[3 * q + 2]; d[o + 3] = 255;
+    }
+    VIB.off.getContext("2d").putImageData(VIB.img, 0, 0);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = "#05060a"; g.fillRect(0, 0, W, H);
+    const v = VIB.view, X = W / 2 + (sim.x0 - v.cx) * v.s, Y = H / 2 - (sim.y0 + NY * sim.dx - v.cy) * v.s, Wd = NX * sim.dx * v.s, Hd = NY * sim.dx * v.s;
+    g.save(); g.clip(VIB.clip, "evenodd");
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high"; g.drawImage(VIB.off, X, Y, Wd, Hd);
+    if (S.glow) { g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.35; g.filter = `blur(${Math.max(4, Math.round(sim.dx * v.s * 1.4))}px)`; g.drawImage(VIB.off, X, Y, Wd, Hd); g.filter = "none"; g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; }
+    g.restore();
+    // clean outlines
+    g.strokeStyle = "rgba(235,242,255,.55)"; g.lineWidth = 1.2; g.lineJoin = "round"; g.lineCap = "round"; g.beginPath();
+    const vv = { sx: (x) => W / 2 + (x - v.cx) * v.s, sy: (y) => H / 2 - (y - v.cy) * v.s };
+    for (const e of st.sk.entities) if (!e.construction) FS.entPath(g, vv, e);
+    g.stroke();
+    // your fingers: a soft ring where you touch
+    for (const t of VIB.pointers.values()) { if (t.swipe) continue; g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 1.5; g.beginPath(); g.arc(t.sx, t.sy, Math.max(10, S.brush * Math.min(W, H) * 0.6), 0, 7); g.stroke(); }
+  }
+  // touch / pen / mouse on the full-screen canvas
+  const vibWorld = (x, y) => [VIB.view.cx + (x - VIB.W / 2) / VIB.view.s, VIB.view.cy - (y - VIB.H / 2) / VIB.view.s];
+  function vibPointer(ev, phase) {
+    if (!VIB.on) return;
+    const r = $("vibcv").getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, id = ev.pointerId;
+    if (phase === "down") {
+      if (!$("vibpanel").classList.contains("hidden")) { $("vibpanel").classList.add("hidden"); return; }
+      const edge = y > VIB.H - 44;
+      const t = { sx: x, sy: y, x0: x, y0: y, t: performance.now(), swipe: edge };
+      VIB.pointers.set(id, t); try { $("vibcv").setPointerCapture(id); } catch (e) { }
+      if (!edge) vibApply(id, t, 0, 0);
+      return;
+    }
+    const t = VIB.pointers.get(id); if (!t) return;
+    if (phase === "move") {
+      const dtm = Math.max(1, performance.now() - t.t) / 1000, vx = (x - t.sx) / dtm, vy = (y - t.sy) / dtm;
+      t.sx = x; t.sy = y; t.t = performance.now();
+      if (t.swipe) { if (t.y0 - y > 50) { vibOpenPanel(); VIB.pointers.delete(id); VIB.sim && VIB.sim.setTouch(id, null); } return; }
+      vibApply(id, t, vx, vy);
+    } else {
+      VIB.pointers.delete(id); if (VIB.sim) VIB.sim.setTouch(id, null);
+    }
+  }
+  function vibApply(id, t, vx, vy) {
+    const [wx, wy] = vibWorld(t.sx, t.sy), s = VIB.view.s, [lo, hi] = st.sk.bbox();
+    VIB.sim.setTouch(id, { x: wx, y: wy, vx: vx / s, vy: -vy / s, tool: VIB.S.tool, strength: VIB.S.strength, radius: VIB.S.brush * Math.max(hi[0] - lo[0], hi[1] - lo[1]) });
+  }
+  for (const [ev, ph] of [["pointerdown", "down"], ["pointermove", "move"], ["pointerup", "up"], ["pointercancel", "up"], ["lostpointercapture", "up"]]) $("vibcv").addEventListener(ev, (e) => { e.preventDefault(); vibPointer(e, ph); }, { passive: false });
+  // the bottom-edge strip also starts the swipe (above the canvas so it always catches the gesture)
+  $("vibedge").addEventListener("pointerdown", (e) => { e.preventDefault(); const r = $("vibcv").getBoundingClientRect(); VIB.edgeY = e.clientY - r.top; VIB.edgeId = e.pointerId; try { $("vibedge").setPointerCapture(e.pointerId); } catch (er) { } }, { passive: false });
+  $("vibedge").addEventListener("pointermove", (e) => { if (VIB.edgeId !== e.pointerId) return; const r = $("vibcv").getBoundingClientRect(); if (VIB.edgeY - (e.clientY - r.top) > 40) { VIB.edgeId = null; vibOpenPanel(); } }, { passive: false });
+  $("vibedge").addEventListener("pointerup", () => { VIB.edgeId = null; });
+  $("vibedge").addEventListener("click", () => vibOpenPanel());              // a tap on the very bottom edge opens it too
+  function vibOpenPanel() { if (!VIB.on) return; vibPanelBuild(); $("vibpanel").classList.remove("hidden"); $("vibhint").classList.add("gone"); }
+  function vibPanelBuild() {
+    if (!VIB.S) return;
+    $("vtools").innerHTML = VIB_TOOLS.map(([k, l]) => `<button class="vb ${VIB.S.tool === k ? "on" : ""}" data-vtool="${k}">${l}</button>`).join("");
+    $("vfields").innerHTML = VIB_FIELDS.map(([k, l]) => `<button class="vb ${VIB.S.field === k ? "on" : ""}" data-vfield="${k}">${l}</button>`).join("");
+    $("vPause").textContent = VIB.paused ? "Resume" : "Pause";
+    $("vtools").querySelectorAll("[data-vtool]").forEach((b) => b.onclick = () => { VIB.S.tool = b.dataset.vtool; LS.set("fsm.vib", VIB.S); vibPanelBuild(); });
+    $("vfields").querySelectorAll("[data-vfield]").forEach((b) => b.onclick = () => { VIB.S.field = b.dataset.vfield; VIB.range = 1; LS.set("fsm.vib", VIB.S); vibPanelBuild(); });
+  }
+  $("vPause").onclick = () => { VIB.paused = !VIB.paused; vibPanelBuild(); };
+  $("vReset").onclick = () => { if (!VIB.on) return; VIB.sim = new FS.VibrantSim(st.sk, { res: VIB.S.res, gravity: VIB.S.gravity, inflow: VIB.S.inflow }); vibResize(); $("vibpanel").classList.add("hidden"); };
+  $("vExit").onclick = () => vibExit();
+
+  /* pre-solve checks: errors block the run, warnings can be accepted; tapping a row highlights its edges */
+  function checkSheet(issues, then) {
+    const errs = issues.filter((i) => i.level === "error").length, warns = issues.filter((i) => i.level === "warn").length;
+    openSheet(`<h2>Check before solving</h2><div class="sub">${!issues.length ? "No problems found: boundary conditions, materials, units and time step look consistent." : `${errs ? `<b>${errs} error${errs > 1 ? "s" : ""}</b> must be fixed before solving. ` : ""}${warns ? `${warns} warning${warns > 1 ? "s" : ""}: you can solve anyway.` : ""}`}</div>
+      <div>${issues.map((i, k) => `<button class="chk ${i.level}" ${i.ents.length ? `data-hl="${i.ents.join(",")}"` : ""} data-ck="${k}"><b class="lv">${i.level === "error" ? "!" : i.level === "warn" ? "▲" : "i"}</b><span>${i.msg}</span></button>`).join("")}</div>
+      <div class="btnrow"><button class="btn" id="kClose">${then ? "Fix first" : "Close"}</button>${then && !errs ? '<button class="btn primary" id="kGo">Solve anyway ▶</button>' : ""}</div>`, (root) => {
+      root.querySelector("#kClose").onclick = closeSheet;
+      const go = root.querySelector("#kGo"); if (go) go.onclick = () => { closeSheet(); then(); };
+    });
+  }
+  function runChecks(show) {
+    let issues = []; try { issues = FS.preflight(st.sk, st.mesh); } catch (e) { issues = [{ level: "warn", msg: "The checks could not run: " + e.message, ents: [] }]; }
+    if (show) checkSheet(issues, null);
+    return issues;
+  }
+  async function doSolve(skipCheck) {
     if (unsetInterfaces().length) return interfaceAsk(doSolve);
+    if (skipCheck !== true && !window.__skipChecks) {             // (test drivers set __skipChecks; the checks have their own test)
+      const issues = runChecks(false).filter((i) => i.level !== "info");
+      if (issues.length) return checkSheet(issues, () => doSolve(true));
+    }
     if (!st.mesh) { if (!(await doMesh(false))) return; }
     busy(true, "Solving…");
     await sleep(30);
     try {
-      const s = new FS.Solver(st.mesh, st.sk, blog);
+      const comp = !!(st.sk.physics.comp && st.sk.physics.comp.on);
+      const s = comp ? new FS.CompSolver(st.mesh, st.sk, blog) : new FS.Solver(st.mesh, st.sk, blog);
       current = s;
-      blog(`${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
+      blog(comp ? `${s.nc} gas cells (compressible ${s.mu0 ? "Navier–Stokes" : "Euler"}${s.axi ? ", axisymmetric" : ""})` : `${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
       if (s.ndof > 60000) blog("Large problem — this may take a while on a phone.");
       const trn = st.sk.physics.transient;
+      $("btnPause").classList.remove("hidden"); $("btnPause").textContent = "Pause";
+      $("btnStopKeep").classList.toggle("hidden", !(trn && trn.on && s.transient));
       s.onProgress = onSolveProgress; await solveStarted();
       if (trn && trn.on && s.transient) await s.transient(); else await s.solve();
       solveEnded(true, `Finished in ${fU(s.info.time, "cputime", 3)}`);
       st.solver = s; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics();
       busy(false);
-      st.field = s.flow ? (s.heat && st.sk.physics.showField === "T" ? "T" : "speed") : "T";
+      const sf = st.sk.physics.showField;
+      if (st.sk.physics.display && st.sk.physics.display.overlay && !st.sk._displayApplied) { st.disp.overlay = st.sk.physics.display.overlay; st.sk._displayApplied = true; saveDisp(); }   // an example's recommended overlay, once
+      st.field = s.compressible ? (["mach", "p", "rho", "T", "schlieren", "speed", "vort", "pt"].includes(sf) ? sf : "mach") : !s.flow ? "T" : sf === "T" && s.heat ? "T" : ["speed", "p", "vort", "u", "v"].includes(sf) ? sf : "speed";
       setTab("results"); fit();
       const d = st.diag;
-      let msg = `Solved in ${fU(s.info.time, "cputime", 3)}` + (s.history ? ` · ${s.info.steps} time steps` : "");
-      if (s.heat) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
-      if (s.flow) msg += ` · mass ${Math.abs(d.netOutflow) <= 1e-8 * Math.max(1e-12, d.inflow) + 1e-14 ? "✓" : "⚠"}`;
+      let msg = (s.info.stoppedAt != null ? `Stopped at t = ${fU(s.t, "time")}: ${s.info.stoppedAt} steps kept` : `Solved in ${fU(s.info.time, "cputime", 3)}`) + (s.history && s.info.stoppedAt == null ? ` · ${s.info.steps} time steps` : "");
+      if (s.compressible) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · ${s.info.steps ? s.info.steps + " time steps" : s.info.iterations + " iterations" + (s.info.converged ? " ✓" : " (not fully converged)")} · peak Mach ${d.Mmax.toFixed(2)} · mass ${Math.abs(d.massRel) < 5e-3 ? "✓" : "⚠"}`;
+      else if (s.heat) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
+      if (s.flow && !s.compressible) msg += ` · mass ${Math.abs(d.netOutflow) <= 1e-8 * Math.max(1e-12, d.inflow) + 1e-14 ? "✓" : "⚠"}`;
       toast(msg, false, 3500);
-      if (s.warnings.length) setTimeout(() => toast(s.warnings[0], true, 5000), 3600);
+      if (s.warnings && s.warnings.length) setTimeout(() => toast(s.warnings[0], true, 5000), 3600);
     } catch (e) {
       busy(false); solveEnded(false, e.message === "cancelled" ? "Cancelled" : "Solve failed: " + e.message);
       toast(e.message === "cancelled" ? "Cancelled" : "Solve failed: " + e.message, e.message !== "cancelled", 6000);
@@ -2542,15 +3138,17 @@
 
   // Android hardware back: close sheet -> stop drawing -> previous tab -> leave the app
   const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-  if (capApp) capApp.addListener("backButton", () => {
+  function onBack() {
+    if (VIB.on) { vibExit(); return; }                       // Back always leaves vibrant mode
     if (!$("busy").classList.contains("hidden")) { if (current) current.cancel = true; return; }
     if (!$("sheet").classList.contains("hidden")) { closeSheet(); return; }
     if (st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
     if (st.meshPlace) { st.meshPlace = null; buildToolbar(); render(); return; }
     const order = ["sketch", "bc", "mesh", "solve", "results"], i = order.indexOf(st.tab);
     if (i > 0) { setTab(order[i - 1]); return; }
-    capApp.exitApp();
-  });
-  window.__app = { closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+    if (capApp) capApp.exitApp();
+  }
+  if (capApp) capApp.addListener("backButton", onBack);
+  window.__app = { timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 

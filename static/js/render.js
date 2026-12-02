@@ -17,6 +17,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     rainbow: [[110, 64, 170], [64, 92, 228], [26, 160, 240], [40, 210, 190], [80, 235, 110], [190, 240, 60], [255, 200, 40], [255, 120, 30], [230, 40, 40]],
     neon: [[20, 4, 60], [90, 0, 180], [200, 0, 220], [255, 40, 140], [255, 120, 40], [255, 220, 0], [140, 255, 90], [0, 255, 220]],
     gray: [[12, 12, 12], [245, 245, 245]],
+    // perceptually even maps for transient results: thermal (navy → purple → red → yellow, cmocean-like)
+    // for temperature, balance (blue → white → red) for pressure and vorticity
+    thermal: [[4, 35, 51], [23, 51, 122], [85, 59, 157], [129, 79, 143], [175, 95, 130], [222, 112, 101], [249, 146, 66], [249, 196, 65], [232, 250, 91]],
+    balance: [[24, 28, 67], [13, 77, 140], [50, 129, 176], [154, 182, 203], [241, 236, 236], [222, 154, 131], [188, 80, 58], [134, 21, 34], [60, 9, 18]],
   };
   FS.CMAPS = Object.keys(CM);
   /* 256-entry LUT, optionally quantised into n colour bands */
@@ -44,13 +48,28 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
   /* colour range of a field: auto (data), symmetric about 0, or custom [lo, hi] */
   FS.fieldRange = function (s, name, mode, custom) {
-    const f = s.field(name); let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < f.length; i++) { if (f[i] < lo) lo = f[i]; if (f[i] > hi) hi = f[i]; }
+    let lo = Infinity, hi = -Infinity;
+    // transient results: one scale for the whole run, so a colour means the same value in every frame
+    if (mode === "run" && s.frames && s.frames.length > 1) [lo, hi] = FS.runRange(s, name);
+    else { const f = s.field(name); for (let i = 0; i < f.length; i++) { if (f[i] < lo) lo = f[i]; if (f[i] > hi) hi = f[i]; } }
     const sym = mode === "sym" || (mode !== "auto" && mode !== "custom" && FS.FIELD_INFO[name].sym);
     if (sym) { const a = Math.max(Math.abs(lo), Math.abs(hi)); lo = -a; hi = a; }
     if (mode === "custom" && custom && isFinite(custom[0]) && isFinite(custom[1]) && custom[1] > custom[0]) { lo = custom[0]; hi = custom[1]; }
+    else if (mode === "run" && hi - lo > 1e-12 * Math.max(Math.abs(lo), Math.abs(hi), 1e-30)) [lo, hi] = FS.niceRangeQ(lo, hi, 8, FS.FIELD_INFO[name].q);   // tidy limits for the run scale
     if (hi - lo < 1e-30) hi = lo + 1;
     return [lo, hi];
+  };
+  /* tidy limits and tick values in the units the user sees (20, 30, 40 °C rather than 293.15, 303.15 K) */
+  const toD = (v, q) => (FS.U && q ? FS.U.toDisp(v, q) : v), fromD = (v, q) => (FS.U && q ? FS.U.fromDisp(v, q) : v);
+  FS.niceRangeQ = function (lo, hi, n, q) {
+    const a = toD(lo, q), b = toD(hi, q), [x, y, st] = FS.niceRange(Math.min(a, b), Math.max(a, b), n);
+    const X = fromD(x, q), Y = fromD(y, q);
+    return [Math.min(X, Y), Math.max(X, Y), st];
+  };
+  FS.ticksQ = function (lo, hi, n, q) {
+    const a = toD(lo, q), b = toD(hi, q), l = Math.min(a, b), h = Math.max(a, b), st = FS.niceRange(l, h, n)[2], out = [];
+    if (st > 0) for (let v = Math.ceil(l / st - 1e-9) * st; v <= h + 1e-9 * Math.max(Math.abs(h), st); v += st) out.push(fromD(+v.toPrecision(12), q));
+    return out;
   };
   FS.lut = function (name) {
     const c = CM[name], out = new Uint8ClampedArray(256 * 3);
@@ -61,8 +80,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return out;
   };
   FS.FIELD_INFO = {
-    speed: { label: "|u|", cmap: "plasma" }, u: { label: "u", cmap: "coolwarm", sym: true }, v: { label: "v", cmap: "coolwarm", sym: true },
-    p: { label: "p", cmap: "spectral" }, T: { label: "T", cmap: "turbo" }, vort: { label: "ω", cmap: "coolwarm", sym: true },
+    speed: { label: "|u|", cmap: "plasma", q: "velocity" }, u: { label: "u", cmap: "coolwarm", sym: true, q: "velocity" }, v: { label: "v", cmap: "coolwarm", sym: true, q: "velocity" },
+    p: { label: "p", cmap: "balance", q: "pressure" }, T: { label: "T", cmap: "thermal", q: "temperature" }, vort: { label: "ω", cmap: "balance", sym: true, q: "rate" },
+    mach: { label: "M", cmap: "turbo", q: "ratio" }, rho: { label: "ρ", cmap: "viridis", q: "density" }, schlieren: { label: "schlieren", cmap: "gray", q: "ratio" }, pt: { label: "p₀", cmap: "magma", q: "pressure" },
   };
 
   // ---------------------------------------------------------- view
@@ -296,6 +316,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
 
   /* software raster of a P2 nodal field (4 linear sub-triangles / element) */
+  /* colour position (0 … 1) of a value. With a centre (diverging maps across zero), each side of the centre is
+     stretched separately so the centre value is always the middle colour (white for "balance") */
+  FS.cmapPos = function (v, lo, hi, center) {
+    if (center != null && lo < center && center < hi) return v < center ? 0.5 * (v - lo) / (center - lo) : 0.5 + 0.5 * (v - center) / (hi - center);
+    return (v - lo) / (hi - lo);
+  };
+  FS.DIVERGING = ["balance", "coolwarm", "spectral"];
   FS.rasterField = function (v, s, name, opt) {
     opt = Array.isArray(opt) ? { range: opt } : (opt || {});
     const m = s.m, f = s.field(name), info = FS.FIELD_INFO[name];
@@ -304,13 +331,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const img = new ImageData(W, H), buf = new Uint32Array(img.data.buffer);
     const lut = FS.lutBanded(opt.cmap || info.cmap, opt.bands, opt.vibrance), lut32 = new Uint32Array(256);
     for (let i = 0; i < 256; i++) lut32[i] = (255 << 24) | (lut[3 * i + 2] << 16) | (lut[3 * i + 1] << 8) | lut[3 * i];
-    const X = m.X, sc = 255 / (hi - lo);
+    const X = m.X, sc = 255 / (hi - lo), ctr = opt.center;
+    const pos = ctr != null && lo < ctr && ctr < hi ? (x) => 255 * FS.cmapPos(x, lo, hi, ctr) : (x) => (x - lo) * sc;
+    // quadratic (P2) colouring: the value inside each element from its six nodes, no facets on coarse meshes
+    const quad = opt.quadratic !== false, fe = new Float64Array(6);
+    const LN = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]];
     const SUB = [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]];
     const px = new Float64Array(3), py = new Float64Array(3), pv = new Float64Array(3);
     const solidMask = name !== "T" && s.E && s.E.fluid, solid32 = (255 << 24) | (opt.solidColor || 0x9aa3ad);
-    for (let e = 0; e < m.nt; e++) for (const sub of SUB) {
+    for (let e = 0; e < m.nt; e++) for (let si = 0; si < 4; si++) {
+      const sub = SUB[si];
       const isSolid = solidMask && !s.E.fluid[e];
-      for (let k = 0; k < 3; k++) { const n = m.conn[6 * e + sub[k]]; px[k] = v.sx(X[2 * n]) * dpr; py[k] = v.sy(X[2 * n + 1]) * dpr; pv[k] = (f[n] - lo) * sc; }
+      if (si === 0) for (let j = 0; j < 6; j++) fe[j] = f[m.conn[6 * e + j]];
+      for (let k = 0; k < 3; k++) { const n = m.conn[6 * e + sub[k]]; px[k] = v.sx(X[2 * n]) * dpr; py[k] = v.sy(X[2 * n + 1]) * dpr; pv[k] = pos(f[n]); }
       const minx = Math.max(0, Math.floor(Math.min(px[0], px[1], px[2]))), maxx = Math.min(W - 1, Math.ceil(Math.max(px[0], px[1], px[2])));
       const miny = Math.max(0, Math.floor(Math.min(py[0], py[1], py[2]))), maxy = Math.min(H - 1, Math.ceil(Math.max(py[0], py[1], py[2])));
       if (minx > maxx || miny > maxy) continue;
@@ -326,13 +359,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const l2 = 1 - l0 - l1;
           if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6) continue;
           if (isSolid) { buf[y * W + x] = solid32; continue; }        // flow fields: solids drawn plain
-          let c = l0 * pv[0] + l1 * pv[1] + l2 * pv[2];
+          let c;
+          if (quad) {
+            const A = LN[sub[0]], B = LN[sub[1]], Cc = LN[sub[2]];
+            const L0 = l0 * A[0] + l1 * B[0] + l2 * Cc[0], L1 = l0 * A[1] + l1 * B[1] + l2 * Cc[1], L2 = 1 - L0 - L1;
+            c = pos(L0 * (2 * L0 - 1) * fe[0] + L1 * (2 * L1 - 1) * fe[1] + L2 * (2 * L2 - 1) * fe[2] + 4 * L0 * L1 * fe[3] + 4 * L1 * L2 * fe[4] + 4 * L2 * L0 * fe[5]);
+          } else c = l0 * pv[0] + l1 * pv[1] + l2 * pv[2];
           c = c < 0 ? 0 : c > 255 ? 255 : c;
           buf[y * W + x] = lut32[c | 0];
         }
       }
     }
-    return { img, lo, hi, W, H };
+    return { img, lo, hi, W, H, center: ctr != null && lo < ctr && ctr < hi ? ctr : null };
   };
 
   /* evenly-spaced streamlines in world coordinates */
