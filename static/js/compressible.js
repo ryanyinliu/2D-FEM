@@ -484,6 +484,64 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
   }
   if (FS.Solver) { CompSolver.prototype.locator = FS.Solver.prototype.locator; CompSolver.prototype.locate = FS.Solver.prototype.locate; }
+  /* the free-stream Mach cone: from the leading point of the body (the most upstream point of any wall or slip edge
+     that turns the flow), two lines at the Mach angle mu = asin(1/M) either side of the free-stream direction; each line
+     runs through the gas until it leaves the domain or meets a body. Returns null when the free stream is not supersonic. */
+  CompSolver.prototype.machCone = function () {
+    const M = +this.c.M; if (!(M > 1)) return null;
+    const I = this.inf, V = Math.hypot(I.u, I.v) || 1, dx = I.u / V, dy = I.v / V, mu = Math.asin(1 / M);
+    let tip = null, best = Infinity;
+    for (let f = 0; f < this.nf; f++) {
+      if (this.fc2[f] >= 0 || (this.fbc[f] !== 1 && this.fbc[f] !== 2)) continue;
+      const e = this.elems[this.fc1[f]], m = this.m; void e;
+      const tx = -this.fny[f], ty = this.fnx[f];
+      if (Math.abs(tx * dy - ty * dx) < 1e-6) continue;                    // edge along the stream (axis, flat walls): turns nothing
+      const L = this.fL[f] / 2;
+      for (const sgn of [-1, 1]) { const x = this.fx[f] + sgn * L * tx, y = this.fy[f] + sgn * L * ty, pr = x * dx + y * dy; if (pr < best - 1e-12) { best = pr; tip = [x, y]; } }
+      void m;
+    }
+    if (!tip && this.mu0) for (let f = 0; f < this.nf; f++) {         // no edge turns the flow: the leading edge of a no-slip wall (flat plate)
+      if (this.fc2[f] >= 0 || this.fbc[f] !== 1) continue;
+      const tx = -this.fny[f], ty = this.fnx[f], L = this.fL[f] / 2;
+      for (const sgn of [-1, 1]) { const x = this.fx[f] + sgn * L * tx, y = this.fy[f] + sgn * L * ty, pr = x * dx + y * dy; if (pr < best - 1e-12) { best = pr; tip = [x, y]; } }
+    }
+    if (!tip) return null;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let c = 0; c < this.nc; c++) { x0 = Math.min(x0, this.cx[c]); x1 = Math.max(x1, this.cx[c]); y0 = Math.min(y0, this.cy[c]); y1 = Math.max(y1, this.cy[c]); }
+    const span = Math.hypot(x1 - x0, y1 - y0), step = span / 400, lines = [];
+    const inGas = (x, y) => { const l = this.locate(x, y); return l && this.cellOf[l[0]] >= 0; };
+    for (const sg of [1, -1]) {
+      const a = Math.atan2(dy, dx) + sg * mu, ux = Math.cos(a), uy = Math.sin(a);
+      if (this.axi && uy < 0) continue;                                    // axisymmetric: only the half above the axis
+      // march out to the edge of the model; keep the stretches that lie in the gas (on a thick or blunt body the line starts
+      // inside the body: the real shock is stronger and lies outside the Mach cone, approaching it far away)
+      let run = null;
+      for (let k = 1; k <= 1200; k++) {
+        const x = tip[0] + k * step * ux, y = tip[1] + k * step * uy;
+        if (x < x0 - step || x > x1 + step || y < y0 - step || y > y1 + step) break;
+        if (inGas(x, y)) { if (!run) run = [[x, y], [x, y]]; else run[1] = [x, y]; }
+        else if (run) { if (Math.hypot(run[1][0] - run[0][0], run[1][1] - run[0][1]) > 4 * step) lines.push(run); run = null; }
+      }
+      if (run && Math.hypot(run[1][0] - run[0][0], run[1][1] - run[0][1]) > 4 * step) lines.push(run);
+    }
+    return lines.length ? { tip, lines, mu, M } : null;
+  };
+  /* draw it: dashed white-over-dark lines and a label with the angle */
+  FS.drawMachCone = function (g, v, s, px) {
+    if (!s || !s.compressible || !s.machCone) return;
+    const mc = s._mc !== undefined ? s._mc : (s._mc = s.machCone()); if (!mc) return;
+    px = px || 1; g.save(); g.lineCap = "round";
+    for (const [a, b] of mc.lines) {
+      for (const [col, w] of [["rgba(0,0,0,.55)", 4], ["rgba(255,255,255,.95)", 2]]) { g.strokeStyle = col; g.lineWidth = w * px; g.setLineDash([9 * px, 7 * px]); g.beginPath(); g.moveTo(v.sx(a[0]), v.sy(a[1])); g.lineTo(v.sx(b[0]), v.sy(b[1])); g.stroke(); }
+    }
+    g.setLineDash([]);
+    const b = mc.lines[0][1], a = mc.lines[0][0], t = 0.62, lx = v.sx(a[0] + t * (b[0] - a[0])), ly = v.sy(a[1] + t * (b[1] - a[1]));
+    const txt = `Mach cone  μ = ${(mc.mu * 180 / Math.PI).toFixed(1)}°  (M∞ = ${mc.M})`;
+    g.font = `600 ${Math.round(13 * px)}px system-ui, sans-serif`; const w = g.measureText(txt).width, hgt = 20 * px;
+    const ang = Math.atan2(v.sy(b[1]) - v.sy(a[1]), v.sx(b[0]) - v.sx(a[0]));
+    g.translate(lx, ly); g.rotate(ang); g.fillStyle = "rgba(10,16,24,.72)"; g.beginPath(); g.roundRect ? g.roundRect(-w / 2 - 7 * px, -hgt - 6 * px, w + 14 * px, hgt, 6 * px) : g.rect(-w / 2 - 7 * px, -hgt - 6 * px, w + 14 * px, hgt); g.fill();
+    g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, 0, -hgt / 2 - 6 * px);
+    g.restore();
+  };
   FS.CompSolver = CompSolver;
   FS.COMP_READY = true;                     // the Physics sheet shows the compressible option
 

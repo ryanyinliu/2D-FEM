@@ -15,6 +15,25 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const nd = sk.units && sk.units.system === "nd";
     const ents = sk.entities.filter((e) => !e.construction);
     const fluids = live.filter((f) => f.kind === "fluid"), flowOn = ph.solveFlow !== false && fluids.length > 0, heatOn = !!ph.solveHeat;
+    if (ph.mag && ph.mag.on) {                                           // magnetics: its own checks
+      const roles = sk.regions.map((r) => r.mag).filter(Boolean), coils = roles.filter((r) => r.role === "coil"), mags = live.filter((f) => (FS.magProps ? FS.magProps(f.mat).type : "") === "magnet" || (f.assigned >= 0 && sk.regions[f.assigned].mag && sk.regions[f.assigned].mag.role === "magnet"));
+      if (!coils.length && !mags.length) add("error", "No magnet and no coil: there is no source of magnetic field. In Setup, tap an area and give it a magnetic role (magnet or coil side).");
+      if (+ph.mag.I && !coils.length) add("warn", "A current is set but no area is a coil side: the current has nowhere to flow.");
+      const ph3 = new Set(coils.map((c) => c.phase)); if (coils.length && ph.mag.mode === "q" && ph3.size < 3) add("warn", `Only phase${ph3.size > 1 ? "s" : ""} ${Array.from(ph3).join(", ")} have coils: q-axis current needs all three phases A, B and C.`);
+      if (!ph.mag.gap) add("info", "No air-gap ring set (Physics): the field is solved but there is no torque.");
+      return out;
+    }
+    if (ph.struct && ph.struct.on) {                                     // structural analysis: its own checks
+      const solids = live.filter((f) => f.kind === "solid");
+      if (!solids.length) { add("error", "Structural analysis needs a solid area: tap inside an area in Setup and choose a metal, polymer or ceramic."); return out; }
+      for (const f of solids) if (!FS.mechProps || !FS.mechProps(f.mat)) add("error", `Area “${f.mat.name}” has no elastic properties: edit its properties and enter E, ν and the yield strength.`);
+      const sup = ents.filter((e) => ["fixed", "roller", "disp"].includes(e.bc.sbc)), load = ents.filter((e) => ["pressure", "traction", "force", "disp"].includes(e.bc.sbc) && (e.bc.sval || []).some((v) => +v));
+      if (!sup.length) add("error", "The part is not held: give at least one edge a Fixed or Roller support.");
+      else if (!sup.some((e) => e.bc.sbc === "fixed" || e.bc.sbc === "disp") && sup.length < 2 && ph.struct.model !== "axisym") add("warn", "Only one roller support: the part may slide or turn freely (add a Fixed support or a second roller at an angle).");
+      if (!load.length && !ph.struct.gravity) add("warn", "Nothing loads the part (no pressure, traction, force, displacement or self weight): every stress will be zero.");
+      if (ph.struct.model === "stress" && !(+ph.struct.thickness > 0)) add("error", "Plane stress needs a thickness > 0 (Physics).");
+      return out;
+    }
     if (!flowOn && !heatOn) add("error", "Neither flow nor heat is switched on (Physics).");
     const tr = ph.transient && ph.transient.on ? ph.transient : null;
     if (ph.comp && ph.comp.on) {                                         // compressible gas: its own checks

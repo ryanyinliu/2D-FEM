@@ -81,6 +81,50 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     /* touches: id -> { x, y (world), vx, vy (world per s), tool, strength, radius (world) } */
     setTouch(id, t) { if (t) this.touches.set(id, t); else this.touches.delete(id); }
+    /* particles (grid coordinates, cell centres at integers):
+       "tracers": spread through all the fluid, each lives a few seconds and is reborn somewhere in the fluid;
+       "smoke": released from the inlets and from every finger touching the flow, lives longer: streaklines */
+    setParticles(mode, count) {
+      this.pmode = mode === "tracers" || mode === "smoke" ? mode : null; if (!this.pmode) { this.P = null; return; }
+      const n = Math.max(100, Math.min(20000, count | 0)), K = this.kind;
+      if (!this.fluidCells) { const a = []; for (let k = 0; k < K.length; k++) if (K[k] === FLUID) a.push(k); this.fluidCells = Int32Array.from(a); const b = []; for (let k = 0; k < K.length; k++) if (this.inl[k]) b.push(k); this.inletCells = Int32Array.from(b); }
+      this.P = { n, x: new Float32Array(n), y: new Float32Array(n), age: new Float32Array(n), life: new Float32Array(n), alive: new Uint8Array(n), next: 0 };
+      if (this.pmode === "tracers") for (let i = 0; i < n; i++) this.spawnTracer(i, Math.random());
+    }
+    spawnTracer(i, ageFrac) {
+      const P = this.P, fc = this.fluidCells; if (!fc.length) return;
+      const k = fc[(Math.random() * fc.length) | 0];
+      P.x[i] = (k % this.NX) + Math.random() - 0.5; P.y[i] = ((k / this.NX) | 0) + Math.random() - 0.5;
+      P.life[i] = 2.5 + 3 * Math.random(); P.age[i] = (ageFrac || 0) * P.life[i]; P.alive[i] = 1;
+    }
+    emitAt(gx, gy, spread) {               // smoke: one particle near (gx, gy)
+      const P = this.P, i = P.next; P.next = (P.next + 1) % P.n;
+      P.x[i] = gx + (Math.random() - 0.5) * spread; P.y[i] = gy + (Math.random() - 0.5) * spread; P.age[i] = 0; P.life[i] = 7 + 4 * Math.random(); P.alive[i] = 1;
+    }
+    stepParticles(dt) {
+      const P = this.P; if (!P) return;
+      const NX = this.NX, NY = this.NY, K = this.kind, u = this.u, v = this.v;
+      if (this.pmode === "smoke") {                                         // release from inlets and fingers
+        const rate = P.n / 6, nEmit = Math.min(P.n, Math.round(rate * dt + Math.random()));
+        const src = []; for (const t of this.touches.values()) src.push([(t.x - this.x0) / this.dx - 0.5, (t.y - this.y0) / this.dx - 0.5, Math.max(1, t.radius / this.dx * 0.6)]);
+        const ic = this.inletCells;
+        for (let e = 0; e < nEmit; e++) {
+          if (src.length && (e % 2 === 0 || !ic.length)) { const s0 = src[e % src.length]; this.emitAt(s0[0], s0[1], s0[2]); }
+          else if (ic.length) { const k = ic[(Math.random() * ic.length) | 0]; this.emitAt(k % NX, (k / NX) | 0, 1); }
+        }
+      }
+      for (let i = 0; i < P.n; i++) {
+        if (!P.alive[i]) continue;
+        let x = P.x[i], y = P.y[i];
+        // midpoint (RK2) step in the grid velocity
+        const u1 = this.sample(u, x, y), v1 = this.sample(v, x, y), xm = x + 0.5 * dt * u1, ym = y + 0.5 * dt * v1;
+        x += dt * this.sample(u, xm, ym); y += dt * this.sample(v, xm, ym);
+        P.age[i] += dt;
+        const ci = Math.round(x), cj = Math.round(y), out = ci < 0 || cj < 0 || ci >= NX || cj >= NY || K[cj * NX + ci] !== FLUID;
+        if (out || P.age[i] > P.life[i]) { if (this.pmode === "tracers") this.spawnTracer(i, 0); else P.alive[i] = 0; continue; }
+        P.x[i] = x; P.y[i] = y;
+      }
+    }
     sample(a, x, y) {              // bilinear sample at grid coordinates (cell centres at integers)
       const NX = this.NX, NY = this.NY;
       x = Math.max(0, Math.min(NX - 1.001, x)); y = Math.max(0, Math.min(NY - 1.001, y));
@@ -88,6 +132,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + NX] * (1 - fx) + a[k + NX + 1] * fx) * fy;
     }
     step(dt) {
+      if (this.P) this.stepParticles(dt);
       const NX = this.NX, NY = this.NY, K = this.kind, u = this.u, v = this.v, T = this.T, o = this.opt;
       const g = o.gravity === false ? 0 : (o.buoyancy == null ? 1 : o.buoyancy) * 0.9 * Math.max(NX, NY);
       const gd = this.sk.physics.gdir || [0, -1];

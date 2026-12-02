@@ -41,6 +41,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     ["mo", "Molybdenum", "Metals", 10240, 251, 138, "I"],
     ["pt", "Platinum", "Metals", 21450, 133, 71.6, "I"],
     ["sac305", "Solder SAC305", "Metals", 7400, 230, 58, "T"],
+    ["m270", "Electrical steel M270-35A (laminated)", "Magnetic materials", 7650, 460, 30, "T"],
+    ["ndfeb", "NdFeB magnet N42 (sintered)", "Magnetic materials", 7500, 440, 9, "T"],
+    ["ferrite", "Ferrite magnet Y30 (hard ferrite)", "Magnetic materials", 4900, 800, 4, "T"],
     ["si", "Silicon", "Ceramics & semiconductors", 2330, 712, 148, "I"],
     ["alumina", "Alumina (Al₂O₃, polycrystalline)", "Ceramics & semiconductors", 3970, 765, 36.0, "I"],
     ["aln", "Aluminium nitride", "Ceramics & semiconductors", 3260, 740, 170, "T"],
@@ -135,7 +138,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   LIB.push({ id: "void", name: "Empty (cut-out / hole)", cat: "Special", kind: "void", src: "U" });
   FS.MATERIALS = LIB;
   FS.MAT_SOURCES = SRC;
-  FS.MAT_CATS = ["Gases", "Liquids", "Metals", "Ceramics & semiconductors", "Polymers", "Insulation", "Building & glass", "Wood & natural", "Special"];
+  FS.MAT_CATS = ["Gases", "Liquids", "Metals", "Magnetic materials", "Ceramics & semiconductors", "Polymers", "Insulation", "Building & glass", "Wood & natural", "Special"];
 
   /* temperature-dependent correlations (T in K) */
   const CORR = {
