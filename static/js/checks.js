@@ -94,6 +94,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      heat (flow frozen): about a third of the diffusion time L^2/alpha of the slowest area. */
   FS.suggestTransient = function (sk, mode) {
     if (FS.ensureModel) FS.ensureModel(sk);
+    if (sk.physics.comp && sk.physics.comp.on) {                       // compressible: the time step follows from the CFL number
+      const c = sk.physics.comp, [lo, hi] = sk.bbox(), L = Math.max(hi[0] - lo[0], hi[1] - lo[1]) || 1, a = Math.sqrt(1.4 * 287.05 * c.T), V = (+c.M || 0) * a + a;
+      const tEnd = +(3 * L / V).toPrecision(2);
+      return { mode: "compressible", dt: tEnd / 300, tEnd, every: 1, frames: 60, T0: c.T, why: `about three times the time a sound wave or the flow (${Math.round(V)} m/s) needs to cross the ${+L.toPrecision(2)} m model; the time step is set by the CFL number` };
+    }
     const ph = sk.physics, ents = sk.entities.filter((e) => !e.construction);
     let R = null; try { R = FS.regions(sk); } catch (e) { R = null; }
     const live = R ? R.faces.filter((f) => f.kind !== "void") : [];

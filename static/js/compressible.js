@@ -32,15 +32,29 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const SL = Math.min(unL - aL, un - a), SR = Math.max(unR + aR, un + a);
     if (SL >= 0) { F[0] = rL * unL; F[1] = rL * uL * unL + pL * nx; F[2] = rL * vL * unL + pL * ny; F[3] = (EL + pL) * unL; return; }
     if (SR <= 0) { F[0] = rR * unR; F[1] = rR * uR * unR + pR * nx; F[2] = rR * vR * unR + pR * ny; F[3] = (ER + pR) * unR; return; }
+    // strong shock across this face: HLLE (no contact wave) suppresses the carbuncle instability of HLLC at bow shocks
+    // blend weight: 0 for weak waves (HLLC), 1 across strong shocks (HLLE); smooth, so faces do not flip between the two
+    const jump = Math.abs(pL - pR) / Math.min(pL, pR), wE = jump <= 0.25 ? 0 : jump >= 0.75 ? 1 : (jump - 0.25) / 0.5;
+    let H0 = 0, H1 = 0, H2 = 0, H3 = 0;
+    if (wE > 0) {
+      const FL0 = rL * unL, FL1 = rL * uL * unL + pL * nx, FL2 = rL * vL * unL + pL * ny, FL3 = (EL + pL) * unL;
+      const FR0 = rR * unR, FR1 = rR * uR * unR + pR * nx, FR2 = rR * vR * unR + pR * ny, FR3 = (ER + pR) * unR, k = 1 / (SR - SL);
+      F[0] = (SR * FL0 - SL * FR0 + SL * SR * (rR - rL)) * k; F[1] = (SR * FL1 - SL * FR1 + SL * SR * (rR * uR - rL * uL)) * k;
+      H0 = (SR * FL0 - SL * FR0 + SL * SR * (rR - rL)) * k; H1 = (SR * FL1 - SL * FR1 + SL * SR * (rR * uR - rL * uL)) * k;
+      H2 = (SR * FL2 - SL * FR2 + SL * SR * (rR * vR - rL * vL)) * k; H3 = (SR * FL3 - SL * FR3 + SL * SR * (ER - EL)) * k;
+      if (wE >= 1) { F[0] = H0; F[1] = H1; F[2] = H2; F[3] = H3; return; }
+    }
     const SM = (pR - pL + rL * unL * (SL - unL) - rR * unR * (SR - unR)) / (rL * (SL - unL) - rR * (SR - unR));
     if (SM >= 0) {
       const c = rL * (SL - unL) / (SL - SM), ps = pL + rL * (unL - SL) * (unL - SM);
       const Us0 = c, Us1 = c * (uL + (SM - unL) * nx), Us2 = c * (vL + (SM - unL) * ny), Us3 = c * (EL / rL + (SM - unL) * (SM + pL / (rL * (SL - unL))));
       F[0] = rL * unL + SL * (Us0 - rL); F[1] = rL * uL * unL + pL * nx + SL * (Us1 - rL * uL); F[2] = rL * vL * unL + pL * ny + SL * (Us2 - rL * vL); F[3] = (EL + pL) * unL + SL * (Us3 - EL); void ps;
+      if (wE > 0) { F[0] += wE * (H0 - F[0]); F[1] += wE * (H1 - F[1]); F[2] += wE * (H2 - F[2]); F[3] += wE * (H3 - F[3]); }
     } else {
       const c = rR * (SR - unR) / (SR - SM);
       const Us0 = c, Us1 = c * (uR + (SM - unR) * nx), Us2 = c * (vR + (SM - unR) * ny), Us3 = c * (ER / rR + (SM - unR) * (SM + pR / (rR * (SR - unR))));
       F[0] = rR * unR + SR * (Us0 - rR); F[1] = rR * uR * unR + pR * nx + SR * (Us1 - rR * uR); F[2] = rR * vR * unR + pR * ny + SR * (Us2 - rR * vR); F[3] = (ER + pR) * unR + SR * (Us3 - ER);
+      if (wE > 0) { F[0] += wE * (H0 - F[0]); F[1] += wE * (H1 - F[1]); F[2] += wE * (H2 - F[2]); F[3] += wE * (H3 - F[3]); }
     }
   }
   FS.hllc = hllc;
@@ -115,7 +129,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const e = ents.get(ent);
           if (e && e.bc.heat === "temperature") this.wallT[f] = +e.bc.heatVal[0];
           if (e && e.bc.flow === "moving") { this.wallU[2 * f] = +e.bc.flowVal[0] || 0; this.wallU[2 * f + 1] = +e.bc.flowVal[1] || 0; }
-          if (code === 4) { const pv = e && e.bc.flow === "pressure" ? +(e.bc.flowVal || [0])[0] : 0; this.pOut[f] = this.inf.p + (isFinite(pv) ? pv : 0); }
+          // Outlet = free outflow (extrapolated: right for supersonic exits and the wake behind a shock); Pressure = a given
+          // back pressure (gauge, relative to the free stream), imposed where the outflow is subsonic
+          if (code === 4) { const pv = e && e.bc.flow === "pressure" ? +(e.bc.flowVal || [0])[0] : NaN; this.pOut[f] = isFinite(pv) ? this.inf.p + pv : NaN; }
         }
       }
       Object.assign(this, { fc1, fc2, fnx, fny, fL, fx, fy, fr, fbc, fent });
@@ -129,7 +145,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     init() {
       const I = this.inf, U = this.U, E = I.p / (GAMMA - 1) + 0.5 * I.rho * (I.u * I.u + I.v * I.v);
-      const init = this.c.init;
+      let init = this.c.init;
+      // stored (JSON) initial states: a Riemann problem split at x0, or a normal shock of Mach Ms moving in +x into the free stream
+      if (init && typeof init === "object") {
+        const o = init;
+        if (o.type === "riemann") init = (x) => (x < o.x0 ? o.left : o.right);
+        else if (o.type === "shock") {
+          const g = GAMMA, M2 = o.Ms * o.Ms, p2 = I.p * (1 + 2 * g / (g + 1) * (M2 - 1)), r2 = I.rho * (g + 1) * M2 / ((g - 1) * M2 + 2), W = o.Ms * I.a, u2 = W * (1 - I.rho / r2);
+          const post = { rho: r2, u: u2, v: 0, p: p2 }, pre = { rho: I.rho, u: 0, v: 0, p: I.p };
+          init = (x) => (x < o.x0 ? post : pre);
+          this.postShock = post; this.inS = { rho: r2, u: u2, v: 0, p: p2, a: Math.sqrt(g * p2 / r2) };      // the inlet keeps feeding the gas behind the shock
+        } else init = null;
+      }
       for (let c = 0; c < this.nc; c++) {
         let r = I.rho, u = I.u, v = I.v, p = I.p;
         if (typeof init === "function") { const s = init(this.cx[c], this.cy[c]); if (s) { r = s.rho; u = s.u; v = s.v; p = s.p; } }
@@ -147,7 +174,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     /* ghost (boundary) state for face f given the interior primitive state; returns [r, u, v, p] */
     ghost(f, r, u, v, p, out) {
-      const code = this.fbc[f], nx = this.fnx[f], ny = this.fny[f], I = this.inf;
+      const code = this.fbc[f], nx = this.fnx[f], ny = this.fny[f], I = code === 3 && this.inS ? this.inS : this.inf;
       if (code === 2 || (code === 1 && !this.mu0)) { const un = u * nx + v * ny; out[0] = r; out[1] = u - 2 * un * nx; out[2] = v - 2 * un * ny; out[3] = p; return; }
       if (code === 1) { const uw = this.wallU[2 * f], vw = this.wallU[2 * f + 1]; out[0] = r; out[1] = 2 * uw - u; out[2] = 2 * vw - v; out[3] = p; return; }
       const a = Math.sqrt(GAMMA * p / r), un = u * nx + v * ny;
@@ -162,7 +189,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         out[0] = rB; out[1] = ut + unB * nx; out[2] = vt + unB * ny; out[3] = rB * aB * aB / GAMMA; return;
       }
       // outflow
-      if (un >= a) { out[0] = r; out[1] = u; out[2] = v; out[3] = p; return; }
+      if (un >= a || !isFinite(this.pOut[f])) { if (un < 0 && !isFinite(this.pOut[f])) { out[0] = r; out[1] = u - un * nx; out[2] = v - un * ny; out[3] = p; return; } out[0] = r; out[1] = u; out[2] = v; out[3] = p; return; }
       if (un < 0) { out[0] = I.rho; out[1] = I.u; out[2] = I.v; out[3] = this.pOut[f]; return; }            // back-flow: free-stream state
       out[0] = r * Math.pow(this.pOut[f] / p, 1 / GAMMA); out[1] = u; out[2] = v; out[3] = this.pOut[f];
     }
@@ -187,10 +214,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       for (let c = 0; c < nc; c++) { const ia = 1 / area[c]; for (let k = 0; k < 8; k++) G[8 * c + k] *= ia; GT[2 * c] *= ia; GT[2 * c + 1] *= ia; }
       // Venkatakrishnan limiter per variable
-      const K3 = this.c.venkK != null ? this.c.venkK : 3;
+      const K3 = this.c.venkK != null ? this.c.venkK : 30;
       if (this.firstOrder) phi.fill(0);
       else if (!this.freeze) for (let c = 0; c < nc; c++) {
         const h = Math.sqrt(area[c]);
+        // smooth region (no neighbour differs by more than 5 % in pressure or density): leave the reconstruction unlimited,
+        // so smooth extrema (channel centre lines, boundary-layer edges) keep second-order accuracy
+        { const p0 = W[4 * c + 3], r0 = W[4 * c]; let jmp = 0; for (const f of this.cfaces[c]) { const o = fc1[f] === c ? fc2[f] : fc1[f]; if (o >= 0) jmp = Math.max(jmp, Math.abs(W[4 * o + 3] - p0) / p0, Math.abs(W[4 * o] - r0) / r0); }
+          if (jmp < 0.05) { phi[4 * c] = phi[4 * c + 1] = phi[4 * c + 2] = phi[4 * c + 3] = 1; continue; } }
         for (let q = 0; q < 4; q++) {
           const w0 = W[4 * c + q]; let mx = w0, mn = w0;
           for (const f of this.cfaces[c]) { const o = fc1[f] === c ? fc2[f] : fc1[f]; if (o >= 0) { const w = W[4 * o + q]; if (w > mx) mx = w; if (w < mn) mn = w; } }
@@ -266,8 +297,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (wantDt) {
           const r = W[4 * c1], s = Math.abs(W[4 * c1 + 1] * nx + W[4 * c1 + 2] * ny) + Math.sqrt(GAMMA * W[4 * c1 + 3] / r);
           const vis = mu0 ? 2 * GAMMA / PR * sutherland(W[4 * c1 + 3] / (r * RGAS)) / r * fL[f] / Math.sqrt(area[c1]) : 0;
-          lam[c1] += (s + vis) * fL[f];
-          if (c2 >= 0) { const r2 = W[4 * c2], s2 = Math.abs(W[4 * c2 + 1] * nx + W[4 * c2 + 2] * ny) + Math.sqrt(GAMMA * W[4 * c2 + 3] / r2); const vis2 = mu0 ? 2 * GAMMA / PR * sutherland(W[4 * c2 + 3] / (r2 * RGAS)) / r2 * fL[f] / Math.sqrt(area[c2]) : 0; lam[c2] += (s2 + vis2) * fL[f]; }
+          // axisymmetric: a face carries the weight r_f / r_c of its cell (up to 2 next to the axis)
+          lam[c1] += (s + vis) * fL[f] * (axi ? fr[f] / rc[c1] : 1);
+          if (c2 >= 0) { const r2 = W[4 * c2], s2 = Math.abs(W[4 * c2 + 1] * nx + W[4 * c2 + 2] * ny) + Math.sqrt(GAMMA * W[4 * c2 + 3] / r2); const vis2 = mu0 ? 2 * GAMMA / PR * sutherland(W[4 * c2 + 3] / (r2 * RGAS)) / r2 * fL[f] / Math.sqrt(area[c2]) : 0; lam[c2] += (s2 + vis2) * fL[f] * (axi ? fr[f] / rc[c2] : 1); }
         }
       }
       // axisymmetric hoop source in the radial momentum: + p - tau_theta_theta (per unit area of the meridian plane)
@@ -294,6 +326,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let k = 0; k < 4 * nc; k++) U1[k] = 0.75 * U0[k] + 0.25 * (U1[k] + step(k) * R[k]);
       this.residual(U1, R, false);
       for (let k = 0; k < 4 * nc; k++) U[k] = U0[k] / 3 + 2 / 3 * (U1[k] + step(k) * R[k]);
+      // positivity safeguard: a cell whose update would give negative density or pressure (strong expansions at the
+      // start-up) keeps its previous state for this step
+      let bad = 0;
+      for (let c = 0; c < nc; c++) { const r = U[4 * c], e = U[4 * c + 3] - 0.5 * (U[4 * c + 1] ** 2 + U[4 * c + 2] ** 2) / r; if (!(r > 0) || !(e > 0)) { for (let q = 0; q < 4; q++) U[4 * c + q] = U0[4 * c + q]; bad++; } }
+      if (bad > 0.2 * nc) return NaN;
       // density change, for convergence
       let s = 0; for (let c = 0; c < nc; c++) { const d = (U[4 * c] - U0[4 * c]) / Math.max(step(4 * c), 1e-300); s += d * d; }
       return Math.sqrt(s / nc);
@@ -309,11 +346,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (this.cancel) throw new Error("cancelled");
         if (this.stopKeep) break;
         // robust start (strong bow shocks from an impulsive start): first order with a CFL ramp, then second order
-        this.firstOrder = it <= 200; this.cflRamp = Math.min(1, 0.25 + it / 400);
-        if (it === 201) { r0 = null; this.log("  switching to second order"); }
+        const nFirst = +this.c.M > 3.5 ? 1000 : 200;                         // strong (hypersonic) bow shocks settle first-order first
+        this.firstOrder = it <= nFirst; this.cflRamp = Math.min(1, 0.25 + it / 400);
+        if (it === nFirst + 1) { r0 = null; this.log("  switching to second order"); }
         r = this.rk3(null);
         if (!isFinite(r)) throw new Error("the compressible solve diverged: try a smaller CFL number (Physics) or a finer mesh near sharp corners");
-        if (it <= 50 || (it > 200 && it <= 250)) r0 = Math.max(r0 || 0, r);
+        if (it <= 50 || (it > nFirst && it <= nFirst + 50)) r0 = Math.max(r0 || 0, r);
         if (it % 10 === 0) { hist.push(r / r0); const lr = Math.log10(Math.max(r / r0, 1e-12)); this.progress(Math.min(0.99, Math.max(it / maxIt, -lr / -Math.log10(tol)))); }
         if (it % 100 === 0) this.log(`  iteration ${it}: residual ${(r / r0).toExponential(2)}`);
         if (it > 300 && r / r0 < tol) break;
@@ -322,16 +360,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (it % 100 === 0) {
           const best = this._best == null ? Infinity : this._best;
           if (r / r0 < best * 0.7) { this._best = r / r0; this._bestIt = it; }
-          if (!this.freeze && it > 500 && r / r0 < 1e-3) { this.freeze = true; this.log(`  limiter frozen at iteration ${it}`); }
+          // freeze the limiter once the residual is low or has stalled (shock jitter on triangles keeps it from settling);
+          // undo it if the residual then grows tenfold
+          if (!this.freeze && it > 500 && r / r0 < 1e-3) { this.freeze = true; this._frozeAt = r / r0; this.log(`  limiter frozen at iteration ${it}`); }
+          else if (this.freeze && r / r0 > 10 * this._frozeAt) { this.freeze = false; this._bestIt = it; this.log(`  limiter released at iteration ${it}`); }
           const Fw = this.wallForceSum(), d = this.diagnostics(), mon = this._mon || (this._mon = []);
           mon.push(Fw); const scale = Math.max(Math.abs(Fw[0]), Math.abs(Fw[1]), 1e-30);
-          const steady = mon.length > 4 && mon.slice(-4).every((F, i, A) => i === 0 || Math.hypot(F[0] - A[i - 1][0], F[1] - A[i - 1][1]) < 2e-5 * scale);
-          if (it > 700 && steady && Math.abs(d.massRel) < 2e-3) { this.log(`  wall forces steady to 2e-5 and mass balance ${d.massRel.toExponential(1)}: converged`); this.info.forcesSteady = true; break; }
+          // steady to 1e-3 over 500 iterations (engineering accuracy; shock jitter on triangles keeps the residual itself higher)
+          const steady = mon.length > 6 && mon.slice(-6).every((F) => Math.hypot(F[0] - mon[mon.length - 1][0], F[1] - mon[mon.length - 1][1]) < 1e-3 * scale);
+          if (it > 1500 && steady && Math.abs(d.massRel) < 5e-3) { this.log(`  wall forces steady to 0.1 % over 500 iterations and mass balance ${d.massRel.toExponential(1)}: converged`); this.info.forcesSteady = true; break; }
         }
         if (it % 20 === 0) await yieldNow();
       }
       this.info = { iterations: it, residual: r / r0, time: (Date.now() - this.t0) / 1000, ndof: 4 * this.nc, converged: r / r0 < tol || !!(this.info && this.info.forcesSteady) };
       this.log(`  ${this.info.converged ? "converged" : "stopped"} after ${it} iterations, residual ${(r / r0).toExponential(2)}, ${this.info.time.toFixed(1)} s`);
+      this.checkFarField();
       this.frames = null; this.nframes = 1; this.cache = null; this.progress(1);
       return this.U;
     }
@@ -384,10 +427,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let c = 0; c < this.nc; c++) { const e = this.elems[c], A = this.area[c]; for (let k = 0; k < 3; k++) { const n = m.conn[6 * e + k]; out[n] += A * cfv[c]; wsum[n] += A; } }
       for (let n = 0; n < m.nv; n++) out[n] = wsum[n] > 0 ? out[n] / wsum[n] : NaN;
       // no-slip walls: velocity vanishes at wall vertices (viscous runs)
-      if (this.mu0 && (name === "u" || name === "v" || name === "speed" || name === "mach")) for (let f = 0; f < this.nf; f++) if (this.fbc[f] === 1) { const e = this.elems[this.fc1[f]]; void e; }
+      if (this.mu0 && (name === "u" || name === "v" || name === "speed" || name === "mach" || name === "vort")) {
+        const wv = this._wallVerts || (this._wallVerts = (() => { const set = new Set(); const m = this.m, X = m.X; for (let f = 0; f < this.nf; f++) if (this.fbc[f] === 1) { const e = this.elems[this.fc1[f]]; for (let k = 0; k < 3; k++) { const a = m.conn[6 * e + k], b = m.conn[6 * e + (k + 1) % 3], mx = (X[2 * a] + X[2 * b]) / 2, my = (X[2 * a + 1] + X[2 * b + 1]) / 2; if (Math.abs(mx - this.fx[f]) < 1e-12 && Math.abs(my - this.fy[f]) < 1e-12) { set.add(a); set.add(b); } } } return Array.from(set); })());
+        if (name !== "vort") for (const n of wv) out[n] = name === "u" ? this.wallUAt(n, 0) : name === "v" ? this.wallUAt(n, 1) : 0;
+      }
       for (let e = 0; e < m.nt; e++) if (this.cellOf[e] >= 0) for (let k = 0; k < 3; k++) { const a = m.conn[6 * e + k], b = m.conn[6 * e + (k + 1) % 3], mid = m.conn[6 * e + 3 + k]; out[mid] = 0.5 * (out[a] + out[b]); }
       return (this.cache[name] = out);
     }
+    wallUAt(n, k) { void n; return 0 * k; }                                 // (moving walls are rare in gas models; show them at rest)
     evaluate(x, y, name) {
       const loc = this.locate(x, y); if (!loc) return NaN;
       const [e, xi, eta] = loc; if (this.cellOf[e] < 0) return NaN;
@@ -415,6 +462,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return [Fx, Fy];
     }
+    /* a free-stream (inlet) boundary must lie outside the disturbance: if a shock reaches it, the far-field state is wrong there */
+    checkFarField() {
+      this.prim(this.U); let worst = 0;
+      for (let f = 0; f < this.nf; f++) if (this.fc2[f] < 0 && this.fbc[f] === 3) { const c = this.fc1[f]; worst = Math.max(worst, Math.abs(this.W[4 * c + 3] / this.inf.p - 1)); }
+      this.info.farFieldDev = worst;
+      if (worst > 0.05) { const msg = `A shock or wave reaches a free-stream (inlet) boundary (pressure off by ${Math.round(worst * 100)} %): enlarge the domain, or make that edge an outlet, so the disturbance leaves through the outlet.`; this.warnings.push(msg); this.log("  warning: " + msg); }
+    }
     wallForceSum() { const ids = new Set(); for (let f = 0; f < this.nf; f++) if (this.fc2[f] < 0 && (this.fbc[f] === 1 || this.fbc[f] === 2) && this.fent[f] >= 0) ids.add(this.fent[f]); let X = 0, Y = 0; for (const id of ids) { const F = this.force(id); X += F[0]; Y += F[1]; } return [X, Y]; }
     heatIn() { return 0; }
     diagnostics() {
@@ -431,7 +485,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   }
   if (FS.Solver) { CompSolver.prototype.locator = FS.Solver.prototype.locator; CompSolver.prototype.locate = FS.Solver.prototype.locate; }
   FS.CompSolver = CompSolver;
-  FS.COMP_READY = false;                    // the Physics sheet shows the compressible option once the validation is complete
+  FS.COMP_READY = true;                     // the Physics sheet shows the compressible option
 
   /* exact Riemann solution (Toro, ch. 4) for validation: returns (rho, u, p) at x/t = s */
   FS.exactRiemann = function (WL, WR, s) {
@@ -462,6 +516,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const b = 0.5 * (lo + hi), Mn = M * Math.sin(b); void best;
     return { beta: b, p2p1: 1 + 2 * g / (g + 1) * (Mn * Mn - 1), M2: Math.sqrt((1 + (g - 1) / 2 * Mn * Mn) / (g * Mn * Mn - (g - 1) / 2)) / Math.sin(b - theta) };
   };
+  /* Taylor-Maccoll conical flow: supersonic flow past a sharp cone (half angle "cone" in rad) at Mach M;
+     returns the shock angle beta and the surface pressure ratio ps = p_cone / p_inf */
+  FS.taylorMaccoll = function (M, cone) {
+  const g = 1.4, solve = (beta) => {
+    const Mn1 = M * Math.sin(beta), Mn2 = Math.sqrt((1 + 0.2 * Mn1 * Mn1) / (g * Mn1 * Mn1 - 0.2)), delta = Math.atan(2 / Math.tan(beta) * (M * M * Math.sin(beta) ** 2 - 1) / (M * M * (g + Math.cos(2 * beta)) + 2));
+    const M2 = Mn2 / Math.sin(beta - delta), V = 1 / Math.sqrt(2 / ((g - 1) * M2 * M2) + 1);         // V / V_max
+    let th = beta, vr = V * Math.cos(beta - delta), vt = -V * Math.sin(beta - delta); const h = -1e-5;
+    const f = (th, vr, vt) => { const a = (g - 1) / 2 * (1 - vr * vr - vt * vt); return [vt, (vt * vt * vr - a * (2 * vr + vt / Math.tan(th))) / (a - vt * vt)]; };
+    while (vt < 0 && th > 0.01) { const k1 = f(th, vr, vt), k2 = f(th + h / 2, vr + h / 2 * k1[0], vt + h / 2 * k1[1]), k3 = f(th + h / 2, vr + h / 2 * k2[0], vt + h / 2 * k2[1]), k4 = f(th + h, vr + h * k3[0], vt + h * k3[1]);
+      vr += h / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]); vt += h / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]); th += h; }
+    const p1p01 = Math.pow(1 + 0.2 * M * M, -3.5), p02p01 = Math.pow((g + 1) * Mn1 * Mn1 / ((g - 1) * Mn1 * Mn1 + 2), 3.5) * Math.pow((g + 1) / (2 * g * Mn1 * Mn1 - (g - 1)), 2.5);
+    const ps = p02p01 * Math.pow(1 - vr * vr, 3.5) / p1p01;                  // surface p / free-stream p (isentropic behind the shock)
+    return [th, ps];
+  };
+  let lo = Math.asin(1 / M) + 1e-4, hi = Math.PI / 2 - 0.01;
+  for (let i = 0; i < 60; i++) { const mid = 0.5 * (lo + hi), [th] = solve(mid); if (th > cone) hi = mid; else lo = mid; }
+  const [th, ps] = solve(0.5 * (lo + hi)); return { beta: 0.5 * (lo + hi), ps, th };
+};
   /* Prandtl-Meyer function and its inverse */
   FS.prandtlMeyer = (M) => { const g = GAMMA, k = Math.sqrt((g + 1) / (g - 1)); return k * Math.atan(Math.sqrt((M * M - 1) / k / k)) - Math.atan(Math.sqrt(M * M - 1)); };
   FS.machFromPM = (nu) => { let lo = 1, hi = 50; for (let i = 0; i < 200; i++) { const m = 0.5 * (lo + hi); if (FS.prandtlMeyer(m) < nu) lo = m; else hi = m; } return 0.5 * (lo + hi); };

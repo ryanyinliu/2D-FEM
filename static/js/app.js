@@ -1410,7 +1410,7 @@
     }
     if (D.picTitle) {
       g.fillStyle = ink; g.font = `700 ${Math.round(fs * 1.25)}px system-ui, sans-serif`; g.textBaseline = "middle";
-      const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", T: "Temperature T" }[st.field];
+      const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", T: "Temperature T", mach: "Mach number M", rho: "Density ρ", schlieren: "Numerical schlieren", pt: "Total pressure p₀" }[st.field];
       g.fillText(`${name} ${U.label(FIELD_Q[st.field])}${s.nframes > 1 ? `  ·  t = ${fU(s.t, "time")}` : ""}`, fs, top / 2);
       g.font = `400 ${Math.round(fs * 0.75)}px system-ui, sans-serif`; g.textAlign = "right"; g.globalAlpha = 0.7;
       g.fillText("FluidSim 2D", W - fs, top / 2); g.globalAlpha = 1; g.textAlign = "left";
@@ -1931,14 +1931,18 @@
   function timeSheet(turnOn) {
     const p = st.sk.physics, tr = p.transient = Object.assign({ on: false }, p.transient || {});
     const flowOK = p.solveFlow !== false, heatOK = !!p.solveHeat;
-    const apply = (mode) => { const g = FS.suggestTransient(st.sk, mode); Object.assign(tr, { mode: g.mode, dt: g.dt, tEnd: g.tEnd, every: g.every, T0: tr.T0 != null ? tr.T0 : g.T0 }); return g; };
+    const apply = (mode) => { const g = FS.suggestTransient(st.sk, mode); Object.assign(tr, { mode: g.mode, dt: g.dt, tEnd: g.tEnd, every: g.every, T0: tr.T0 != null ? tr.T0 : g.T0 }, g.frames ? { frames: g.frames } : {}); return g; };
     if (turnOn === true || (turnOn !== false && !tr.on && turnOn !== undefined)) { snapshot(); tr.on = true; if (!(tr.dt > 0 && tr.tEnd > 0)) apply(); changed(false); }
-    if (tr.on && !heatOK) tr.mode = "coupled"; if (tr.on && !flowOK) tr.mode = "thermal";
+    if (tr.on && !heatOK && !(p.comp && p.comp.on)) tr.mode = "coupled"; if (tr.on && !flowOK) tr.mode = "thermal";
+    const comp = !!(p.comp && p.comp.on);
     const g = FS.suggestTransient(st.sk, tr.mode), n = tr.on && tr.dt > 0 ? Math.round(tr.tEnd / tr.dt) : 0;
     const modes = [["thermal", "Heat only (flow frozen at steady state)"], ["coupled", "Flow + heat together (unsteady flow)"]].filter(([k]) => (k === "thermal" ? heatOK && flowOK : flowOK) || !flowOK && k === "thermal");
     openSheet(`<h2>Steady or transient</h2><div class="sub">Any model can be solved in time. A steady solve finds the final state; a transient run marches from the start and saves frames to play back.</div>
       ${chipRow("tson", [["0", "Steady"], ["1", "Transient (in time)"]], tr.on ? "1" : "0")}
-      ${tr.on ? `${modes.length > 1 ? `<h3>What changes in time</h3>${chipRow("tmode", modes, tr.mode)}` : `<div class="sub">${flowOK ? "Unsteady flow from rest" + (heatOK ? " with heat" : "") : "Heat conduction in time"}.</div>`}
+      ${tr.on && comp ? `<div class="sub">Compressible gas: marches the flow in time from its initial state with the largest stable time step (CFL ${p.comp.cfl || 0.8}).</div>
+        <div class="row">${inpU("tte", "End time", tr.tEnd, "time")}${inp("tfr", "Frames to save", tr.frames || 60)}</div>
+        <div class="sub">Suggested end time ${fU(g.tEnd, "time")} (${g.why}).</div><button class="btn block" id="tSug">Use suggested values</button>` : ""}
+      ${tr.on && !comp ? `${modes.length > 1 ? `<h3>What changes in time</h3>${chipRow("tmode", modes, tr.mode)}` : `<div class="sub">${flowOK ? "Unsteady flow from rest" + (heatOK ? " with heat" : "") : "Heat conduction in time"}.</div>`}
         <div class="sub">${tr.mode === "thermal" ? "Solves the steady flow first, then warms the solids and fluid from the initial temperature: fast, and right when the flow settles much quicker than things heat up." : "Starts from rest and marches " + (heatOK ? "velocity, pressure and temperature" : "velocity and pressure") + " together: start-up flows, vortex shedding, plumes, oscillators."}</div>
         <div class="row">${inpU("tdt", "Time step Δt", tr.dt, "time")}${inpU("tte", "End time", tr.tEnd, "time")}</div>
         <div class="row">${inp("tev", "Save every (steps)", tr.every)}${heatOK ? inpU("tt0", "Initial temperature T₀", tr.T0 != null ? tr.T0 : p.Tref, "temperature") : ""}</div>
@@ -1949,7 +1953,7 @@
       root.querySelectorAll("[data-tson]").forEach((b) => b.onclick = () => { const on = b.dataset.tson === "1"; if (on === !!tr.on) return; if (on) return timeSheet(true); snapshot(); tr.on = false; changed(false); buildToolbar(); timeSheet(false); });
       root.querySelectorAll("[data-tmode]").forEach((b) => b.onclick = () => { snapshot(); apply(b.dataset.tmode); changed(false); timeSheet(false); });
       const set = (id, key, q) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = q ? numU(el.value, q) : Math.round(num(el.value)); if (!(v > 0) && key !== "T0") return toast("Enter a value > 0", true); if (v == null) return; snapshot(); tr[key] = v; changed(false); timeSheet(false); }; };
-      set("tdt", "dt", "time"); set("tte", "tEnd", "time"); set("tev", "every", null); set("tt0", "T0", "temperature");
+      set("tdt", "dt", "time"); set("tte", "tEnd", "time"); set("tev", "every", null); set("tt0", "T0", "temperature"); set("tfr", "frames", null);
       const sg = root.querySelector("#tSug"); if (sg) sg.onclick = () => { snapshot(); apply(tr.mode); changed(false); timeSheet(false); toast("Suggested time stepping applied"); };
       root.querySelector("#tClose").onclick = () => { closeSheet(); buildToolbar(); };
       root.querySelector("#tSolve").onclick = () => { closeSheet(); buildToolbar(); doSolve(); };
@@ -2541,6 +2545,7 @@
     const names = Object.keys(saved).sort();
     openSheet(`<h2>Menu</h2>
       <h3>Examples</h3><div class="list">${FS.EXAMPLES.map((x, i) => `<button data-ex="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
+      ${FS.SUPERSONIC && FS.COMP_READY ? Array.from(new Set(FS.SUPERSONIC.map((x) => x.cat))).map((cat) => `<h3>Supersonic: ${cat}</h3><div class="list">${FS.SUPERSONIC.map((x, i) => x.cat === cat ? `<button data-ss="${i}">${x.name}<span class="meta">open</span></button>` : "").join("")}</div>`).join("") : ""}
       ${FS.MECHANISMS ? `<h3>Engineering mechanisms</h3><div class="list">${FS.MECHANISMS.map((x, i) => `<button data-mech="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       <h3>Your sketches</h3>
       <div class="row">${'<div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" placeholder="name"></div>'}</div>
@@ -2552,6 +2557,7 @@
       <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
       <p class="sub"><b>Open-source notice.</b> Includes Delaunator (github.com/mapbox/delaunator), which bundles robust-predicates (Unlicense).<br><br>ISC License<br><br>Copyright (c) 2026, Mapbox<br><br>Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.<br><br>THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>`, (root) => {
+      root.querySelectorAll("[data-ss]").forEach((b) => b.onclick = () => { const X = FS.SUPERSONIC[+b.dataset.ss]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(FS.EXAMPLES[+b.dataset.ex].make()); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
       root.querySelector("#bSave").onclick = () => { const n = root.querySelector("#sname").value.trim(); if (!n) return toast("Enter a name", true); saved[n] = st.sk.toJSON(); LS.set("fsm.saved", saved); toast("Saved “" + n + "”"); menuSheet(); };
