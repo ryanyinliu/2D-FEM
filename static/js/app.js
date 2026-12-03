@@ -211,6 +211,13 @@
     const center = !part && FS.DIVERGING.includes(cm) && st.field !== "T" && st.field !== "speed" && range[0] < 0 && range[1] > 0 ? 0 : null;
     const o = { cmap: cm, bands: st.disp.bands, vibrance: st.disp.vibrance, range, center };
     if (part) { const pk = st.field + "|" + (s.frame || 0); if (!s._pr || s._pr.key !== pk) s._pr = { key: pk, P: FS.partRanges(s, st.field, false) }; o.parts = s._pr.P; o.part = true; }
+    // an example may give some parts a colour map of their own (physics.display.partCmap[field] = [{ at: [x, y], cmap }])
+    const pc = part && !(st.disp.cmap[st.field] && st.disp.cmap[st.field] !== "auto") && st.sk.physics.display && st.sk.physics.display.partCmap && st.sk.physics.display.partCmap[st.field];
+    if (pc) {
+      o.partCmaps = []; const P = FS.meshParts(s.m);
+      for (const a of pc) { const l = s.locate(a.at[0], a.at[1]); if (l) o.partCmaps[P.of[l[0]]] = a.cmap; }
+      if (o.partCmaps.length) o.cmap = pc[0].cmap;
+    }
     return o;
   }
   /* motor results: constants, losses and the efficiency map */
@@ -313,7 +320,7 @@
         const R = FS.rasterField(vq, s, st.field, opts);
         const c = document.createElement("canvas"); c.width = R.W; c.height = R.H;
         c.getContext("2d").putImageData(R.img, 0, 0);
-        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, center: R.center, part: !!opts.part, v: Object.assign(new FS.View(), V) };
+        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, center: R.center, part: !!opts.part, cmaps: opts.partCmaps ? [...new Set(opts.partCmaps.filter(Boolean))] : null, v: Object.assign(new FS.View(), V) };
         drawColorbar();
       }
       ctx.drawImage(st.raster.canvas, 0, 0, V.W, V.H);
@@ -405,10 +412,13 @@
   document.addEventListener("visibilitychange", () => ptSync());
 
   function drawColorbar() {
-    const info = FS.FIELD_INFO[st.field], lut = FS.lutBanded(dispCmap(), st.disp.bands, st.disp.vibrance), c = $("cbcv"), vert = landscape();
+    // parts with colour maps of their own: one strip of the bar for each map
+    const info = FS.FIELD_INFO[st.field], c = $("cbcv"), vert = landscape();
+    const luts = (st.raster.cmaps && st.raster.cmaps.length ? st.raster.cmaps : [dispCmap()]).map((m) => FS.lutBanded(m, st.disp.bands, st.disp.vibrance));
     c.width = vert ? 10 : 256; c.height = vert ? 256 : 10;
     const g = c.getContext("2d"), im = g.createImageData(c.width, c.height);
     for (let k = 0; k < 256; k++) for (let j = 0; j < 10; j++) {
+      const lut = luts[Math.min(luts.length - 1, Math.floor(j * luts.length / 10))];
       const o = vert ? 4 * ((255 - k) * 10 + j) : 4 * (j * 256 + k);
       im.data[o] = lut[3 * k]; im.data[o + 1] = lut[3 * k + 1]; im.data[o + 2] = lut[3 * k + 2]; im.data[o + 3] = 255;
     }
@@ -1583,8 +1593,11 @@
     }
     if (D.picBar) {
       // bar across the bottom; min / field name / max underneath (never clipped)
-      const lut = FS.lutBanded(opts.cmap, D.bands, D.vibrance), x0 = fs * 1.5, x1 = W - fs * 1.5, y = H - bot + fs * 0.6, bh = Math.max(6, fs * 0.65);
-      for (let x = Math.floor(x0); x < x1; x++) { const i = Math.round((x - x0) / (x1 - x0) * 255); g.fillStyle = `rgb(${lut[3 * i]},${lut[3 * i + 1]},${lut[3 * i + 2]})`; g.fillRect(x, y, 1.5, bh); }
+      const cms = opts.partCmaps ? [...new Set(opts.partCmaps.filter(Boolean))] : [opts.cmap], x0 = fs * 1.5, x1 = W - fs * 1.5, y = H - bot + fs * 0.6, bh = Math.max(6, fs * 0.65);
+      cms.forEach((cm, n) => {           // parts with colour maps of their own: one strip of the bar for each map
+        const lut = FS.lutBanded(cm, D.bands, D.vibrance), yb = y + n * bh / cms.length;
+        for (let x = Math.floor(x0); x < x1; x++) { const i = Math.round((x - x0) / (x1 - x0) * 255); g.fillStyle = `rgb(${lut[3 * i]},${lut[3 * i + 1]},${lut[3 * i + 2]})`; g.fillRect(x, yb, 1.5, bh / cms.length + 0.5); }
+      });
       g.fillStyle = ink; g.textBaseline = "top"; const ty = y + bh + fs * 0.35;
       g.font = `500 ${Math.round(fs * 0.8)}px ui-monospace, monospace`;
       // tick marks with values at tidy steps (labels only where they do not collide)
@@ -3277,13 +3290,14 @@
   function vibResultsScale(sim, name, f) {
     const s = st.solver, fld = { speed: "speed", p: "p", vort: "vort" }[name]; if (!s || !fld || !FS.FIELD_INFO[fld]) return null;
     const keep = st.field; let o; try { st.field = fld; o = dispOpts(s); } finally { st.field = keep; }
-    const L = FS.lutBanded(o.cmap, o.bands, o.vibrance), pt = sim.part;
+    const L = FS.lutBanded(o.cmap, o.bands, o.vibrance), pt = sim.part, Ls = [];
+    if (o.part && o.partCmaps && pt) o.partCmaps.forEach((c, q) => { if (c) Ls[q] = FS.lutBanded(c, o.bands, o.vibrance); });
     for (let k = 0; k < f.length; k++) {
       const v = f[k]; if (!isFinite(v)) continue; let lo = o.range[0], hi = o.range[1], c = o.center;
       if (o.part && pt) { const q = pt[k]; if (q < 0) { f[k] = NaN; continue; } const r = o.parts.R[q]; lo = r[0]; hi = r[1]; c = null; }
       const t = FS.cmapPos(v, lo, hi, c); f[k] = t < 0 ? 0 : t > 1 ? 1 : t;
     }
-    return { L };
+    return { L, Ls: Ls.length ? Ls : null, pt };
   }
   function vibDraw() {
     const sim = VIB.sim, S = VIB.S, c = $("vibcv"), g = c.getContext("2d"), dpr = VIB.dpr, W = VIB.W, H = VIB.H, f = sim.field(S.field, VIB.fld);
@@ -3306,7 +3320,8 @@
       const k = j * NX + i, o = 4 * ((NY - 1 - j) * NX + i), v = f[k];
       if (!isFinite(v)) { d[o + 3] = 0; continue; }
       let q = (v - lo) * sc; q = q < 0 ? 0 : q > 255 ? 255 : q; q |= 0;
-      d[o] = L[3 * q]; d[o + 1] = L[3 * q + 1]; d[o + 2] = L[3 * q + 2]; d[o + 3] = 255;
+      const Lc = R && R.Ls && R.pt[k] >= 0 ? R.Ls[R.pt[k]] || L : L;
+      d[o] = Lc[3 * q]; d[o + 1] = Lc[3 * q + 1]; d[o + 2] = Lc[3 * q + 2]; d[o + 3] = 255;
     }
     VIB.off.getContext("2d").putImageData(VIB.img, 0, 0);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);

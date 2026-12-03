@@ -228,8 +228,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const pl = K[k - 1] === FLUID ? p[k - 1] : p[k], pr = K[k + 1] === FLUID ? p[k + 1] : p[k], pd = K[k - NX] === FLUID ? p[k - NX] : p[k], pu = K[k + NX] === FLUID ? p[k + NX] : p[k];
         u[k] -= 0.5 * (pr - pl); v[k] -= 0.5 * (pu - pd);
       }
-      // following a solved flow: relax back to it (a touch's disturbance fades in about half a second)
-      if (this.uG) { const a = Math.min(1, 2.5 * dt), uG = this.uG, vG = this.vG; for (let k = 0; k < K.length; k++) if (K[k] === FLUID) { u[k] += (uG[k] - u[k]) * a; v[k] += (vG[k] - v[k]) * a; } }
+      // following a solved flow: relax back to it. While a finger is down (and a second after), gently, so its
+      // disturbance shows; otherwise firmly, so the grid's own losses (coarse walls, narrow necks) cannot drain the
+      // flow and it carries all the way through, as in the solution
+      this.calm = this.touches.size ? 0 : (this.calm || 0) + dt;
+      if (this.uG) { const a = Math.min(1, (this.calm < 1 ? 2.5 : Math.min(20, 2.5 + 30 * (this.calm - 1))) * dt), uG = this.uG, vG = this.vG; for (let k = 0; k < K.length; k++) if (K[k] === FLUID) { u[k] += (uG[k] - u[k]) * a; v[k] += (vG[k] - v[k]) * a; } }
       // temperature: advect in the fluid, diffuse everywhere that is not a wall, boundary heating
       const T2 = this.T2, kap = (o.diffusion == null ? 1 : o.diffusion) * 0.9;
       for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {

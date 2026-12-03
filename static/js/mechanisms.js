@@ -60,7 +60,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     // the same inflow everywhere, outlets at 0 Pa: the inlet pressure is each channel's pressure drop
     inlet(ends.p0, o.U); pres(ends.p1); inlet(ends.f0, o.U); pres(ends.f1); inlet(ends.r1, o.U); pres(ends.r0);
     const part = { mode: "part" };
-    phys(sk, { solveHeat: false, g: 0, h: 0.25 * mm, Tref: 293.15, showField: "p", display: { overlay: "particles", range: { speed: part, u: part, v: part, vort: part, diss: part } } });
+    phys(sk, { solveHeat: false, g: 0, h: 0.25 * mm, Tref: 293.15, showField: "p", display: { overlay: "particles", range: { speed: part, p: part, u: part, v: part, vort: part, diss: part },
+      partCmap: { p: [{ at: k([1, yi + dP]), cmap: "ice" }, { at: k([1, yi + dF]), cmap: "ice" }, { at: k([1, yi]), cmap: "inferno" }] } } });
     // labels at the inlets: pressure drop (inlet minus outlet, averaged across the channel) and its ratio to the pipe's
     const cut = (x, y, dy) => [k([x, y - w / 2 + dy]), k([x, y + w / 2 + dy])];
     const lp = { p: k([1, yi + dP]), text: "Pipe ↑", dp: { inlet: cut(1, yi, dP), outlet: cut(xe - 1, yi, dP) } };

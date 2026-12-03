@@ -20,6 +20,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     // perceptually even maps for transient results: thermal (navy → purple → red → yellow, cmocean-like)
     // for temperature, balance (blue → white → red) for pressure and vorticity
     thermal: [[4, 35, 51], [23, 51, 122], [85, 59, 157], [129, 79, 143], [175, 95, 130], [222, 112, 101], [249, 146, 66], [249, 196, 65], [232, 250, 91]],
+    // a cool map (navy → blue → cyan → white), e.g. for the low-loss channels beside a hot-coloured high-loss one
+    ice: [[6, 12, 34], [14, 38, 92], [22, 74, 150], [34, 118, 196], [64, 164, 222], [128, 206, 238], [214, 240, 250]],
     balance: [[24, 28, 67], [13, 77, 140], [50, 129, 176], [154, 182, 203], [241, 236, 236], [222, 154, 131], [188, 80, 58], [134, 21, 34], [60, 9, 18]],
   };
   FS.CMAPS = Object.keys(CM);
@@ -359,6 +361,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const lut = FS.lutBanded(opt.cmap || info.cmap, opt.bands, opt.vibrance), lut32 = new Uint32Array(256);
     for (let i = 0; i < 256; i++) lut32[i] = (255 << 24) | (lut[3 * i + 2] << 16) | (lut[3 * i + 1] << 8) | lut[3 * i];
     const X = m.X, sc = 255 / (hi - lo), parts = opt.parts || null, ctr = parts ? null : opt.center;
+    // a colour map of its own for some parts (opt.partCmaps[part] = map name), e.g. hot colours for the lossy one
+    const partLut32 = [], to32 = (L) => { const o = new Uint32Array(256); for (let i = 0; i < 256; i++) o[i] = (255 << 24) | (L[3 * i + 2] << 16) | (L[3 * i + 1] << 8) | L[3 * i]; return o; };
+    if (parts && opt.partCmaps) opt.partCmaps.forEach((c, q) => { if (c) partLut32[q] = to32(FS.lutBanded(c, opt.bands, opt.vibrance)); });
+    let lutE = lut32;
     let LO = lo, SC = sc;                                     // local scale per part: set per element
     const pos = ctr != null && lo < ctr && ctr < hi ? (x) => 255 * FS.cmapPos(x, lo, hi, ctr) : (x) => (x - LO) * SC;
     // quadratic (P2) colouring: the value inside each element from its six nodes, no facets on coarse meshes
@@ -371,7 +377,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const sub = SUB[si];
       const isSolid = solidMask && !s.E.fluid[e];
       if (si === 0) for (let j = 0; j < 6; j++) fe[j] = f[m.conn[6 * e + j]];
-      if (si === 0 && parts) { const r = parts.R[parts.of[e]]; LO = r[0]; SC = 255 / (r[1] - r[0]); }
+      if (si === 0 && parts) { const q = parts.of[e], r = parts.R[q]; LO = r[0]; SC = 255 / (r[1] - r[0]); lutE = partLut32[q] || lut32; }
       for (let k = 0; k < 3; k++) { const n = m.conn[6 * e + sub[k]]; px[k] = v.sx(X[2 * n]) * dpr; py[k] = v.sy(X[2 * n + 1]) * dpr; pv[k] = pos(f[n]); }
       const minx = Math.max(0, Math.floor(Math.min(px[0], px[1], px[2]))), maxx = Math.min(W - 1, Math.ceil(Math.max(px[0], px[1], px[2])));
       const miny = Math.max(0, Math.floor(Math.min(py[0], py[1], py[2]))), maxy = Math.min(H - 1, Math.ceil(Math.max(py[0], py[1], py[2])));
@@ -395,7 +401,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             c = pos(L0 * (2 * L0 - 1) * fe[0] + L1 * (2 * L1 - 1) * fe[1] + L2 * (2 * L2 - 1) * fe[2] + 4 * L0 * L1 * fe[3] + 4 * L1 * L2 * fe[4] + 4 * L2 * L0 * fe[5]);
           } else c = l0 * pv[0] + l1 * pv[1] + l2 * pv[2];
           c = c < 0 ? 0 : c > 255 ? 255 : c;
-          buf[y * W + x] = lut32[c | 0];
+          buf[y * W + x] = lutE[c | 0];
         }
       }
     }
