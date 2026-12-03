@@ -326,6 +326,30 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return (v - lo) / (hi - lo);
   };
   FS.DIVERGING = ["balance", "coolwarm", "spectral"];
+  /* separate parts of a mesh (elements joined through shared vertices), e.g. two valves side by side */
+  FS.meshParts = function (m) {
+    if (m._parts) return m._parts;
+    const P = new Int32Array(m.nv).map((_, i) => i), find = (i) => { while (P[i] !== i) i = P[i] = P[P[i]]; return i; };
+    for (let e = 0; e < m.nt; e++) { const a = find(m.conn[6 * e]); for (let j = 1; j < 3; j++) { const b = find(m.conn[6 * e + j]); if (a !== b) P[b] = a; } }
+    const id = new Map(), of = new Int32Array(m.nt);
+    for (let e = 0; e < m.nt; e++) { const r = find(m.conn[6 * e]); if (!id.has(r)) id.set(r, id.size); of[e] = id.get(r); }
+    return (m._parts = { of, n: id.size });
+  };
+  /* colour range of a field in each part on its own (local scale per part); sym: symmetric about 0 */
+  FS.partRanges = function (s, name, sym) {
+    const m = s.m, f = s.field(name), P = FS.meshParts(m), R = [];
+    for (let k = 0; k < P.n; k++) R.push([Infinity, -Infinity]);
+    for (let e = 0; e < m.nt; e++) {
+      if (name !== "T" && s.E && s.E.fluid && !s.E.fluid[e]) continue;       // flow fields: solids are not coloured
+      const r = R[P.of[e]]; for (let j = 0; j < 6; j++) { const v = f[m.conn[6 * e + j]]; if (v < r[0]) r[0] = v; if (v > r[1]) r[1] = v; }
+    }
+    for (const r of R) {
+      if (!isFinite(r[0])) { r[0] = 0; r[1] = 1; }
+      if (sym) { const a = Math.max(Math.abs(r[0]), Math.abs(r[1])); r[0] = -a; r[1] = a; }
+      if (r[1] - r[0] < 1e-30) r[1] = r[0] + 1;
+    }
+    return { of: P.of, R };
+  };
   FS.rasterField = function (v, s, name, opt) {
     opt = Array.isArray(opt) ? { range: opt } : (opt || {});
     const m = s.m, f = s.field(name), info = FS.FIELD_INFO[name];
@@ -334,8 +358,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const img = new ImageData(W, H), buf = new Uint32Array(img.data.buffer);
     const lut = FS.lutBanded(opt.cmap || info.cmap, opt.bands, opt.vibrance), lut32 = new Uint32Array(256);
     for (let i = 0; i < 256; i++) lut32[i] = (255 << 24) | (lut[3 * i + 2] << 16) | (lut[3 * i + 1] << 8) | lut[3 * i];
-    const X = m.X, sc = 255 / (hi - lo), ctr = opt.center;
-    const pos = ctr != null && lo < ctr && ctr < hi ? (x) => 255 * FS.cmapPos(x, lo, hi, ctr) : (x) => (x - lo) * sc;
+    const X = m.X, sc = 255 / (hi - lo), parts = opt.parts || null, ctr = parts ? null : opt.center;
+    let LO = lo, SC = sc;                                     // local scale per part: set per element
+    const pos = ctr != null && lo < ctr && ctr < hi ? (x) => 255 * FS.cmapPos(x, lo, hi, ctr) : (x) => (x - LO) * SC;
     // quadratic (P2) colouring: the value inside each element from its six nodes, no facets on coarse meshes
     const quad = opt.quadratic !== false, fe = new Float64Array(6);
     const LN = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]];
@@ -346,6 +371,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const sub = SUB[si];
       const isSolid = solidMask && !s.E.fluid[e];
       if (si === 0) for (let j = 0; j < 6; j++) fe[j] = f[m.conn[6 * e + j]];
+      if (si === 0 && parts) { const r = parts.R[parts.of[e]]; LO = r[0]; SC = 255 / (r[1] - r[0]); }
       for (let k = 0; k < 3; k++) { const n = m.conn[6 * e + sub[k]]; px[k] = v.sx(X[2 * n]) * dpr; py[k] = v.sy(X[2 * n + 1]) * dpr; pv[k] = pos(f[n]); }
       const minx = Math.max(0, Math.floor(Math.min(px[0], px[1], px[2]))), maxx = Math.min(W - 1, Math.ceil(Math.max(px[0], px[1], px[2])));
       const miny = Math.max(0, Math.floor(Math.min(py[0], py[1], py[2]))), maxy = Math.min(H - 1, Math.ceil(Math.max(py[0], py[1], py[2])));

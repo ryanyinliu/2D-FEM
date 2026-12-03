@@ -203,10 +203,13 @@
     const r = st.disp.range[st.field] || ex || { mode: "auto" };
     // Auto: whole-run scale for transient results (tidy limits, the same in every frame), else this result
     const mode = r.mode === "auto" ? (s.frames && s.frames.length > 1 ? "run" : FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode === "frame" ? (FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode;
-    const range = FS.fieldRange(s, st.field, mode, [r.lo, r.hi]), cm = dispCmap();
+    const part = mode === "part" && FS.meshParts(s.m).n > 1;        // local scale: each separate part from its own min to max
+    const range = FS.fieldRange(s, st.field, part ? "auto" : mode === "part" ? "auto" : mode, [r.lo, r.hi]), cm = dispCmap();
     // diverging maps across zero: zero is always the middle colour (white for "balance")
-    const center = FS.DIVERGING.includes(cm) && st.field !== "T" && st.field !== "speed" && range[0] < 0 && range[1] > 0 ? 0 : null;
-    return { cmap: cm, bands: st.disp.bands, vibrance: st.disp.vibrance, range, center };
+    const center = !part && FS.DIVERGING.includes(cm) && st.field !== "T" && st.field !== "speed" && range[0] < 0 && range[1] > 0 ? 0 : null;
+    const o = { cmap: cm, bands: st.disp.bands, vibrance: st.disp.vibrance, range, center };
+    if (part) { const pk = st.field + "|" + (s.frame || 0); if (!s._pr || s._pr.key !== pk) s._pr = { key: pk, P: FS.partRanges(s, st.field, false) }; o.parts = s._pr.P; o.part = true; }
+    return o;
   }
   /* motor results: constants, losses and the efficiency map */
   function motorSheet() {
@@ -293,7 +296,7 @@
     const s = st.solver, f = st.field;
     if (s.magnetic) { if (!["bmag", "bx", "by", "az", "jz"].includes(f)) { st.field = "bmag"; buildToolbar(); } }
     else if (s.structural ? !FS.FIELD_INFO[f] || !["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(f) : !s.compressible && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) { st.field = s.structural ? "vm" : s.flow ? "speed" : "T"; buildToolbar(); }
-    const opts = dispOpts(s), skey = st.field + "|" + JSON.stringify(opts) + "|" + (s.frame || 0) + "|" + st.disp.quality, key = V.key() + skey;
+    const opts = dispOpts(s), skey = st.field + "|" + JSON.stringify(Object.assign({}, opts, { parts: undefined })) + "|" + (s.frame || 0) + "|" + st.disp.quality, key = V.key() + skey;
     if (!st.rasterFull || st.rasterFull.key !== skey) st.rasterFull = fullRaster(s, opts, skey);
     ctx.imageSmoothingEnabled = true;
     if (st.raster && st.raster.key !== key) {
@@ -308,7 +311,7 @@
         const R = FS.rasterField(vq, s, st.field, opts);
         const c = document.createElement("canvas"); c.width = R.W; c.height = R.H;
         c.getContext("2d").putImageData(R.img, 0, 0);
-        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, center: R.center, v: Object.assign(new FS.View(), V) };
+        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, center: R.center, part: !!opts.part, v: Object.assign(new FS.View(), V) };
         drawColorbar();
       }
       ctx.drawImage(st.raster.canvas, 0, 0, V.W, V.H);
@@ -342,10 +345,11 @@
     g.putImageData(im, 0, 0);
     // tick marks at tidy values between the limits
     const lo0 = st.raster.lo, hi0 = st.raster.hi;
-    for (const v of FS.ticksQ(lo0, hi0, 6, FIELD_Q[st.field])) {
+    if (!st.raster.part) for (const v of FS.ticksQ(lo0, hi0, 6, FIELD_Q[st.field])) {
       const t = FS.cmapPos(v, lo0, hi0, st.raster.center); if (t < 0.02 || t > 0.98) continue;
       g.fillStyle = "rgba(255,255,255,.9)"; if (vert) g.fillRect(0, Math.round((1 - t) * 255), 10, 1); else g.fillRect(Math.round(t * 255), 0, 1, 10);
     }
+    if (st.raster.part) { $("cbmin").textContent = "min"; $("cbmax").textContent = "max"; $("cbname").textContent = info.label + " · scale per part"; return; }
     $("cbmin").textContent = fF(st.raster.lo, st.field); $("cbmax").textContent = fF(st.raster.hi, st.field); $("cbname").textContent = info.label;
   }
   const fmtN = (x) => Math.abs(x) >= 1e4 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(2) : (+x.toPrecision(4)).toString();
@@ -1443,7 +1447,8 @@
       <h3>Render quality</h3>${chips("q", [["draft", "Draft (fast)"], ["standard", "Standard"], ["high", "High (screen)"], ["max", "Max (smoothest)"]], D.quality)}
       <h3>Colour bands</h3>${chips("bd", [[0, "Smooth"], [8, "8"], [12, "12"], [16, "16"], [24, "24"]], D.bands)}
       <h3>${f === "T" ? "Isotherms" : "Contour lines"}</h3>${chips("is", [[0, "Off"], [6, "6"], [10, "10"], [16, "16"]], D.iso)}
-      <h3>Range</h3>${chips("rg", [["auto", st.solver && st.solver.nframes > 1 ? "Whole run (fixed)" : "Auto"]].concat(st.solver && st.solver.nframes > 1 ? [["frame", "This frame only"]] : []).concat([["sym", "Symmetric ±"], ["custom", "Custom"]]), r.mode)}
+      <h3>Range</h3>${chips("rg", [["auto", st.solver && st.solver.nframes > 1 ? "Whole run (fixed)" : "Auto"]].concat(st.solver && st.solver.nframes > 1 ? [["frame", "This frame only"]] : []).concat([["sym", "Symmetric ±"]]).concat(FS.meshParts(s.m).n > 1 ? [["part", "Each part"]] : []).concat([["custom", "Custom"]]), r.mode)}
+      ${r.mode === "part" ? '<div class="sub">Local scale: each separate part (for example each of two valves) is coloured from its own minimum to its own maximum. Colours then compare places within a part, not between parts; the labels give the values.</div>' : ""}
       ${st.solver && st.solver.nframes > 1 && r.mode === "auto" ? '<div class="sub">One colour scale for the whole transient, with tidy limits: a colour means the same value in every frame, so you see things heat up, cool down and speed up.</div>' : ""}
       ${r.mode === "custom" ? `<div class="row">${inpU("rlo", "Min", lo, FIELD_Q[f])}${inpU("rhi", "Max", hi, FIELD_Q[f])}</div>` : `<div class="sub">Now ${fF(lo, f)} … ${fF(hi, f)}</div>`}
       <div class="btnrow"><button class="btn" id="bReset">Reset</button><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
@@ -1517,16 +1522,16 @@
       const wMin = g.measureText(fF(rl, st.field)).width, wMax = g.measureText(fF(rh, st.field)).width;
       g.font = `700 ${Math.round(fs * 0.85)}px system-ui, sans-serif`; const wName = g.measureText(info.label).width; g.font = `500 ${Math.round(fs * 0.8)}px ui-monospace, monospace`;
       used.push([x0, x0 + wMin + fs * 0.6], [x1 - wMax - fs * 0.6, x1], [(x0 + x1) / 2 - wName / 2, (x0 + x1) / 2 + wName / 2]);
-      for (const v of FS.ticksQ(rl, rh, 6, FIELD_Q[st.field])) {
+      if (!opts.part) for (const v of FS.ticksQ(rl, rh, 6, FIELD_Q[st.field])) {
         const t = FS.cmapPos(v, rl, rh, opts.center); if (t < 0.01 || t > 0.99) continue;
         const x = x0 + t * (x1 - x0); g.fillStyle = ink; g.fillRect(Math.round(x), y + bh, Math.max(1, Math.round(fs * 0.08)), Math.round(fs * 0.25));
         const lab = fF(v, st.field, 4), w = g.measureText(lab).width, a = x - w / 2, b = x + w / 2;
         if (used.some(([p, q]) => a < q + fs * 0.4 && p < b + fs * 0.4)) continue;
         used.push([a, b]); g.textAlign = "center"; g.fillText(lab, x, ty);
       }
-      g.textAlign = "left"; g.fillText(fF(opts.range[0], st.field), x0, ty);
-      g.textAlign = "right"; g.fillText(fF(opts.range[1], st.field), x1, ty);
-      g.textAlign = "center"; g.font = `700 ${Math.round(fs * 0.85)}px system-ui, sans-serif`; g.fillText(info.label, (x0 + x1) / 2, ty); g.textAlign = "left";
+      g.textAlign = "left"; g.fillText(opts.part ? "min" : fF(opts.range[0], st.field), x0, ty);
+      g.textAlign = "right"; g.fillText(opts.part ? "max" : fF(opts.range[1], st.field), x1, ty);
+      g.textAlign = "center"; g.font = `700 ${Math.round(fs * 0.85)}px system-ui, sans-serif`; g.fillText(info.label + (opts.part ? " · scale per part" : ""), (x0 + x1) / 2, ty); g.textAlign = "left";
     }
     return c;
   }
@@ -1847,7 +1852,8 @@
       items.push(...st.autoLab.L);
     }
     for (const l of st.sk.labels || []) {
-      const v = l.value ? labelValue(l.p) : "";
+      let v = l.value ? labelValue(l.p) : "";
+      if (l.value && st.raster && st.raster.part) { const o = dispOpts(s), L = s.locate(l.p[0], l.p[1]); if (L && o.parts) { const r = o.parts.R[o.parts.of[L[0]]]; v += (v ? " · " : "") + "scale " + fF(Math.abs(r[0]) < 1e-3 * Math.abs(r[1]) ? 0 : r[0], st.field, 3) + " … " + fF(r[1], st.field, 3); } }
       items.push({ p: l.p, title: l.text || (v ? "" : "Label"), body: l.text ? v : "", kind: "custom" });
       if (!l.text && v) items[items.length - 1].title = v;
     }
