@@ -206,10 +206,12 @@
     // Auto: whole-run scale for transient results (tidy limits, the same in every frame), else this result
     const mode = r.mode === "auto" ? (s.frames && s.frames.length > 1 ? "run" : FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode === "frame" ? (FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode;
     const part = mode === "part" && FS.meshParts(s.m).n > 1;        // local scale: each separate part from its own min to max
-    const range = FS.fieldRange(s, st.field, part ? "auto" : mode === "part" ? "auto" : mode, [r.lo, r.hi]), cm = dispCmap();
+    let range = FS.fieldRange(s, st.field, part ? "auto" : mode === "part" || mode === "view" ? "auto" : mode, [r.lo, r.hi]);
+    const cm = dispCmap();
+    if (mode === "view") { const vr = FS.viewRange(s, st.field, V); if (vr) range = vr; }      // on screen: what you see, from its own min to max
     // diverging maps across zero: zero is always the middle colour (white for "balance")
     const center = !part && FS.DIVERGING.includes(cm) && st.field !== "T" && st.field !== "speed" && range[0] < 0 && range[1] > 0 ? 0 : null;
-    const o = { cmap: cm, bands: st.disp.bands, vibrance: st.disp.vibrance, range, center };
+    const o = { cmap: cm, bands: st.disp.bands, vibrance: st.disp.vibrance, range, center, view: mode === "view" };
     if (part) { const pk = st.field + "|" + (s.frame || 0); if (!s._pr || s._pr.key !== pk) s._pr = { key: pk, P: FS.partRanges(s, st.field, false) }; o.parts = s._pr.P; o.part = true; }
     // an example may give some parts a colour map of their own (physics.display.partCmap[field] = [{ at: [x, y], cmap }])
     const pc = part && !(st.disp.cmap[st.field] && st.disp.cmap[st.field] !== "auto") && st.sk.physics.display && st.sk.physics.display.partCmap && st.sk.physics.display.partCmap[st.field];
@@ -305,7 +307,9 @@
     const s = st.solver, f = st.field;
     if (s.magnetic) { if (!["bmag", "bx", "by", "az", "jz"].includes(f)) { st.field = "bmag"; buildToolbar(); } }
     else if (s.structural ? !FS.FIELD_INFO[f] || !["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(f) : !s.compressible && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) { st.field = s.structural ? "vm" : s.flow ? "speed" : "T"; buildToolbar(); }
-    const opts = dispOpts(s), skey = st.field + "|" + JSON.stringify(Object.assign({}, opts, { parts: undefined })) + "|" + (s.frame || 0) + "|" + st.disp.quality, key = V.key() + skey;
+    // on-screen scale: the range follows the view, so it is part of the sharp image's key but not of the coarse
+    // whole-domain image (which is only shown underneath while moving)
+    const opts = dispOpts(s), skey = st.field + "|" + JSON.stringify(Object.assign({}, opts, { parts: undefined, range: opts.view ? null : opts.range, center: opts.view ? null : opts.center })) + "|" + (s.frame || 0) + "|" + st.disp.quality, key = V.key() + skey + (opts.view ? "|" + opts.range.join(",") : "");
     if (!st.rasterFull || st.rasterFull.key !== skey) st.rasterFull = fullRaster(s, opts, skey);
     ctx.imageSmoothingEnabled = true;
     if (st.raster && st.raster.key !== key) {
@@ -320,7 +324,7 @@
         const R = FS.rasterField(vq, s, st.field, opts);
         const c = document.createElement("canvas"); c.width = R.W; c.height = R.H;
         c.getContext("2d").putImageData(R.img, 0, 0);
-        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, center: R.center, part: !!opts.part, cmaps: opts.partCmaps ? [...new Set(opts.partCmaps.filter(Boolean))] : null, v: Object.assign(new FS.View(), V) };
+        st.raster = { key, skey, canvas: c, lo: R.lo, hi: R.hi, center: R.center, part: !!opts.part, view: !!opts.view, cmaps: opts.partCmaps ? [...new Set(opts.partCmaps.filter(Boolean))] : null, v: Object.assign(new FS.View(), V) };
         drawColorbar();
       }
       ctx.drawImage(st.raster.canvas, 0, 0, V.W, V.H);
@@ -430,7 +434,7 @@
       g.fillStyle = "rgba(255,255,255,.9)"; if (vert) g.fillRect(0, Math.round((1 - t) * 255), 10, 1); else g.fillRect(Math.round(t * 255), 0, 1, 10);
     }
     if (st.raster.part) { $("cbmin").textContent = "min"; $("cbmax").textContent = "max"; $("cbname").textContent = info.label + " · scale per part"; return; }
-    $("cbmin").textContent = fF(st.raster.lo, st.field); $("cbmax").textContent = fF(st.raster.hi, st.field); $("cbname").textContent = info.label;
+    $("cbmin").textContent = fF(st.raster.lo, st.field); $("cbmax").textContent = fF(st.raster.hi, st.field); $("cbname").textContent = info.label + (st.raster.view ? " · on screen" : "");
   }
   const fmtN = (x) => Math.abs(x) >= 1e4 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(2) : (+x.toPrecision(4)).toString();
   // every number with a unit is shown through the unit system of the sketch (FS.U)
@@ -1528,7 +1532,8 @@
       <h3>Render quality</h3>${chips("q", [["draft", "Draft (fast)"], ["standard", "Standard"], ["high", "High (screen)"], ["max", "Max (smoothest)"]], D.quality)}
       <h3>Colour bands</h3>${chips("bd", [[0, "Smooth"], [8, "8"], [12, "12"], [16, "16"], [24, "24"]], D.bands)}
       <h3>${f === "T" ? "Isotherms" : "Contour lines"}</h3>${chips("is", [[0, "Off"], [6, "6"], [10, "10"], [16, "16"]], D.iso)}
-      <h3>Range</h3>${chips("rg", [["auto", st.solver && st.solver.nframes > 1 ? "Whole run (fixed)" : "Auto"]].concat(st.solver && st.solver.nframes > 1 ? [["frame", "This frame only"]] : []).concat([["sym", "Symmetric ±"]]).concat(FS.meshParts(s.m).n > 1 ? [["part", "Each part"]] : []).concat([["custom", "Custom"]]), r.mode)}
+      <h3>Range</h3>${chips("rg", [["auto", st.solver && st.solver.nframes > 1 ? "Whole run (fixed)" : "Auto"]].concat(st.solver && st.solver.nframes > 1 ? [["frame", "This frame only"]] : []).concat([["sym", "Symmetric ±"]]).concat(FS.meshParts(s.m).n > 1 ? [["part", "Each part"]] : []).concat([["view", "On screen"], ["custom", "Custom"]]), r.mode)}
+      ${r.mode === "view" ? '<div class="sub">On screen: the colour scale runs from the smallest to the largest value you can see, and follows you as you zoom and pan; the colour bar always shows the current limits. Zoom into a region to see its detail in full colour.</div>' : ""}
       ${r.mode === "part" ? '<div class="sub">Local scale: each separate part (for example each of two valves) is coloured from its own minimum to its own maximum. Colours then compare places within a part, not between parts; the labels give the values.</div>' : ""}
       ${st.solver && st.solver.nframes > 1 && r.mode === "auto" ? '<div class="sub">One colour scale for the whole transient, with tidy limits: a colour means the same value in every frame, so you see things heat up, cool down and speed up.</div>' : ""}
       ${r.mode === "custom" ? `<div class="row">${inpU("rlo", "Min", lo, FIELD_Q[f])}${inpU("rhi", "Max", hi, FIELD_Q[f])}</div>` : `<div class="sub">Now ${fF(lo, f)} … ${fF(hi, f)}</div>`}
@@ -1961,7 +1966,7 @@
       if (l.loss) v += (v ? " · " : "") + lossText(l.loss);
       if (l.dp) {      // pressure drop between two cuts, and as a multiple of another label's drop (ref: its index)
         const D = (d) => cutStats(d.inlet[0], d.inlet[1]).p - cutStats(d.outlet[0], d.outlet[1]).p, dp = D(l.dp), R = l.dp.ref != null && st.sk.labels[l.dp.ref] && st.sk.labels[l.dp.ref].dp;
-        v += (v ? " · " : "") + "Δp = " + fU(dp, "pressure", 3) + (R ? " = " + (dp / D(R)).toFixed(1) + " × pipe" : "");
+        v += (v ? " · " : "") + "Δp = " + fU(dp, "pressure", 3) + (R ? " = " + (dp / D(R)).toFixed(1) + " × " + (l.dp.refName || "pipe") : "");
       }
       if (l.value && st.raster && st.raster.part) { const o = dispOpts(s), L = s.locate(l.p[0], l.p[1]); if (L && o.parts) { const r = o.parts.R[o.parts.of[L[0]]]; v += (v ? " · " : "") + "scale " + fF(Math.abs(r[0]) < 1e-3 * Math.abs(r[1]) ? 0 : r[0], st.field, 3) + " … " + fF(r[1], st.field, 3); } }
       items.push({ p: l.p, title: l.text || (v ? "" : "Label"), body: l.text ? v : "", kind: "custom" });
@@ -3291,13 +3296,34 @@
     const s = st.solver, fld = { speed: "speed", p: "p", vort: "vort" }[name]; if (!s || !fld || !FS.FIELD_INFO[fld]) return null;
     const keep = st.field; let o; try { st.field = fld; o = dispOpts(s); } finally { st.field = keep; }
     const L = FS.lutBanded(o.cmap, o.bands, o.vibrance), pt = sim.part, Ls = [];
+    // on-screen scale: the smallest and largest value among the cells in view (follows zoom and pan)
+    let VR = null;
+    if (o.view) {
+      const v = VIB.view, W = VIB.W, H = VIB.H, NX = sim.NX, i0 = Math.max(0, Math.floor((v.cx - W / 2 / v.s - sim.x0) / sim.dx)), i1 = Math.min(NX - 1, Math.ceil((v.cx + W / 2 / v.s - sim.x0) / sim.dx));
+      const j0 = Math.max(0, Math.floor((v.cy - H / 2 / v.s - sim.y0) / sim.dx)), j1 = Math.min(sim.NY - 1, Math.ceil((v.cy + H / 2 / v.s - sim.y0) / sim.dx));
+      let a = Infinity, b = -Infinity; for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const x = f[j * NX + i]; if (isFinite(x)) { if (x < a) a = x; if (x > b) b = x; } }
+      if (isFinite(a)) { if (!(b > a)) b = a + Math.max(Math.abs(a) * 1e-6, 1e-30); VR = VIB.vr = VIB.vr ? [VIB.vr[0] + 0.15 * (a - VIB.vr[0]), VIB.vr[1] + 0.15 * (b - VIB.vr[1])] : [a, b]; }     // eased, so the colours do not flicker
+    } else VIB.vr = null;
     if (o.part && o.partCmaps && pt) o.partCmaps.forEach((c, q) => { if (c) Ls[q] = FS.lutBanded(c, o.bands, o.vibrance); });
     for (let k = 0; k < f.length; k++) {
       const v = f[k]; if (!isFinite(v)) continue; let lo = o.range[0], hi = o.range[1], c = o.center;
+      if (o.view && VR) { lo = VR[0]; hi = VR[1]; c = FS.DIVERGING.includes(o.cmap) && fld !== "speed" && lo < 0 && hi > 0 ? 0 : null; }
       if (o.part && pt) { const q = pt[k]; if (q < 0) { f[k] = NaN; continue; } const r = o.parts.R[q]; lo = r[0]; hi = r[1]; c = null; }
       const t = FS.cmapPos(v, lo, hi, c); f[k] = t < 0 ? 0 : t > 1 ? 1 : t;
     }
-    return { L, Ls: Ls.length ? Ls : null, pt };
+    return { L, Ls: Ls.length ? Ls : null, pt, view: VR, center: o.view ? null : o.center, cmap: o.cmap, bands: o.bands, vibrance: o.vibrance, fld };
+  }
+  /* on-screen scale in vibrant mode: a slim colour bar at the top with the current limits (they follow zoom and pan) */
+  function vibScaleBar(g, R, W) {
+    const bw = Math.min(280, W - 140), x0 = (W - bw) / 2, y = 14, bh = 8, info = FS.FIELD_INFO[R.fld];
+    g.save();         // no backing panel (it would dim the model under it, e.g. outlets at the top): outlined text instead
+    const lut = R.L; for (let x = 0; x < bw; x++) { const i = Math.round(x / (bw - 1) * 255); g.fillStyle = `rgb(${lut[3 * i]},${lut[3 * i + 1]},${lut[3 * i + 2]})`; g.fillRect(x0 + x, y, 1.5, bh); }
+    g.strokeStyle = "rgba(235,242,255,.6)"; g.lineWidth = 1; g.strokeRect(x0 - 0.5, y - 0.5, bw + 1, bh + 1);
+    const txt = (t, x, yy) => { g.strokeStyle = "rgba(5,6,10,.9)"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeText(t, x, yy); g.fillText(t, x, yy); };
+    g.fillStyle = "#e8eef8"; g.font = "600 11px ui-monospace, monospace"; g.textBaseline = "middle";
+    g.textAlign = "right"; txt(fF(R.view[0], R.fld), x0 - 6, y + bh / 2); g.textAlign = "left"; txt(fF(R.view[1], R.fld), x0 + bw + 6, y + bh / 2);
+    g.textAlign = "center"; g.font = "600 11px system-ui, sans-serif"; txt(info.label + " · on screen", W / 2, y + bh + 11);
+    g.restore();
   }
   function vibDraw() {
     const sim = VIB.sim, S = VIB.S, c = $("vibcv"), g = c.getContext("2d"), dpr = VIB.dpr, W = VIB.W, H = VIB.H, f = sim.field(S.field, VIB.fld);
@@ -3337,6 +3363,7 @@
     const vv = { sx: (x) => W / 2 + (x - v.cx) * v.s, sy: (y) => H / 2 - (y - v.cy) * v.s };
     for (const e of st.sk.entities) if (!e.construction) FS.entPath(g, vv, e);
     g.stroke();
+    if (R && R.view) vibScaleBar(g, R, W);
     // your fingers: a soft ring where you touch
     for (const t of VIB.pointers.values()) { if (t.swipe) continue; g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 1.5; g.beginPath(); g.arc(t.sx, t.sy, Math.max(10, S.brush * Math.min(W, H) * 0.6), 0, 7); g.stroke(); }
   }

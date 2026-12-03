@@ -338,6 +338,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return (m._parts = { of, n: id.size });
   };
   /* colour range of a field in each part on its own (local scale per part); sym: symmetric about 0 */
+  /* range of a field over what is visible in a view: the nodes of every element that reaches into the screen
+     (flow fields: fluid elements only). null when nothing is visible */
+  FS.viewRange = function (s, name, v) {
+    const m = s.m, f = s.field(name), X = m.X, x0 = v.wx(0), x1 = v.wx(v.W), y0 = v.wy(v.H), y1 = v.wy(0);
+    const solid = name !== "T" && s.E && s.E.fluid;
+    let lo = Infinity, hi = -Infinity, lo2 = Infinity, hi2 = -Infinity;      // lo2/hi2: all nodes of the elements seen (deep zoom inside one element)
+    for (let e = 0; e < m.nt; e++) {
+      if (solid && !s.E.fluid[e]) continue;
+      let ex0 = Infinity, ex1 = -Infinity, ey0 = Infinity, ey1 = -Infinity;
+      for (let j = 0; j < 3; j++) { const n = m.conn[6 * e + j], x = X[2 * n], y = X[2 * n + 1]; if (x < ex0) ex0 = x; if (x > ex1) ex1 = x; if (y < ey0) ey0 = y; if (y > ey1) ey1 = y; }
+      if (ex1 < x0 || ex0 > x1 || ey1 < y0 || ey0 > y1) continue;
+      for (let j = 0; j < 6; j++) { const n = m.conn[6 * e + j], x = X[2 * n], y = X[2 * n + 1], a = f[n]; if (isFinite(a)) { if (a < lo2) lo2 = a; if (a > hi2) hi2 = a; } if (x < x0 || x > x1 || y < y0 || y > y1 || !isFinite(a)) continue; if (a < lo) lo = a; if (a > hi) hi = a; }
+    }
+    if (!isFinite(lo)) { lo = lo2; hi = hi2; }
+    if (!isFinite(lo)) return null;
+    if (hi - lo < 1e-12 * Math.max(Math.abs(lo), Math.abs(hi), 1e-30)) { const d = Math.max(Math.abs(lo) * 1e-6, 1e-30); lo -= d; hi += d; }
+    return [lo, hi];
+  };
   FS.partRanges = function (s, name, sym) {
     const m = s.m, f = s.field(name), P = FS.meshParts(m), R = [];
     for (let k = 0; k < P.n; k++) R.push([Infinity, -Infinity]);

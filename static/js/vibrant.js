@@ -9,7 +9,7 @@
 var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
-  const FLUID = 1, SOLID = 2, WALL = 0;
+  const FLUID = 1, SOLID = 2, WALL = 0, OPEN = 3;     // OPEN: just outside an outlet, where the flow leaves
   class VibrantSim {
     constructor(sk, opt) {
       opt = opt || {};
@@ -21,11 +21,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const G = opt.guide && opt.guide.flow && opt.guide.U && opt.guide.m ? opt.guide : null;
       if (G) { const m = G.m, X = m.X, hs = []; for (let e = 0; e < m.nt; e += Math.max(1, (m.nt / 400) | 0)) { const a = m.conn[6 * e], b = m.conn[6 * e + 1]; hs.push(Math.hypot(X[2 * b] - X[2 * a], X[2 * b + 1] - X[2 * a + 1])); } hs.sort((a, b) => a - b); dx = Math.min(dx, 1.5 * hs[hs.length >> 1]); }
       if ((w / dx) * (h / dx) > 60000) dx = Math.sqrt(w * h / 60000);
-      this.NX = Math.max(8, Math.round(w / dx) + 2); this.NY = Math.max(8, Math.round(h / dx) + 2);
-      this.dx = dx; this.x0 = lo[0] - dx; this.y0 = lo[1] - dx;
+      // three spare cells on every side: room for the open cells outside outlets on the model's edge
+      this.NX = Math.max(8, Math.round(w / dx) + 6); this.NY = Math.max(8, Math.round(h / dx) + 6);
+      this.dx = dx; this.x0 = lo[0] - 3 * dx; this.y0 = lo[1] - 3 * dx;
       const n = this.NX * this.NY;
       this.kind = new Uint8Array(n); this.u = new Float32Array(n); this.v = new Float32Array(n); this.u2 = new Float32Array(n); this.v2 = new Float32Array(n);
-      this.T = new Float32Array(n); this.T2 = new Float32Array(n); this.p = new Float32Array(n); this.div = new Float32Array(n); this.src = new Float32Array(n);
+      this.T = new Float32Array(n); this.T2 = new Float32Array(n); this.p = new Float32Array(n); this.w = new Float32Array(n); this.div = new Float32Array(n); this.src = new Float32Array(n);
       this.pFix = new Float32Array(n).fill(NaN);          // open edges: fixed pressure
       this.uIn = new Float32Array(n); this.vIn = new Float32Array(n); this.inl = new Uint8Array(n);
       this.Tfix = new Float32Array(n).fill(NaN); this.Tadd = new Float32Array(n); this.Trel = new Float32Array(n); this.Tinf = new Float32Array(n);
@@ -50,6 +51,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         uG[k] = u * this.dx * sc; vG[k] = v * this.dx * sc; part[k] = P.of[e]; const p = s.evaluate(x, y, "p"); if (isFinite(p)) pG[k] = p; ok++;
       }
       if (!ok) return;
+      // fluid cells whose centre falls just outside the mesh (at outlets, along walls): the pressure of a neighbour
+      for (let pass = 0; pass < 4; pass++) for (let k = this.NX; k < n - this.NX; k++) {
+        if (K[k] !== FLUID || !isNaN(pG[k])) continue;
+        for (const m of [k - 1, k + 1, k - this.NX, k + this.NX]) if (K[m] === FLUID && !isNaN(pG[m])) { pG[k] = pG[m]; break; }
+      }
       this.uG = uG; this.vG = vG; this.pG = pG; this.gsc = this.dx * sc; this.u.set(uG); this.v.set(vG); if (P.n > 1) { this.part = part; this.nPart = P.n; }
       for (let k = 0; k < n; k++) if (this.inl[k]) { this.uIn[k] = uG[k]; this.vIn[k] = vG[k]; }
     }
@@ -95,7 +101,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (e.construction) continue;
         const b = e.bc, f = b.flow, val = +(b.flowVal || [0])[0];
         if (this.opt.inflow !== false && (f === "inlet" || f === "flowrate")) this.near(e, (k, nx, ny) => { if (this.kind[k] !== FLUID) return; this.inl[k] = 1; this.uIn[k] = nx * vis; this.vIn[k] = ny * vis; });
-        if (f === "outlet" || f === "pressure") this.near(e, (k) => { if (this.kind[k] === FLUID) this.pFix[k] = this.opt.inflow !== false && f === "pressure" ? Math.sign(val) * 0.6 * vis * this.dx : 0; });
+        if (f === "outlet" || f === "pressure") this.openOutside(e, this.opt.inflow !== false && f === "pressure" ? Math.sign(val) * 0.6 * vis * this.dx : 0);
         if (f === "moving") { const U2 = Math.hypot(+b.flowVal[0], +b.flowVal[1]) || 1; this.near(e, (k) => { if (this.kind[k] !== FLUID) return; this.inl[k] = 1; this.uIn[k] = (+b.flowVal[0] / U2) * vis * 0.8; this.vIn[k] = (+b.flowVal[1] / U2) * vis * 0.8; }); }
         const hb = b.heat;
         if (hb === "temperature") { const th = (+b.heatVal[0] - this.Tamb) / this.dTref; this.near(e, (k) => { this.Tfix[k] = th; }); }
@@ -104,6 +110,34 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       // inflow arrives at the ambient temperature unless a temperature is set on the inlet
       for (let k = 0; k < this.inl.length; k++) if (this.inl[k] && isNaN(this.Tfix[k])) this.Tfix[k] = 0;
+    }
+    /* an outlet (or open pressure edge): the wall cells just outside it become open cells. Each copies the
+       velocity and temperature of the fluid cell facing it (zero gradient) and holds the edge's pressure, so the
+       flow leaves freely, as through the finite-element outlet, instead of piling up against a wall */
+    openOutside(e, pv) {
+      if (!this.openSrc) this.openSrc = new Int32Array(this.kind.length).fill(-1);
+      const L = e.length(), n = Math.max(2, Math.ceil(L / (this.dx * 0.4))), cell = (x, y) => {
+        const i = Math.floor((x - this.x0) / this.dx), j = Math.floor((y - this.y0) / this.dx);
+        return i < 0 || j < 0 || i >= this.NX || j >= this.NY ? -1 : this.idx(i, j);
+      };
+      for (let s = 0; s <= n; s++) {
+        const t = Math.min(1 - 1e-6, Math.max(1e-6, s / n)), p = e.point(t), q = e.point(Math.min(1, t + 1e-3)), d = [q[0] - p[0], q[1] - p[1]], dl = Math.hypot(d[0], d[1]) || 1;
+        const nx = -d[1] / dl, ny = d[0] / dl;
+        // which side is the fluid
+        let sg = 0; for (const g of [1, -1]) { const k = cell(p[0] + g * nx * 0.8 * this.dx, p[1] + g * ny * 0.8 * this.dx); if (k >= 0 && this.kind[k] === FLUID) { sg = g; break; } }
+        if (!sg) continue;
+        const kin = cell(p[0] + sg * nx * 0.8 * this.dx, p[1] + sg * ny * 0.8 * this.dx);
+        for (let r = 0.2; r <= 2.6; r += 0.4) {
+          const k = cell(p[0] - sg * nx * r * this.dx, p[1] - sg * ny * r * this.dx);
+          if (k < 0 || this.kind[k] === FLUID || this.kind[k] === SOLID) continue;
+          this.kind[k] = OPEN; this.openSrc[k] = kin; this.pFix[k] = pv;
+        }
+      }
+    }
+    fillOpen() {
+      const S = this.openSrc; if (!S) return;
+      const u = this.u, v = this.v, T = this.T;
+      for (let k = 0; k < S.length; k++) { const m = S[k]; if (m >= 0) { u[k] = u[m]; v[k] = v[m]; T[k] = T[m]; } }
     }
     /* touches: id -> { x, y (world), vx, vy (world per s), tool, strength, radius (world) } */
     setTouch(id, t) { if (t) this.touches.set(id, t); else this.touches.delete(id); }
@@ -158,6 +192,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + NX] * (1 - fx) + a[k + NX + 1] * fx) * fy;
     }
     step(dt) {
+      this.fillOpen();
       if (this.P) this.stepParticles(dt);
       const NX = this.NX, NY = this.NY, K = this.kind, u = this.u, v = this.v, T = this.T, o = this.opt;
       const g = o.gravity === false ? 0 : (o.buoyancy == null ? 1 : o.buoyancy) * 0.9 * Math.max(NX, NY);
@@ -195,7 +230,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       // vorticity confinement keeps the swirls lively
       const eps = (o.swirl == null ? 1 : o.swirl) * (this.uG ? 0.4 : 2.2);     // following a solved flow: only a little extra swirl
       if (eps > 0) {
-        const w = this.p;                                   // reuse as scratch for |ω|
+        const w = this.w;                                   // scratch for ω
         for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) { const k = j * NX + i; w[k] = K[k] === FLUID ? 0.5 * ((v2[k + 1] - v2[k - 1]) - (u2[k + NX] - u2[k - NX])) : 0; }
         for (let j = 2; j < NY - 2; j++) for (let i = 2; i < NX - 2; i++) {
           const k = j * NX + i; if (K[k] !== FLUID) continue;
@@ -205,27 +240,32 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       u.set(u2); v.set(v2);
       for (let k = 0; k < K.length; k++) if (this.inl[k]) { u[k] = this.uIn[k]; v[k] = this.vIn[k]; }
+      this.fillOpen();
       // pressure projection: ∇²p = ∇·u − source, walls Neumann, open edges fixed
       const p = this.p, div = this.div, pf = this.pFix;
       for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
         const k = j * NX + i;
         div[k] = K[k] === FLUID ? 0.5 * (u[k + 1] - u[k - 1] + v[k + NX] - v[k - NX]) - this.src[k] : 0;     // the result has ∇·u = source
       }
-      p.fill(0);
-      const it = o.iterations || 34;
+      // Gauss-Seidel with over-relaxation, starting from the last step's pressure: the pressure needed to drive
+      // the flow along a long channel builds up over the frames instead of being lost every step (from zero, a few
+      // dozen sweeps reach only a few dozen cells, and the inflow would vanish before the outlet)
+      for (let k = 0; k < K.length; k++) if (K[k] === OPEN) p[k] = pf[k]; else if (K[k] !== FLUID) p[k] = 0;
+      const it = o.iterations || 40, om = 1.7;
       for (let n = 0; n < it; n++) {
         for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
           const k = j * NX + i; if (K[k] !== FLUID) continue;
           if (!isNaN(pf[k])) { p[k] = pf[k]; continue; }
           let s = 0, c = 0;
           const nb = [k - 1, k + 1, k - NX, k + NX];
-          for (let q = 0; q < 4; q++) { const m = nb[q]; if (K[m] === FLUID) { s += p[m]; c++; } }
-          p[k] = c ? (s - div[k]) / c : 0;
+          for (let q = 0; q < 4; q++) { const m = nb[q]; if (K[m] === FLUID || K[m] === OPEN) { s += p[m]; c++; } }
+          p[k] = c ? p[k] + om * ((s - div[k]) / c - p[k]) : 0;
         }
       }
       for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
         const k = j * NX + i; if (K[k] !== FLUID || this.inl[k]) continue;
-        const pl = K[k - 1] === FLUID ? p[k - 1] : p[k], pr = K[k + 1] === FLUID ? p[k + 1] : p[k], pd = K[k - NX] === FLUID ? p[k - NX] : p[k], pu = K[k + NX] === FLUID ? p[k + NX] : p[k];
+        const F = (m) => K[m] === FLUID || K[m] === OPEN;
+        const pl = F(k - 1) ? p[k - 1] : p[k], pr = F(k + 1) ? p[k + 1] : p[k], pd = F(k - NX) ? p[k - NX] : p[k], pu = F(k + NX) ? p[k + NX] : p[k];
         u[k] -= 0.5 * (pr - pl); v[k] -= 0.5 * (pu - pd);
       }
       // following a solved flow: relax back to it. While a finger is down (and a second after), gently, so its
@@ -233,6 +273,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       // flow and it carries all the way through, as in the solution
       this.calm = this.touches.size ? 0 : (this.calm || 0) + dt;
       if (this.uG) { const a = Math.min(1, (this.calm < 1 ? 2.5 : Math.min(20, 2.5 + 30 * (this.calm - 1))) * dt), uG = this.uG, vG = this.vG; for (let k = 0; k < K.length; k++) if (K[k] === FLUID) { u[k] += (uG[k] - u[k]) * a; v[k] += (vG[k] - v[k]) * a; } }
+      this.fillOpen();
       // temperature: advect in the fluid, diffuse everywhere that is not a wall, boundary heating
       const T2 = this.T2, kap = (o.diffusion == null ? 1 : o.diffusion) * 0.9;
       for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
@@ -258,7 +299,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const g = this.gsc || 1, gv = this.gsc ? this.gsc * this.dx : 1;
       for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
         const k = j * NX + i;
-        if (K[k] === WALL) { out[k] = NaN; continue; }
+        if (K[k] === WALL || K[k] === OPEN) { out[k] = NaN; continue; }
         if (name === "T") out[k] = this.T[k];
         else if (name === "speed") out[k] = K[k] === FLUID ? Math.hypot(u[k], v[k]) / g : 0;
         else if (name === "p") out[k] = K[k] === FLUID ? (this.pG ? this.pG[k] : this.p[k]) : this.pG ? NaN : 0;

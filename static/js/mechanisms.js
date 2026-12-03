@@ -126,6 +126,27 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     phys(sk, { solveHeat: false, h: 1.2 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
     return sk;
   };
+  /* both directions side by side with the same flow rate: forward (left: in at the tangential port, out at the
+     centre) and reverse (right: in at the centre, out at the port). Labels give each pressure drop; each diode
+     has its own pressure scale, hot colours for the lossy forward direction and cool ones for reverse */
+  FS.vortexDiodePair = function () {
+    const sk = base("water"), R = 20 * mm, wp = 4 * mm, Lp = 30 * mm, rc = 2.5 * mm, dx = 62 * mm, U = 0.03;
+    const x1 = Math.sqrt(R * R - (R - wp) * (R - wp)), a1 = Math.atan2(R - wp, x1), ports = [], cs = [];
+    for (const ox of [0, dx]) {
+      sk.add(new FS.Line([ox, R], [ox + Lp, R])); ports.push(sk.add(new FS.Line([ox + Lp, R], [ox + Lp, R - wp]))); sk.add(new FS.Line([ox + Lp, R - wp], [ox + x1, R - wp]));
+      sk.add(new FS.Arc([ox, 0], R, a1, -(a1 + 1.5 * Math.PI)));
+      const c = sk.add(new FS.Circle([ox, 0], rc)); c.h = 0.4 * mm; cs.push(c);
+    }
+    inlet(ports[0], U, 1); pres(cs[0]);
+    inlet(cs[1], U * (2 / 3) * wp / (2 * Math.PI * rc), 0); pres(ports[1]);
+    const part = { mode: "part" };
+    phys(sk, { solveHeat: false, h: 1.2 * mm, Tref: 293.15, showField: "p", display: { overlay: "particles", range: { p: part },
+      partCmap: { p: [{ at: [Lp - 1 * mm, R - wp / 2], cmap: "inferno" }, { at: [dx + Lp - 1 * mm, R - wp / 2], cmap: "ice" }] } } });
+    const port = (ox) => [[ox + Lp - 0.5 * mm, R - wp], [ox + Lp - 0.5 * mm, R]], ctr = (ox) => [[ox + rc + 0.1 * mm, 0], [ox + rc + 0.6 * mm, 0]];
+    sk.labels = [{ p: [0, R + 2 * mm], text: "Forward: in at the port", dp: { inlet: port(0), outlet: ctr(0), ref: 1, refName: "reverse" } },
+      { p: [dx, R + 2 * mm], text: "Reverse: in at the centre", dp: { inlet: ctr(dx), outlet: port(dx) } }];
+    return sk;
+  };
 
   /* 6. Labyrinth seal (turbines, compressors, pumps): a row of teeth over a shaft. Each tooth throttles the
      leak and each cavity wastes the jet's energy in a vortex, so far less fluid leaks than through a plain gap
@@ -150,6 +171,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const cold = edge(sk, k([0, W]), k([0, 0])), hot = edge(sk, k([b0, -Lb]), k([b1, -Lb])), out = edge(sk, k([L, 0]), k([L, W]));
     inlet(cold, 0.03); temp(cold, 15 + C); inlet(hot, 0.06); temp(hot, 60 + C); pres(out);
     phys(sk, { solveHeat: true, h: 0.4 * mm, Tref: 30 + C, showField: "T", display: { overlay: "lines" } });
+    // fine elements where the hot and cold streams first meet: the thin mixing layer there is resolved, so the
+    // temperature stays between 15 and 60 °C
+    sk.mesh = Object.assign(sk.mesh || {}, { zones: [{ type: "rect", a: k([b0 - 0.5, -1]), b: k([b1 + 5, W]), h: 0.15 * mm, blend: 0.3 }] });
     return sk;
   };
 
@@ -344,6 +368,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       { seed: k([15, 0.6]), mat: FS.matCopy(FS.matById("cu")), q, label: "Copper (heated)" },
       { seed: k([15, 5.5]), mat: FS.matCopy(FS.matById("cu")), q, label: "Copper (heated)" });
     phys(sk, { solveHeat: true, g: 0, h: 1.3 * mm, Tref: 35 + C, showField: "T" });
+    // the 2 mm channel needs a few elements across it (heat is carried much faster than it conducts in water):
+    // with fewer, the temperature dips below the 25 °C inlet. Finer still where the insulated inlet pipe meets the
+    // hot copper (the wall temperature jumps there)
+    sk.mesh = Object.assign(sk.mesh || {}, { zones: [{ type: "poly", pts: L.concat(R.slice().reverse()).map(k), h: 0.5 * mm, blend: 0.4 }, { type: "rect", a: k([-2, 1.5]), b: k([1.5, 4.5]), h: 0.15 * mm, blend: 0.3 }] });
     for (const e of L.concat(R)) void e;
     sk.entities.forEach((e) => { if (e.kind === "line" && !(e.p0[0] === 0 || e.p0[0] === W * mm || e.p0[1] === 0 || e.p0[1] === Hh * mm)) e.h = 0.35 * mm; });
     return sk;
@@ -355,7 +383,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     M("Venturi flow meter", "Water at 30 mm/s mean through a 2:1 planar Venturi (21° in, 14° out). The throat pressure drop measures the flow; most of it is recovered downstream.", () => FS.venturi()),
     M("Orifice plate flow meter", "Water through a sharp-edged plate with β = 0.5: jet contraction, recirculation behind the plate and a permanent pressure loss.", () => FS.orifice()),
     M("Fluidic oscillator (sweeping jet, transient)", "A 1 mm water jet with two feedback loops switches from wall to wall by itself (Coandă effect). Shown as swirl; press Play.", () => FS.fluidicOscillator()),
-    M("Vortex diode", "Water entering tangentially spins up into a vortex before it can reach the centre port: high resistance. The reverse direction flows freely.", () => FS.vortexDiode()),
+    M("Vortex diode", "Water entering tangentially spins up into a vortex before it can reach the centre port: high resistance. Left: forward; right: reverse, with the same flow rate. Reverse flows freely.", () => FS.vortexDiodePair()),
     M("Labyrinth seal", "Air leaks through five teeth with 0.3 mm clearance under 1 kPa: each cavity dissipates the jet. Compare with a plain gap in the report.", () => FS.labyrinth()),
     M("Hot/cold T-junction mixer", "60 °C water from a side branch mixes into a 15 °C stream; the outlet approaches the energy-balance mix.", () => FS.tMixer()),
     M("Counter-flow heat exchanger", "70 °C water above, 20 °C water below, flowing opposite ways on each side of a 1 mm steel wall (conjugate heat transfer).", () => FS.counterflowHX()),

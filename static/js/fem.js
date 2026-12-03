@@ -508,9 +508,34 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           }
         }
       }
+      /* streamline diffusion for temperature (SUPG-type, Brooks & Hughes): where heat is carried much faster than
+         it conducts across an element (cell Peclet number > 1, e.g. water with Pr = 7), plain Galerkin gives
+         wiggles and temperatures outside the physical range (colder than the coldest inlet). Adds
+         tau rho cp (u.grad N_i)(u.grad N_j) with tau = h/2|u| (coth Pe - 1/Pe): nothing in conduction-dominated
+         elements, upwinding along streamlines only (no smearing across them) */
+      let SD = null;
+      if (fluid && heat && kc > 0 && rc > 0 && s > 0) {
+        let A = 0; for (let q = 0; q < NQ; q++) A += m.wdet[e * NQ + q];
+        const hp = 0.5 * Math.sqrt(2 * A), ub = s * Math.hypot((ue[0] + ue[1] + ue[2]) / 3, (ve[0] + ve[1] + ve[2]) / 3);
+        const Pe = ub * hp * rc / (2 * kc);
+        if (Pe > 1e-3) {         // smooth in Pe (series below 0.1), so Newton sees no jump as the flow speeds up
+          const tau = hp / (2 * ub) * (Pe < 0.1 ? Pe / 3 - Pe ** 3 / 45 : 1 / Math.tanh(Pe) - 1 / Pe);
+          SD = new Float64Array(36);
+          for (let q = 0; q < NQ; q++) {
+            let uq = 0, vq = 0; for (let j = 0; j < 6; j++) { uq += N2[q][j] * ue[j]; vq += N2[q][j] * ve[j]; }
+            const w = m.wdet[e * NQ + q] * tau * rc * s * s, a = new Float64Array(6);
+            for (let j = 0; j < 6; j++) { const jj = (e * 6 + j) * NQ + q; a[j] = uq * m.dNx[jj] + vq * m.dNy[jj]; }
+            for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) SD[i * 6 + j] += w * a[i] * a[j];
+          }
+        }
+      }
       re.fill(0);
       if (jac) ke.fill(0);
       const put = (r, cc, v) => { ke[r * nde + cc] += v; };
+      if (SD) for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+        const a = SD[i * 6 + j]; re[iT + i] += a * Te[j];
+        if (jac) put(iT + i, iT + j, a);      // (its derivative in the velocity is left out: it slows the linear solves more than it helps Newton)
+      }
       for (let i = 0; i < 6; i++) {
         for (let j = 0; j < 6; j++) {
           const ij = i * 6 + j, k = K[o36 + ij], mm = M[o36 + ij], cij = C[ij];
