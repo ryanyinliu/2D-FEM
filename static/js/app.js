@@ -198,7 +198,9 @@
 
   const dispCmap = () => { const c = st.disp.cmap[st.field]; return c && c !== "auto" ? c : FS.FIELD_INFO[st.field].cmap; };
   function dispOpts(s) {
-    const r = st.disp.range[st.field] || { mode: "auto" };
+    // an example may recommend a colour range (physics.display.range); the user's own choice wins, and it is never saved
+    const ex = st.sk.physics.display && st.sk.physics.display.range && st.sk.physics.display.range[st.field];
+    const r = st.disp.range[st.field] || ex || { mode: "auto" };
     // Auto: whole-run scale for transient results (tidy limits, the same in every frame), else this result
     const mode = r.mode === "auto" ? (s.frames && s.frames.length > 1 ? "run" : FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode === "frame" ? (FS.FIELD_INFO[st.field].sym ? "sym" : "auto") : r.mode;
     const range = FS.fieldRange(s, st.field, mode, [r.lo, r.hi]), cm = dispCmap();
@@ -1418,7 +1420,7 @@
   }
   function displaySheet() {
     const s = st.solver; if (!s) return toast("Solve first", true);
-    const D = st.disp, f = st.field, info = FS.FIELD_INFO[f], r = D.range[f] || { mode: "auto" };
+    const D = st.disp, f = st.field, info = FS.FIELD_INFO[f], r = D.range[f] || (st.sk.physics.display && st.sk.physics.display.range && st.sk.physics.display.range[f]) || { mode: "auto" };     // shows an example's recommended range
     const chips = (grp, opts, cur) => `<div class="chips">${opts.map(([k, l]) => `<button class="chip ${String(k) === String(cur) ? "on" : ""}" data-${grp}="${k}">${l}</button>`).join("")}</div>`;
     const kinds = [["vel", "Velocity u"]].concat(s.heat ? [["heat", "Heat flux −κ∇T"]] : []);
     const kindNow = (D.arrowKind === "heat" && s.heat) || !s.flow ? "heat" : "vel";
