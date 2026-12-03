@@ -147,6 +147,7 @@
       if (!(V.sx(lo[0]) >= -1 && V.sx(hi[0]) <= V.W + 1 && V.sy(hi[1]) >= -1 && V.sy(lo[1]) <= V.H + 1)) fit();
     }
     cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+    PT.cv.width = cv.width; PT.cv.height = cv.height; PT.vkey = null;
     loupe.width = Math.round(132 * dpr); loupe.height = Math.round(132 * dpr);
     st.raster = null; render();
   }
@@ -194,6 +195,7 @@
     if (res && st.solver.structural && st.disp.deform !== 0) FS.drawDeformed(ctx, V, st.solver, st.disp.deform > 0 ? st.disp.deform : st.solver.autoScale(), 1);
     updateOverlays();
     if (st.placing) drawLoupe();
+    ptSync();
   }
 
   const dispCmap = () => { const c = st.disp.cmap[st.field]; return c && c !== "auto" ? c : FS.FIELD_INFO[st.field].cmap; };
@@ -334,6 +336,74 @@
     }
   }
 
+  /* tracer particles on their own canvas over the results: advected by the solved (steady or current-frame)
+     velocity with RK2, one clock for the whole model, seeded at the inflow in proportion to the flux */
+  const PT = { cv: $("pcv"), raf: 0, s: null, P: null, vkey: null };
+  PT.g = PT.cv.getContext("2d");
+  function ptWanted() { const s = st.solver; return !!(st.tab === "results" && s && s.flow && s.U && !s.compressible && !s.structural && !s.magnetic && st.disp.overlay === "particles" && !document.hidden); }
+  function ptSync() {
+    if (ptWanted()) { if (!PT.raf) PT.raf = requestAnimationFrame(ptFrame); }
+    else { if (PT.raf) cancelAnimationFrame(PT.raf); PT.raf = 0; PT.g.setTransform(1, 0, 0, 1, 0, 0); PT.g.clearRect(0, 0, PT.cv.width, PT.cv.height); PT.s = null; }
+  }
+  function ptVel(s, x, y, out) {
+    const l = s.locate(x, y); if (!l) return false;
+    const [e, xi, eta] = l; if (s.E && s.E.fluid && !s.E.fluid[e]) return false;
+    const [N] = FS.p2(xi, eta), m = s.m; let u = 0, v = 0;
+    for (let i = 0; i < 6; i++) { const n = m.conn[6 * e + i]; u += N[i] * s.U[s.ou + n]; v += N[i] * s.U[s.ov + n]; }
+    out[0] = u; out[1] = v; return true;
+  }
+  function ptInit(s) {
+    const m = s.m, X = m.X, w = [0, 0];
+    let vmax = 0; for (let i = 0; i < m.n2; i++) vmax = Math.max(vmax, Math.hypot(s.U[s.ou + i], s.U[s.ov + i]));
+    // inflow: boundary edges where a small step along the velocity goes into the fluid and one against it leaves
+    const src = []; let tot = 0;
+    for (let b = 0; b < m.nb; b++) {
+      const n0 = m.bNodes[3 * b], n1 = m.bNodes[3 * b + 1], n2 = m.bNodes[3 * b + 2];
+      const xs = [X[2 * n0], X[2 * n1], X[2 * n2]], ys = [X[2 * n0 + 1], X[2 * n1 + 1], X[2 * n2 + 1]];
+      const cx = (xs[0] + xs[1] + xs[2]) / 3, cy = (ys[0] + ys[1] + ys[2]) / 3;
+      const L = Math.max(Math.hypot(xs[0] - xs[1], ys[0] - ys[1]), Math.hypot(xs[1] - xs[2], ys[1] - ys[2]), Math.hypot(xs[0] - xs[2], ys[0] - ys[2]));
+      if (!ptVel(s, cx, cy, w)) continue; const sp = Math.hypot(w[0], w[1]); if (sp < 0.02 * vmax) continue;
+      const d = 0.3 * L / sp, inA = s.locate(cx + w[0] * d, cy + w[1] * d), inB = s.locate(cx - w[0] * d, cy - w[1] * d);
+      if (!inA || inB) continue;
+      tot += sp * L; src.push([tot, xs, ys]);
+    }
+    // count from the fluid area on screen; start spread over the whole fluid so the picture is full at once
+    let area = 0; for (let e = 0; e < m.nt; e++) { if (s.E && s.E.fluid && !s.E.fluid[e]) continue; const a = m.conn[6 * e], b = m.conn[6 * e + 1], c = m.conn[6 * e + 2]; area += Math.abs((X[2 * b] - X[2 * a]) * (X[2 * c + 1] - X[2 * a + 1]) - (X[2 * c] - X[2 * a]) * (X[2 * b + 1] - X[2 * a + 1])) / 2; }
+    const n = Math.max(120, Math.min(2000, Math.round(area * V.s * V.s / 160)));
+    const [lo, hi] = st.sk.bbox(), P = new Float64Array(3 * n);
+    for (let k = 0; k < n; k++) { let tries = 0; do { P[3 * k] = lo[0] + Math.random() * (hi[0] - lo[0]); P[3 * k + 1] = lo[1] + Math.random() * (hi[1] - lo[1]); } while (!ptVel(s, P[3 * k], P[3 * k + 1], w) && ++tries < 60); P[3 * k + 2] = Math.random() * 400; }
+    Object.assign(PT, { s, P, n, src, tot, vmax: vmax || 1 });
+  }
+  function ptRespawn(k) {
+    const P = PT.P;
+    if (!PT.src.length) { P[3 * k + 2] = 1e9; return; }
+    const r = Math.random() * PT.tot; let i = 0; while (i < PT.src.length - 1 && PT.src[i][0] < r) i++;
+    const [, xs, ys] = PT.src[i], t = Math.random(), a = Math.random() < 0.5 ? 0 : 1;   // a point along the edge
+    const bx = xs[2] - xs[a], by = ys[2] - ys[a];
+    P[3 * k] = xs[a] + t * bx; P[3 * k + 1] = ys[a] + t * by; P[3 * k + 2] = 0;
+  }
+  function ptFrame() {
+    PT.raf = 0; if (!ptWanted()) return ptSync();
+    const s = st.solver; if (PT.s !== s || PT.frame !== (s.frame || 0)) { ptInit(s); PT.frame = s.frame || 0; PT.vkey = null; }
+    const g = PT.g, dpr = V.dpr, light = st.disp.background === "light";
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const vk = V.key(); if (PT.vkey !== vk) { g.clearRect(0, 0, V.W, V.H); PT.vkey = vk; }
+    else { g.globalCompositeOperation = "destination-out"; g.fillStyle = "rgba(0,0,0,0.09)"; g.fillRect(0, 0, V.W, V.H); g.globalCompositeOperation = "source-over"; }
+    // one clock: the fastest fluid moves about 2.5 px a frame
+    const dt = 2.5 / V.s / PT.vmax, P = PT.P, a = [0, 0], b = [0, 0];
+    g.fillStyle = light ? "rgba(20,30,40,.8)" : "rgba(255,255,255,.85)";
+    for (let k = 0; k < PT.n; k++) {
+      let x = P[3 * k], y = P[3 * k + 1];
+      if (P[3 * k + 2] > 1200 || !ptVel(s, x, y, a)) { ptRespawn(k); continue; }
+      const xm = x + 0.5 * dt * a[0], ym = y + 0.5 * dt * a[1];
+      if (!ptVel(s, xm, ym, b)) { ptRespawn(k); continue; }
+      x += dt * b[0]; y += dt * b[1]; P[3 * k] = x; P[3 * k + 1] = y; P[3 * k + 2]++;
+      g.fillRect(V.sx(x) - 1, V.sy(y) - 1, 2, 2);
+    }
+    PT.raf = requestAnimationFrame(ptFrame);
+  }
+  document.addEventListener("visibilitychange", () => ptSync());
+
   function drawColorbar() {
     const info = FS.FIELD_INFO[st.field], lut = FS.lutBanded(dispCmap(), st.disp.bands, st.disp.vibrance), c = $("cbcv"), vert = landscape();
     c.width = vert ? 10 : 256; c.height = vert ? 256 : 10;
@@ -356,7 +426,7 @@
   // every number with a unit is shown through the unit system of the sketch (FS.U)
   const U = FS.U;
   const fU = (v, q, p) => U.fmt(+v, q, p);
-  const FIELD_Q = { speed: "velocity", u: "velocity", v: "velocity", p: "pressure", vort: "rate", T: "temperature", mach: "ratio", rho: "density", schlieren: "ratio", pt: "pressure", vm: "stress", disp: "length", ux: "length", uy: "length", sxx: "stress", syy: "stress", sxy: "stress", s1: "stress", s2: "stress", stt: "stress", sf: "ratio", bmag: "flux", bx: "flux", by: "flux", az: "vecpot", jz: "curdens" };
+  const FIELD_Q = { speed: "velocity", u: "velocity", v: "velocity", p: "pressure", vort: "rate", diss: "volheat", T: "temperature", mach: "ratio", rho: "density", schlieren: "ratio", pt: "pressure", vm: "stress", disp: "length", ux: "length", uy: "length", sxx: "stress", syy: "stress", sxy: "stress", s1: "stress", s2: "stress", stt: "stress", sf: "ratio", bmag: "flux", bx: "flux", by: "flux", az: "vecpot", jz: "curdens" };
   const fF = (v, f, p) => fU(v, FIELD_Q[f] || "ratio", p);
   const pt2 = (p) => `(${fU(p[0], "length")}, ${fU(p[1], "length")})`;
   function describeEnt(e) {
@@ -524,10 +594,10 @@
       h += btn("phys", "phys", "Physics") + (st.sk.physics.struct && st.sk.physics.struct.on ? "" : btn("trans", "clock", st.sk.physics.transient && st.sk.physics.transient.on ? "Transient" : "Steady", !!(st.sk.physics.transient && st.sk.physics.transient.on))) + btn("check", "sum", "Check") + btn("sweep", "linpat", "Sweep") + btn("vibrant", "neonflow", "Vibrant") + btn("solve", "play", "Solve", false, "big green");
     } else {
       const s = st.solver;
-      const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["T", "T"]];
+      const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["diss", "Φ"], ["T", "T"]];
       for (const [f, lab] of FL) {
         if (s && !s.compressible && !s.structural && !s.magnetic && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) continue;
-        h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", T: "temp.", mach: "Mach", rho: "density", schlieren: "schlieren", pt: "total p", vm: "von Mises", disp: "displacement", ux: "x-disp.", uy: "y-disp.", sxx: "x-stress", syy: "y-stress", sxy: "shear", s1: "max princ.", s2: "min princ.", stt: "hoop", sf: "safety factor", bmag: "flux density", bx: "Bx", by: "By", az: "flux lines A", jz: "current dens." }[f]}</span></button>`;
+        h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", diss: "energy loss", T: "temp.", mach: "Mach", rho: "density", schlieren: "schlieren", pt: "total p", vm: "von Mises", disp: "displacement", ux: "x-disp.", uy: "y-disp.", sxx: "x-stress", syy: "y-stress", sxy: "shear", s1: "max princ.", s2: "min princ.", stt: "hoop", sf: "safety factor", bmag: "flux density", bx: "Bx", by: "By", az: "flux lines A", jz: "current dens." }[f]}</span></button>`;
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") + btn("edgeplot", "lines", "Edge plot", !!st.edgePick) +
         (s && s.magnetic ? btn("motor", "phys", "Motor") : "") + (s && !s.structural && !s.magnetic ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("vibrant", "neonflow", "Vibrant") + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
@@ -1433,7 +1503,8 @@
       ${s.magnetic ? `<h3>Flux lines</h3>${chips("fln", [["on", "Show"], ["off", "Hide"]], D.fluxLines === false ? "off" : "on")}` : ""}
       ${s.structural ? `<h3>Deformed shape</h3>${chips("dfm", [["-1", `Auto (×${fmtN(s.autoScale())})`], ["1", "True scale ×1"], ["10", "×10"], ["100", "×100"], ["1000", "×1000"], ["0", "Hide"]], String(D.deform == null ? -1 : D.deform))}<div class="sub">The outline of the loaded part, with the displacement magnified so you can see how it bends.</div>` : ""}
       ${s.compressible && +((s.c || {}).M) > 1 ? `<h3>Mach cone</h3>${chips("mcn", [["on", "Show (μ = arcsin 1/M∞ from the leading point)"], ["off", "Hide"]], D.machCone === false ? "off" : "on")}` : ""}
-      <h3>Overlay</h3>${chips("ov", (s.flow ? [["arrows", "Arrows"], ["lines", "Streamlines"], ["both", "Both"]] : [["arrows", "Arrows"]]).concat([["none", "None"]]), D.overlay)}
+      <h3>Overlay</h3>${chips("ov", (s.flow ? [["arrows", "Arrows"], ["lines", "Streamlines"], ["both", "Both"]].concat(s.compressible ? [] : [["particles", "Particles"]]) : [["arrows", "Arrows"]]).concat([["none", "None"]]), D.overlay)}
+      ${D.overlay === "particles" && s.flow ? '<div class="sub">Tracer particles carried by the computed velocity, all on the same clock: fast flow races, slow flow crawls, and particles caught in a recirculation keep circling. They enter where the fluid flows in.</div>' : ""}
       <h3>Arrows show</h3>${chips("ak", s.flow ? kinds : [["heat", "Heat flux −κ∇T"]], kindNow)}
       <div class="sub">Length, thickness and opacity grow with the magnitude; slow regions get small, faint arrows.</div>
       <h3>Arrow density</h3>${chips("sp", [[56, "Sparse"], [40, "Medium"], [30, "Dense"], [22, "Very dense"], [16, "Max"]], D.spacing)}
@@ -1505,7 +1576,7 @@
     }
     if (D.picTitle) {
       g.fillStyle = ink; g.font = `700 ${Math.round(fs * 1.25)}px system-ui, sans-serif`; g.textBaseline = "middle";
-      const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", T: "Temperature T", mach: "Mach number M", rho: "Density ρ", schlieren: "Numerical schlieren", pt: "Total pressure p₀", vm: "von Mises stress", disp: "Displacement |u|", ux: "Displacement uₓ", uy: "Displacement u_y", sxx: "Stress σₓ", syy: "Stress σ_y", sxy: "Shear stress τ_xy", s1: "Max. principal stress σ₁", s2: "Min. principal stress σ₂", stt: "Hoop stress σ_θ", sf: "Safety factor", bmag: "Flux density |B|", bx: "Flux density Bₓ", by: "Flux density B_y", az: "Vector potential A_z (flux lines)", jz: "Current density J_z" }[st.field];
+      const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", diss: "Viscous dissipation Φ (energy loss)", T: "Temperature T", mach: "Mach number M", rho: "Density ρ", schlieren: "Numerical schlieren", pt: "Total pressure p₀", vm: "von Mises stress", disp: "Displacement |u|", ux: "Displacement uₓ", uy: "Displacement u_y", sxx: "Stress σₓ", syy: "Stress σ_y", sxy: "Shear stress τ_xy", s1: "Max. principal stress σ₁", s2: "Min. principal stress σ₂", stt: "Hoop stress σ_θ", sf: "Safety factor", bmag: "Flux density |B|", bx: "Flux density Bₓ", by: "Flux density B_y", az: "Vector potential A_z (flux lines)", jz: "Current density J_z" }[st.field];
       g.fillText(`${name} ${U.label(FIELD_Q[st.field])}${s.nframes > 1 ? `  ·  t = ${fU(s.t, "time")}` : ""}`, fs, top / 2);
       g.font = `400 ${Math.round(fs * 0.75)}px system-ui, sans-serif`; g.textAlign = "right"; g.globalAlpha = 0.7;
       g.fillText("FluidSim 2D", W - fs, top / 2); g.globalAlpha = 1; g.textAlign = "left";
@@ -1842,7 +1913,26 @@
     const s = st.solver, f = st.field; if (!s || !s.locate(p[0], p[1])) return "";
     if (f === "speed") { const u = s.evaluate(p[0], p[1], "u"), v = s.evaluate(p[0], p[1], "v"); return "|u| = " + fU(Math.hypot(u, v), "velocity"); }
     const val = s.evaluate(p[0], p[1], f); if (!isFinite(val)) return "";
-    return ({ T: "T = ", p: "p = ", u: "u = ", v: "v = ", vort: "ω = " })[f] + fU(val, FIELD_Q[f], 3);
+    return ({ T: "T = ", p: "p = ", u: "u = ", v: "v = ", vort: "ω = ", diss: "Φ = " })[f] + fU(val, FIELD_Q[f], 3);
+  }
+  /* energy loss of a duct between two cuts: mean speed through the inlet cut and the loss coefficient
+     K = Δp₀ / (½ρŪ²), the drop in total pressure p + ½ρ|u|² in units of the inlet's dynamic pressure */
+  function lossText(L) {
+    const A = cutStats(L.inlet[0], L.inlet[1]), B = cutStats(L.outlet[0], L.outlet[1]), K = (A.p0 - B.p0) / (0.5 * A.rho * A.U * A.U);
+    return `loss K = ${isFinite(K) ? K.toFixed(1) : "–"}`;
+  }
+  /* mean speed through a cut across a duct (flow rate / width) and the flux-weighted total pressure */
+  function cutStats(a, b) {
+    const s = st.solver, n = 24, cut = (a, b) => {
+      let q = 0, p0 = 0, w = 0, rho = 0; const tx = b[0] - a[0], ty = b[1] - a[1], len = Math.hypot(tx, ty), nx = ty / len, ny = -tx / len;
+      for (let i = 0; i < n; i++) {
+        const x = a[0] + (i + 0.5) / n * tx, y = a[1] + (i + 0.5) / n * ty, u = s.evaluate(x, y, "u"), v = s.evaluate(x, y, "v"), p = s.evaluate(x, y, "p"), e = s.elemAt(x, y);
+        if (!isFinite(u) || !isFinite(p) || e < 0) continue; const r = s.E.rho[e];
+        q += (u * nx + v * ny) * len / n; p0 += (p + 0.5 * r * (u * u + v * v)) * (u * nx + v * ny); w += u * nx + v * ny; rho = r;
+      }
+      return { U: Math.abs(q) / len, p0: w ? p0 / w : 0, rho };   // flux-weighted total pressure
+    };
+    return cut(a, b);
   }
   function plotLabelItems() {
     const s = st.solver, items = [];
@@ -1853,6 +1943,8 @@
     }
     for (const l of st.sk.labels || []) {
       let v = l.value ? labelValue(l.p) : "";
+      if (l.meanU) v = "Ū = " + fU(cutStats(l.meanU[0], l.meanU[1]).U, "velocity", 3) + (v ? " · " + v : "");
+      if (l.loss) v += (v ? " · " : "") + lossText(l.loss);
       if (l.value && st.raster && st.raster.part) { const o = dispOpts(s), L = s.locate(l.p[0], l.p[1]); if (L && o.parts) { const r = o.parts.R[o.parts.of[L[0]]]; v += (v ? " · " : "") + "scale " + fF(Math.abs(r[0]) < 1e-3 * Math.abs(r[1]) ? 0 : r[0], st.field, 3) + " … " + fF(r[1], st.field, 3); } }
       items.push({ p: l.p, title: l.text || (v ? "" : "Label"), body: l.text ? v : "", kind: "custom" });
       if (!l.text && v) items[items.length - 1].title = v;
@@ -2805,7 +2897,7 @@
   }
   const zoomBy = (k) => { V.s *= k; render(); };
   const panBy = (dx, dy) => { V.cx += dx * V.W / V.s; V.cy += dy * V.H / V.s; render(); };
-  const FIELDS_ORDER = ["speed", "u", "v", "p", "vort", "T"];
+  const FIELDS_ORDER = ["speed", "u", "v", "p", "vort", "diss", "T"];
   document.addEventListener("keydown", (ev) => {
     const t = ev.target, typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
     const k = ev.key, sheetOpen = !$("sheet").classList.contains("hidden"), busyOn = !$("busy").classList.contains("hidden");
@@ -3320,7 +3412,7 @@
       busy(false);
       const sf = st.sk.physics.showField;
       if (st.sk.physics.display && st.sk.physics.display.overlay && !st.sk._displayApplied) { st.disp.overlay = st.sk.physics.display.overlay; st.sk._displayApplied = true; saveDisp(); }   // an example's recommended overlay, once
-      st.field = s.magnetic ? (["bmag", "bx", "by", "az", "jz"].includes(sf) ? sf : "bmag") : s.structural ? (["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(sf) ? sf : "vm") : s.compressible ? (["mach", "p", "rho", "T", "schlieren", "speed", "vort", "pt"].includes(sf) ? sf : "mach") : !s.flow ? "T" : sf === "T" && s.heat ? "T" : ["speed", "p", "vort", "u", "v"].includes(sf) ? sf : "speed";
+      st.field = s.magnetic ? (["bmag", "bx", "by", "az", "jz"].includes(sf) ? sf : "bmag") : s.structural ? (["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(sf) ? sf : "vm") : s.compressible ? (["mach", "p", "rho", "T", "schlieren", "speed", "vort", "pt"].includes(sf) ? sf : "mach") : !s.flow ? "T" : sf === "T" && s.heat ? "T" : ["speed", "p", "vort", "diss", "u", "v"].includes(sf) ? sf : "speed";
       setTab("results"); fit();
       const d = st.diag;
       let msg = (s.info.stoppedAt != null ? `Stopped at t = ${fU(s.t, "time")}: ${s.info.stoppedAt} steps kept` : `Solved in ${fU(s.info.time, "cputime", 3)}`) + (s.history && s.info.stoppedAt == null ? ` · ${s.info.steps} time steps` : "");

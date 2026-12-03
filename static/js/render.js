@@ -81,7 +81,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
   FS.FIELD_INFO = {
     speed: { label: "|u|", cmap: "plasma", q: "velocity" }, u: { label: "u", cmap: "coolwarm", sym: true, q: "velocity" }, v: { label: "v", cmap: "coolwarm", sym: true, q: "velocity" },
-    p: { label: "p", cmap: "balance", q: "pressure" }, T: { label: "T", cmap: "thermal", q: "temperature" }, vort: { label: "ω", cmap: "balance", sym: true, q: "rate" },
+    p: { label: "p", cmap: "balance", q: "pressure" }, diss: { label: "Φ", cmap: "inferno", q: "volheat" }, T: { label: "T", cmap: "thermal", q: "temperature" }, vort: { label: "ω", cmap: "balance", sym: true, q: "rate" },
     bmag: { label: "|B|", cmap: "inferno", q: "flux" }, bx: { label: "Bₓ", cmap: "balance", sym: true, q: "flux" }, by: { label: "B_y", cmap: "balance", sym: true, q: "flux" }, az: { label: "A_z", cmap: "balance", q: "vecpot" }, jz: { label: "J_z", cmap: "balance", sym: true, q: "curdens" },
     vm: { label: "σvM", cmap: "turbo", q: "stress" }, disp: { label: "|u|", cmap: "viridis", q: "length" }, ux: { label: "uₓ", cmap: "coolwarm", sym: true, q: "length" }, uy: { label: "u_y", cmap: "coolwarm", sym: true, q: "length" },
     sxx: { label: "σₓ", cmap: "balance", q: "stress" }, syy: { label: "σ_y", cmap: "balance", q: "stress" }, sxy: { label: "τ", cmap: "balance", q: "stress" }, s1: { label: "σ₁", cmap: "balance", q: "stress" }, s2: { label: "σ₂", cmap: "balance", q: "stress" }, stt: { label: "σθ", cmap: "balance", q: "stress" }, sf: { label: "SF", cmap: "rainbow", q: "ratio" },

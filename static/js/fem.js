@@ -1043,6 +1043,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           }
         }
         for (let i = 0; i < n2; i++) out[i] /= cnt[i] || 1;
+      } else if (name === "diss") {   // viscous dissipation Φ = μ (2 u_x² + 2 v_y² + (u_y + v_x)²) [W/m³]: where flow energy turns into heat
+        const cnt = new Float64Array(n2);
+        for (let e = 0; e < m.nt; e++) {
+          if (!this.E.fluid[e]) continue;
+          const X = [], ue = [], ve = [], mu = this.E.mu[e];
+          for (let i = 0; i < 6; i++) { const n = m.conn[6 * e + i]; X.push([m.X[2 * n], m.X[2 * n + 1]]); ue.push(U[this.ou + n]); ve.push(U[this.ov + n]); }
+          const ref = [[0, 0], [1, 0], [0, 1], [0.5, 0], [0.5, 0.5], [0, 0.5]];
+          for (let i = 0; i < 6; i++) {
+            const g = gradAt(X, ref[i], ue), h = gradAt(X, ref[i], ve), sh = g[1] + h[0];
+            const n = m.conn[6 * e + i]; out[n] += mu * (2 * g[0] * g[0] + 2 * h[1] * h[1] + sh * sh); cnt[n]++;
+          }
+        }
+        for (let i = 0; i < n2; i++) out[i] /= cnt[i] || 1;
       }
       this.cache[name] = out;
       return out;
