@@ -22,52 +22,51 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const phys = (sk, o) => Object.assign(sk.physics, { g: 9.81, gdir: [0, -1] }, o);
   const isect = (p, d, q, e) => { const den = d[0] * e[1] - d[1] * e[0]; const t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / den; return [p[0] + t * d[0], p[1] + t * d[1]]; };
 
-  /* 1. Tesla valve (Nikola Tesla, US patent 1,329,559, 1920): a check valve with no moving parts. Two identical
-     four-stage valves in one model with the same pressure across each: the left one forward (upward), the right
-     one in reverse (downward). Each stage is the one of Thompson, Paudel, Jamal & Walters, "Numerical
-     investigation of multistaged Tesla valves", J. Fluids Eng. 136 (2014) 081102, Fig. 2 (scaled ×10: 1 mm
-     channel, 45° leg 12 mm, loop radius 2.28 mm, straight run 12 mm), stages alternately mirrored. Forward flow
-     runs along the straight and turns 45° into the next leg, passing the loop. Reverse flow comes up the 45° leg
-     and runs straight on into the loop, which turns it round and throws it back across the main stream against
-     the oncoming flow: the collision dissipates energy, so less flows. Labels: mean velocity at each end and
-     the energy-loss coefficient K = Δp₀ / ½ρŪ².
-     Outline from tools/tesla_thompson.py (mirrored so that forward flow runs from x = 0). */
-  const TESLA = { outer: [[67.914,-0.5],[56.207,-0.5],[47.722,7.985],[29.914,7.985],[20.052,-1.877],[19.98,-2.327],[19.838,-2.752],[19.503,-3.332],[19.206,-3.667],[18.86,-3.95],[18.472,-4.174],[18.054,-4.332],[17.615,-4.422],[16.945,-4.422],[16.294,-4.261],[15.701,-3.95],[15.354,-3.667],[15.057,-3.332],[14.722,-2.752],[14.536,-2.108],[14.5,-1.672],[14.5,-0.5],[0.0,-0.5],[0.0,0.5],[21.015,0.5],[29.5,8.985],[41.207,8.985],[41.207,10.157],[41.243,10.593],[41.429,11.237],[41.764,11.817],[42.229,12.301],[42.795,12.659],[43.431,12.871],[44.099,12.925],[44.543,12.871],[45.179,12.659],[45.567,12.435],[45.913,12.152],[46.21,11.817],[46.545,11.237],[46.687,10.812],[46.759,10.362],[56.621,0.5],[74.429,0.5],[82.914,8.985],[94.621,8.985],[94.621,10.157],[94.657,10.593],[94.843,11.237],[95.178,11.817],[95.643,12.301],[96.209,12.659],[96.845,12.871],[97.513,12.925],[97.957,12.871],[98.593,12.659],[98.98,12.435],[99.327,12.152],[99.624,11.817],[99.959,11.237],[100.101,10.812],[100.173,10.362],[110.035,0.5],[112.828,0.5],[112.828,-0.5],[109.621,-0.5],[101.136,7.985],[83.328,7.985],[73.466,-1.877],[73.331,-2.542],[73.044,-3.148],[72.62,-3.667],[72.084,-4.07],[71.68,-4.261],[71.25,-4.386],[70.582,-4.44],[69.92,-4.332],[69.304,-4.07],[68.768,-3.667],[68.344,-3.148],[68.057,-2.542],[67.95,-2.108],[67.914,-1.672]],
-    holes: [[[73.429,-0.5],[68.914,-0.5],[68.92,-1.805],[68.966,-2.088],[69.057,-2.359],[69.271,-2.731],[69.461,-2.945],[69.804,-3.203],[70.199,-3.371],[70.622,-3.44],[71.05,-3.405],[71.457,-3.269],[71.82,-3.04],[72.117,-2.731],[72.331,-2.359],[72.451,-1.947],[72.482,-1.446]],
-      [[20.015,-0.5],[15.5,-0.5],[15.506,-1.805],[15.552,-2.088],[15.643,-2.359],[15.776,-2.613],[16.047,-2.945],[16.39,-3.203],[16.785,-3.371],[17.208,-3.44],[17.636,-3.405],[18.043,-3.269],[18.406,-3.04],[18.703,-2.731],[18.917,-2.359],[19.037,-1.947],[19.068,-1.446]],
-      [[100.136,8.985],[99.189,9.932],[99.129,10.573],[99.038,10.845],[98.824,11.216],[98.634,11.43],[98.412,11.612],[98.164,11.755],[97.896,11.856],[97.473,11.925],[97.045,11.891],[96.638,11.755],[96.276,11.525],[95.978,11.216],[95.764,10.845],[95.644,10.432],[95.621,8.985]],
-      [[46.722,8.985],[45.775,9.932],[45.715,10.573],[45.563,10.974],[45.41,11.216],[45.22,11.43],[44.998,11.612],[44.75,11.755],[44.482,11.856],[44.059,11.925],[43.631,11.891],[43.224,11.755],[42.862,11.525],[42.564,11.216],[42.35,10.845],[42.231,10.432],[42.207,8.985]]],
-    inlet: [[0,-0.5],[0,0.5]], outlet: [[112.828,-0.5],[112.828,0.5]] };
+  /* 1. Tesla valve (Nikola Tesla, US patent 1,329,559, 1920): a check valve with no moving parts. Three channels
+     of the same width (1.6 mm, water) and length side by side, the same inflow into each: a straight pipe for
+     reference, a six-stage Tesla valve forward (upward) and the same valve in reverse (downward). At every bend a
+     loop leaves straight ahead of the reverse flow (Coandă), turns it through 180° around a teardrop island and
+     shoots it back across the main stream against the oncoming flow, where the collision dissipates energy.
+     Forward flow would have to turn back by 140° to enter a loop, so it passes by. Each channel's pressure is
+     drawn on its own colour scale; the labels give Δp and Δp / Δp_pipe: about 1.0 forward and 3.8 reverse at
+     Re 150 (diodicity 3.7), steady.
+     Outline from tools/tesla_geometry.py (mm): TW=1.6 TTH=20 TNB=6 TLS=9 TLC=6.5 TLW=2 TB=5.8. */
+  const TESLA = { outer: [[19.84,0.997],[20.078,0.984],[19.749,1.226],[19.437,1.56],[19.206,1.993],[19.129,2.326],[19.123,2.584],[19.206,2.99],[19.343,3.282],[19.537,3.55],[19.82,3.82],[20.132,4.039],[20.474,4.222],[21.008,4.437],[21.91,4.674],[23.159,4.837],[24.276,4.862],[25.455,4.782],[26.723,4.581],[27.727,4.336],[28.702,4.022],[28.935,3.904],[29.13,3.731],[29.196,3.63],[31.078,2.945],[31.455,2.981],[31.711,2.927],[31.944,2.809],[32.138,2.635],[32.203,2.535],[36.547,0.954],[36.754,0.997],[36.993,0.984],[36.573,1.308],[36.293,1.644],[36.094,2.077],[36.034,2.5],[36.058,2.754],[36.151,3.071],[36.257,3.282],[36.452,3.55],[36.673,3.769],[36.995,4.007],[37.345,4.201],[37.723,4.364],[38.596,4.625],[39.786,4.813],[40.902,4.865],[42.085,4.811],[43.338,4.639],[44.642,4.336],[45.616,4.022],[45.849,3.904],[46.044,3.731],[46.11,3.63],[47.992,2.945],[48.37,2.981],[48.625,2.927],[48.858,2.809],[49.052,2.635],[49.117,2.535],[53.461,0.954],[53.669,0.997],[54.021,0.952],[62.06,3.878],[65.201,3.878],[65.201,2.278],[62.342,2.278],[54.567,-0.551],[54.501,-0.652],[54.307,-0.826],[53.74,-1.06],[53.076,-1.265],[52.094,-1.503],[51.161,-1.662],[50.239,-1.757],[49.625,-1.784],[48.778,-1.773],[48.01,-1.71],[47.281,-1.596],[46.62,-1.434],[46.18,-1.286],[45.671,-1.056],[45.288,-0.816],[44.98,-0.549],[44.714,-0.203],[44.577,0.089],[44.495,0.494],[44.501,0.753],[44.551,1.002],[44.751,1.434],[45.03,1.77],[45.45,2.094],[45.212,2.081],[45.004,2.124],[40.66,0.543],[40.595,0.444],[40.401,0.269],[40.168,0.151],[39.912,0.097],[39.535,0.133],[37.653,-0.551],[37.587,-0.652],[37.392,-0.826],[36.825,-1.06],[36.161,-1.265],[35.18,-1.503],[34.246,-1.662],[33.302,-1.758],[31.863,-1.773],[31.096,-1.71],[30.367,-1.596],[29.705,-1.434],[29.266,-1.286],[28.757,-1.056],[28.373,-0.816],[28.066,-0.549],[27.8,-0.203],[27.663,0.089],[27.58,0.494],[27.586,0.753],[27.636,1.002],[27.836,1.434],[28.116,1.77],[28.536,2.094],[28.297,2.081],[28.09,2.124],[23.746,0.543],[23.681,0.444],[23.486,0.269],[23.253,0.151],[22.998,0.097],[22.62,0.133],[20.738,-0.551],[20.672,-0.652],[20.478,-0.826],[19.934,-1.052],[18.59,-1.432],[17.944,-1.565],[16.998,-1.704],[16.112,-1.773],[15.508,-1.787],[14.702,-1.759],[13.931,-1.677],[13.224,-1.547],[12.585,-1.37],[12.017,-1.144],[11.624,-0.929],[11.301,-0.691],[11.011,-0.388],[10.78,0.007],[10.686,0.324],[10.663,0.578],[10.684,0.836],[10.749,1.086],[10.85,1.314],[10.98,1.518],[11.201,1.77],[11.621,2.094],[11.383,2.081],[11.175,2.124],[6.831,0.543],[6.766,0.444],[6.572,0.269],[6.339,0.151],[6.084,0.097],[5.706,0.133],[3.141,-0.8],[0.0,-0.8],[0.0,0.8],[2.859,0.8],[3.238,0.938],[2.835,1.226],[2.523,1.56],[2.351,1.848],[2.227,2.242],[2.208,2.584],[2.291,2.99],[2.496,3.387],[2.76,3.693],[3.002,3.894],[3.338,4.108],[4.094,4.437],[4.968,4.668],[5.981,4.815],[7.074,4.865],[8.256,4.811],[9.509,4.639],[10.79,4.343],[11.787,4.022],[12.02,3.904],[12.215,3.731],[12.281,3.63],[14.163,2.945],[14.541,2.981],[14.796,2.927],[15.029,2.809],[15.223,2.635],[15.288,2.535],[19.632,0.954]],
+    holes: [[[13.057,0.586],[14.014,0.334],[14.831,0.237],[15.763,0.216],[16.791,0.286],[14.742,1.031],[13.825,0.828]],
+      [[30.26,0.487],[30.929,0.334],[31.745,0.237],[32.678,0.216],[33.705,0.286],[31.656,1.031],[30.739,0.828],[29.971,0.586]],
+      [[47.174,0.487],[47.843,0.334],[48.659,0.237],[49.592,0.216],[50.62,0.286],[48.571,1.031],[47.654,0.828],[46.886,0.586]],
+      [[25.243,2.793],[24.221,2.862],[23.288,2.841],[22.289,2.71],[21.514,2.493],[22.282,2.251],[23.199,2.047]],
+      [[8.329,2.793],[7.306,2.862],[6.373,2.841],[5.375,2.71],[4.6,2.493],[5.368,2.251],[6.285,2.047]],
+      [[42.162,2.793],[40.893,2.865],[39.986,2.823],[39.204,2.71],[38.429,2.493],[39.197,2.251],[40.113,2.047]]],
+    inlet: [[0,-0.8],[0,0.8]], outlet: [[65.201,2.278],[65.201,3.878]] };
   FS.teslaValve = function (o) {
-    o = Object.assign({ dp: 600, U: 0.2, gap: 20 }, o || {});   // the same pressure across both (Pa, default); dp: 0 -> the same flow U through both instead
+    o = Object.assign({ U: 0.14, gap: 12 }, o || {});   // U: peak of the parabolic inflow, the same in all three channels (m/s)
     const G = o.geom || TESLA;
-    // vertical, to fill a phone held upright: the outline is turned 90° (x, y) -> (-y, x); left valve forward
-    // (flow upward), right valve reverse (flow downward)
-    const sk = base("water"), xs = G.outer.map((p) => p[0]), xe = Math.max(...xs), ends = {};
+    // upright, to fill a phone: the outline is turned 90° (x, y) -> (-y, x). Left to right: a straight pipe of the
+    // same width and length (reference), the valve forward (flow upward) and the valve in reverse (flow downward)
+    const sk = base("water"), xe = Math.max(...G.outer.map((p) => p[0])), ends = {};
     const k = (p) => [-p[1] * mm, p[0] * mm];
-    for (const [dy, rev] of [[o.gap, false], [0, true]]) {
-      const P = G.outer.map((p) => [p[0], p[1] + dy]);
+    const yi = (G.inlet[0][1] + G.inlet[1][1]) / 2, w = G.inlet[1][1] - G.inlet[0][1], yo = (G.outlet[0][1] + G.outlet[1][1]) / 2;
+    const add = (P, tag) => {
       for (let i = 0; i < P.length; i++) {
         const a = P[i], b = P[(i + 1) % P.length], e = sk.add(new FS.Line(k(a), k(b)));
-        if (Math.abs(a[0]) < 1e-9 && Math.abs(b[0]) < 1e-9) ends[rev ? "lr" : "lf"] = e;
-        if (Math.abs(a[0] - xe) < 1e-9 && Math.abs(b[0] - xe) < 1e-9) ends[rev ? "rr" : "rf"] = e;
+        if (Math.abs(a[0]) < 1e-9 && Math.abs(b[0]) < 1e-9) ends[tag + "0"] = e;
+        if (Math.abs(a[0] - xe) < 1e-9 && Math.abs(b[0] - xe) < 1e-9) ends[tag + "1"] = e;
       }
-      for (const H of G.holes) loop(sk, H.map((p) => k([p[0], p[1] + dy])));
-    }
-    const U = o.U;                                                  // peak of the parabolic inflow (0.2 m/s: mean 0.133 m/s, Re 133)
-    if (o.dp) { pres(ends.lf, o.dp); pres(ends.rf); pres(ends.rr, o.dp); pres(ends.lr); }   // same pressure across both
-    else { inlet(ends.lf, U); pres(ends.rf); inlet(ends.rr, U); pres(ends.lr); }               // same flow through both
-    phys(sk, { solveHeat: false, g: 0, h: 0.2 * mm, Tref: 293.15, showField: "speed", display: { overlay: "particles", range: { speed: { mode: "part" }, u: { mode: "part" }, v: { mode: "part" }, p: { mode: "part" }, vort: { mode: "part" }, diss: { mode: "part" } } } });
-    // every field on a local scale for each valve (Display, Range, Each part), each from its own min to max; the
-    // labels in the inlet pipes give the local value and that valve's scale (reverse: about half the forward speed)
-    const yo = (G.outlet[0][1] + G.outlet[1][1]) / 2;
-    // each label also gives the valve's mean speed and its energy loss K = Δp₀ / ½ρŪ² between cuts 1 mm inside the ends
-    const yi = (G.inlet[0][1] + G.inlet[1][1]) / 2, wi = G.inlet[1][1] - G.inlet[0][1], cutL = (x, y, dy, w) => [k([x, y - (w || 1) / 2 + dy]), k([x, y + (w || 1) / 2 + dy])];
-    const fi = cutL(1, yi, o.gap, wi), fo = cutL(xe - 1, yo, o.gap), ri = cutL(xe - 1, yo, 0), ro = cutL(1, yi, 0, wi);
-    sk.labels = [{ p: k([1, yi + o.gap]), text: "Forward inlet ↑", meanU: fi, loss: { inlet: fi, outlet: fo } },
-      { p: k([xe - 1, yo + o.gap]), text: "Forward outlet", meanU: fo },
-      { p: k([xe - 1, yo]), text: "Reverse inlet ↓", meanU: ri, loss: { inlet: ri, outlet: ro } },
-      { p: k([1, yi]), text: "Reverse outlet", meanU: ro }];
+    };
+    const dP = 2 * o.gap, dF = o.gap;
+    add([[0, yi - w / 2 + dP], [xe, yi - w / 2 + dP], [xe, yi + w / 2 + dP], [0, yi + w / 2 + dP]], "p");
+    for (const [dy, tag] of [[dF, "f"], [0, "r"]]) { add(G.outer.map((p) => [p[0], p[1] + dy]), tag); for (const H of G.holes) loop(sk, H.map((p) => k([p[0], p[1] + dy]))); }
+    // the same inflow everywhere, outlets at 0 Pa: the inlet pressure is each channel's pressure drop
+    inlet(ends.p0, o.U); pres(ends.p1); inlet(ends.f0, o.U); pres(ends.f1); inlet(ends.r1, o.U); pres(ends.r0);
+    const part = { mode: "part" };
+    phys(sk, { solveHeat: false, g: 0, h: 0.25 * mm, Tref: 293.15, showField: "p", display: { overlay: "particles", range: { speed: part, u: part, v: part, p: part, vort: part, diss: part } } });
+    // labels at the inlets: pressure drop (inlet minus outlet, averaged across the channel) and its ratio to the pipe's
+    const cut = (x, y, dy) => [k([x, y - w / 2 + dy]), k([x, y + w / 2 + dy])];
+    const lp = { p: k([1, yi + dP]), text: "Pipe ↑", dp: { inlet: cut(1, yi, dP), outlet: cut(xe - 1, yi, dP) } };
+    sk.labels = [lp,
+      { p: k([1, yi + dF]), text: "Forward ↑", dp: { inlet: cut(1, yi, dF), outlet: cut(xe - 1, yo, dF), ref: 0 } },
+      { p: k([xe - 1, yo]), text: "Reverse ↓", dp: { inlet: cut(xe - 1, yo, 0), outlet: cut(1, yi, 0), ref: 0 } }];
     return sk;
   };
 
@@ -351,7 +350,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   const M = (name, about, make) => ({ name, about, make, cat: "Engineering mechanisms" });
   FS.MECHANISMS = [
-    M("Tesla valve: forward vs reverse (no moving parts)", "Two identical four-stage Tesla valves (1 mm water channels; stage of Thompson et al., J. Fluids Eng. 2014, Fig. 2) with the same pressure across each (600 Pa). Left valve, forward (upward): the stream runs along each straight and turns 45° into the next leg, passing the loops. Right valve, reverse (downward): the stream comes up each 45° leg straight into the loop, is turned round and thrown back across the main stream against the oncoming flow; the collision wastes energy, so less flows. Labels: mean velocity at each end and the energy-loss coefficient K; tracer particles show the flow.", () => FS.teslaValve()),
+    M("Tesla valve: forward vs reverse (no moving parts)", "A straight pipe, a six-stage Tesla valve forward and the same valve in reverse, all the same width and length with the same inflow (1.6 mm water channels, Re 150). Each is coloured by its own pressure scale. Forward, the stream follows the zig-zag and passes the loops: about the pressure drop of the plain pipe. Reverse, the stream runs straight into every loop, is turned round and shot back against the oncoming flow: about 4× the pipe\u2019s pressure drop for the same flow. Labels: Δp and Δp / Δp_pipe.", () => FS.teslaValve()),
     M("Venturi flow meter", "Water at 30 mm/s mean through a 2:1 planar Venturi (21° in, 14° out). The throat pressure drop measures the flow; most of it is recovered downstream.", () => FS.venturi()),
     M("Orifice plate flow meter", "Water through a sharp-edged plate with β = 0.5: jet contraction, recirculation behind the plate and a permanent pressure loss.", () => FS.orifice()),
     M("Fluidic oscillator (sweeping jet, transient)", "A 1 mm water jet with two feedback loops switches from wall to wall by itself (Coandă effect). Shown as swirl; press Play.", () => FS.fluidicOscillator()),

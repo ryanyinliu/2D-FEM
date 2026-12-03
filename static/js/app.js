@@ -1930,7 +1930,8 @@
         if (!isFinite(u) || !isFinite(p) || e < 0) continue; const r = s.E.rho[e];
         q += (u * nx + v * ny) * len / n; p0 += (p + 0.5 * r * (u * u + v * v)) * (u * nx + v * ny); w += u * nx + v * ny; rho = r;
       }
-      return { U: Math.abs(q) / len, p0: w ? p0 / w : 0, rho };   // flux-weighted total pressure
+      let ps = 0, m = 0; for (let i = 0; i < n; i++) { const p = s.evaluate(a[0] + (i + 0.5) / n * tx, a[1] + (i + 0.5) / n * ty, "p"); if (isFinite(p)) { ps += p; m++; } }
+      return { U: Math.abs(q) / len, p0: w ? p0 / w : 0, p: m ? ps / m : 0, rho };   // flux-weighted total pressure; mean static pressure
     };
     return cut(a, b);
   }
@@ -1945,6 +1946,10 @@
       let v = l.value ? labelValue(l.p) : "";
       if (l.meanU) v = "Ū = " + fU(cutStats(l.meanU[0], l.meanU[1]).U, "velocity", 3) + (v ? " · " + v : "");
       if (l.loss) v += (v ? " · " : "") + lossText(l.loss);
+      if (l.dp) {      // pressure drop between two cuts, and as a multiple of another label's drop (ref: its index)
+        const D = (d) => cutStats(d.inlet[0], d.inlet[1]).p - cutStats(d.outlet[0], d.outlet[1]).p, dp = D(l.dp), R = l.dp.ref != null && st.sk.labels[l.dp.ref] && st.sk.labels[l.dp.ref].dp;
+        v += (v ? " · " : "") + "Δp = " + fU(dp, "pressure", 3) + (R ? " = " + (dp / D(R)).toFixed(1) + " × pipe" : "");
+      }
       if (l.value && st.raster && st.raster.part) { const o = dispOpts(s), L = s.locate(l.p[0], l.p[1]); if (L && o.parts) { const r = o.parts.R[o.parts.of[L[0]]]; v += (v ? " · " : "") + "scale " + fF(Math.abs(r[0]) < 1e-3 * Math.abs(r[1]) ? 0 : r[0], st.field, 3) + " … " + fF(r[1], st.field, 3); } }
       items.push({ p: l.p, title: l.text || (v ? "" : "Label"), body: l.text ? v : "", kind: "custom" });
       if (!l.text && v) items[items.length - 1].title = v;
