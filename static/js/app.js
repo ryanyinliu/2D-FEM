@@ -3171,7 +3171,10 @@
   const VIB_FIELDS = [["T", "Temperature"], ["speed", "Speed"], ["vort", "Swirl"], ["p", "Pressure"]];
   const vibSet = () => Object.assign({ tool: "heat", field: "T", strength: 1, brush: 0.06, cmap: "fireice", glow: true, gravity: true, inflow: true, res: 140, speed: 1, particles: "off", pcount: 3000, trail: "medium" }, LS.get("fsm.vib", {}));
   const VIB_PARTS = [["off", "Off"], ["tracers", "Tracers (everywhere)"], ["smoke", "Smoke (inlets & finger)"]];
-  const vibNewSim = () => { const S = VIB.S, sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow }); sim.setParticles(S.particles, S.pcount); return sim; };
+  // after a solve, vibrant mode follows the solved flow (steady result or the frame on screen)
+  // fields shown with a colour scale per part in the Results view (the user's choice, else the example's)
+  const vibGuide = () => { const s = st.solver; return s && s.flow && s.U && !s.compressible && !s.structural && !s.magnetic && s.sk === st.sk ? s : null; };
+  const vibNewSim = () => { const S = VIB.S, sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); return sim; };
   function vibrantSheet() {
     const V0 = vibSet(), save = () => LS.set("fsm.vib", V0);
     openSheet(`<h2>Super vibrant mode</h2><div class="sub">Full screen and interactive: touch the flow to add heat or cold, suck or push fluid, or stir it. A fast real-time solver runs on this model's geometry: for exploring and showing, not for engineering numbers.<br><b>To leave:</b> swipe up from the bottom edge and tap Exit, or press Back, or Esc on a keyboard.</div>
@@ -3206,7 +3209,7 @@
     if (!st.sk.entities.length) return toast("Draw or open a model first", true);
     const S = vibSet();
     let sim;
-    try { sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow }); sim.setParticles(S.particles, S.pcount); }
+    try { sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); }
     catch (e) { return toast("Vibrant mode cannot start: " + e.message, true); }
     if (!sim.kind.some((k) => k === 1)) return toast("Vibrant mode needs a fluid area", true);
     Object.assign(VIB, { on: true, S, sim, paused: false, raf: 0, slow: 0, lastT: 0, range: 1, pointers: new Map(), swipe: null, histPushed: false });
@@ -3270,11 +3273,26 @@
     } catch (e) { vibExit(); toast("Vibrant mode stopped: " + e.message, true, 6000); return; }
     VIB.raf = requestAnimationFrame(vibFrame);
   }
+  /* the Results view's colour scale for a field of a sim that follows the solved flow: values -> 0 … 1 in place */
+  function vibResultsScale(sim, name, f) {
+    const s = st.solver, fld = { speed: "speed", p: "p", vort: "vort" }[name]; if (!s || !fld || !FS.FIELD_INFO[fld]) return null;
+    const keep = st.field; let o; try { st.field = fld; o = dispOpts(s); } finally { st.field = keep; }
+    const L = FS.lutBanded(o.cmap, o.bands, o.vibrance), pt = sim.part;
+    for (let k = 0; k < f.length; k++) {
+      const v = f[k]; if (!isFinite(v)) continue; let lo = o.range[0], hi = o.range[1], c = o.center;
+      if (o.part && pt) { const q = pt[k]; if (q < 0) { f[k] = NaN; continue; } const r = o.parts.R[q]; lo = r[0]; hi = r[1]; c = null; }
+      const t = FS.cmapPos(v, lo, hi, c); f[k] = t < 0 ? 0 : t > 1 ? 1 : t;
+    }
+    return { L };
+  }
   function vibDraw() {
     const sim = VIB.sim, S = VIB.S, c = $("vibcv"), g = c.getContext("2d"), dpr = VIB.dpr, W = VIB.W, H = VIB.H, f = sim.field(S.field, VIB.fld);
-    // colour range: temperature fixed (±1.2 of the model's temperature scale); flow fields follow their own peaks smoothly
-    let lo, hi;
-    if (S.field === "T") {           // adaptive: the hottest (or coldest) fluid near the top of the colour scale
+    // following a solved flow: exactly the Results view's colours and scale for this field (map, bands, range,
+    // centre, a scale per part), each cell turned into its colour position 0 … 1
+    const R = sim.uG && S.field !== "T" ? vibResultsScale(sim, S.field, f) : null;
+    let lo, hi, L;
+    if (R) { lo = 0; hi = 1; L = R.L; }
+    else if (S.field === "T") {           // adaptive: the hottest (or coldest) fluid near the top of the colour scale
       let m = 0; for (let k = 0; k < f.length; k++) { const a = Math.abs(f[k]); if (a > m && isFinite(a)) m = a; }
       VIB.rangeT = Math.max(0.25, 0.92 * (VIB.rangeT || 1) + 0.08 * m * 0.85); lo = -VIB.rangeT; hi = VIB.rangeT;
     } else {
@@ -3282,7 +3300,8 @@
       VIB.range = Math.max(1e-6, 0.9 * VIB.range + 0.1 * Math.max(m * 0.7, 1e-6));
       lo = S.field === "speed" ? 0 : -VIB.range; hi = VIB.range;
     }
-    const L = vibLut(S.field === "speed" && S.cmap === "fireice" ? "neon" : S.cmap), d = VIB.img.data, NX = sim.NX, NY = sim.NY, sc = 255 / (hi - lo);
+    if (!L) L = vibLut(S.field === "speed" && S.cmap === "fireice" ? "neon" : S.cmap);
+    const d = VIB.img.data, NX = sim.NX, NY = sim.NY, sc = 255 / (hi - lo);
     for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
       const k = j * NX + i, o = 4 * ((NY - 1 - j) * NX + i), v = f[k];
       if (!isFinite(v)) { d[o + 3] = 0; continue; }

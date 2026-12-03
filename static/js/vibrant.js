@@ -3,7 +3,9 @@
    Boussinesq buoyancy, vorticity confinement) on the model's own geometry: fluid areas flow, solid areas
    conduct heat, empty areas are walls. Inlets push fluid in, open edges let it out, heated edges and heat
    sources warm it. Touch adds heat, cold, suction (negative pressure), push (positive pressure) or stirs.
-   It is for exploring and showing flow; quantitative results come from the finite-element solver. */
+   It is for exploring and showing flow; quantitative results come from the finite-element solver. After a
+   solve it follows that solution (opt.guide): it starts from the solved velocity on a grid fine enough for the
+   mesh, relaxes back to it after every touch, and shows the solved pressure, so it looks like the Results view. */
 var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
@@ -15,6 +17,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const [lo, hi] = sk.bbox(), w = Math.max(hi[0] - lo[0], 1e-9), h = Math.max(hi[1] - lo[1], 1e-9), N = Math.max(32, Math.min(320, opt.res || 140));
       // at least ~24 cells across the narrow side (channels), at most ~60 000 cells in all
       let dx = Math.min(Math.max(w, h) / N, Math.min(w, h) / 24);
+      // with a solved flow to follow: cells no larger than about 1.5 of its mesh elements, so thin channels resolve
+      const G = opt.guide && opt.guide.flow && opt.guide.U && opt.guide.m ? opt.guide : null;
+      if (G) { const m = G.m, X = m.X, hs = []; for (let e = 0; e < m.nt; e += Math.max(1, (m.nt / 400) | 0)) { const a = m.conn[6 * e], b = m.conn[6 * e + 1]; hs.push(Math.hypot(X[2 * b] - X[2 * a], X[2 * b + 1] - X[2 * a + 1])); } hs.sort((a, b) => a - b); dx = Math.min(dx, 1.5 * hs[hs.length >> 1]); }
       if ((w / dx) * (h / dx) > 60000) dx = Math.sqrt(w * h / 60000);
       this.NX = Math.max(8, Math.round(w / dx) + 2); this.NY = Math.max(8, Math.round(h / dx) + 2);
       this.dx = dx; this.x0 = lo[0] - dx; this.y0 = lo[1] - dx;
@@ -26,6 +31,27 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.Tfix = new Float32Array(n).fill(NaN); this.Tadd = new Float32Array(n); this.Trel = new Float32Array(n); this.Tinf = new Float32Array(n);
       this.time = 0; this.touches = new Map();
       this.classify(); this.boundaries();
+      if (G) this.follow(G);
+    }
+    /* follow a solved (finite-element) flow: its velocity on the grid, scaled to the on-screen speed, is where the
+       flow starts and what it relaxes back to after a touch; its pressure is shown as the pressure field */
+    follow(s) {
+      const K = this.kind, n = K.length, U = this.opt.flowSpeed == null ? 1 : this.opt.flowSpeed;
+      const uG = new Float32Array(n), vG = new Float32Array(n), pG = new Float32Array(n).fill(NaN), m = s.m;
+      let vmax = 0; for (let i = 0; i < m.n2; i++) vmax = Math.max(vmax, Math.hypot(s.U[s.ou + i], s.U[s.ov + i]));
+      if (!(vmax > 0)) return;
+      const sc = 0.33 * Math.max(this.NX, this.NY) * U / vmax / this.dx;      // world velocity -> cells per second
+      let ok = 0; const P = FS.meshParts ? FS.meshParts(m) : { of: new Int32Array(m.nt), n: 1 }, part = new Int16Array(n).fill(-1);
+      for (let k = 0; k < n; k++) {
+        if (K[k] !== FLUID) continue;
+        const [x, y] = this.cellXY(k % this.NX, (k / this.NX) | 0), l = s.locate(x, y); if (!l) continue;
+        const [e, xi, eta] = l, [N] = FS.p2(xi, eta); let u = 0, v = 0;
+        for (let i = 0; i < 6; i++) { const q = m.conn[6 * e + i]; u += N[i] * s.U[s.ou + q]; v += N[i] * s.U[s.ov + q]; }
+        uG[k] = u * this.dx * sc; vG[k] = v * this.dx * sc; part[k] = P.of[e]; const p = s.evaluate(x, y, "p"); if (isFinite(p)) pG[k] = p; ok++;
+      }
+      if (!ok) return;
+      this.uG = uG; this.vG = vG; this.pG = pG; this.gsc = this.dx * sc; this.u.set(uG); this.v.set(vG); if (P.n > 1) { this.part = part; this.nPart = P.n; }
+      for (let k = 0; k < n; k++) if (this.inl[k]) { this.uIn[k] = uG[k]; this.vIn[k] = vG[k]; }
     }
     idx(i, j) { return j * this.NX + i; }
     cellXY(i, j) { return [this.x0 + (i + 0.5) * this.dx, this.y0 + (j + 0.5) * this.dx]; }
@@ -167,7 +193,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         u2[k] = this.sample(u, x, y); v2[k] = this.sample(v, x, y);
       }
       // vorticity confinement keeps the swirls lively
-      const eps = (o.swirl == null ? 1 : o.swirl) * 2.2;
+      const eps = (o.swirl == null ? 1 : o.swirl) * (this.uG ? 0.4 : 2.2);     // following a solved flow: only a little extra swirl
       if (eps > 0) {
         const w = this.p;                                   // reuse as scratch for |ω|
         for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) { const k = j * NX + i; w[k] = K[k] === FLUID ? 0.5 * ((v2[k + 1] - v2[k - 1]) - (u2[k + NX] - u2[k - NX])) : 0; }
@@ -202,6 +228,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const pl = K[k - 1] === FLUID ? p[k - 1] : p[k], pr = K[k + 1] === FLUID ? p[k + 1] : p[k], pd = K[k - NX] === FLUID ? p[k - NX] : p[k], pu = K[k + NX] === FLUID ? p[k + NX] : p[k];
         u[k] -= 0.5 * (pr - pl); v[k] -= 0.5 * (pu - pd);
       }
+      // following a solved flow: relax back to it (a touch's disturbance fades in about half a second)
+      if (this.uG) { const a = Math.min(1, 2.5 * dt), uG = this.uG, vG = this.vG; for (let k = 0; k < K.length; k++) if (K[k] === FLUID) { u[k] += (uG[k] - u[k]) * a; v[k] += (vG[k] - v[k]) * a; } }
       // temperature: advect in the fluid, diffuse everywhere that is not a wall, boundary heating
       const T2 = this.T2, kap = (o.diffusion == null ? 1 : o.diffusion) * 0.9;
       for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
@@ -223,13 +251,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* a field for display, as values per cell (NaN for walls) */
     field(name, out) {
       const K = this.kind, NX = this.NX, NY = this.NY, u = this.u, v = this.v;
+      // following a solved flow: in its units (m/s, Pa, 1/s), so the Results view's colour scale applies as it is
+      const g = this.gsc || 1, gv = this.gsc ? this.gsc * this.dx : 1;
       for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
         const k = j * NX + i;
         if (K[k] === WALL) { out[k] = NaN; continue; }
         if (name === "T") out[k] = this.T[k];
-        else if (name === "speed") out[k] = K[k] === FLUID ? Math.hypot(u[k], v[k]) : 0;
-        else if (name === "p") out[k] = K[k] === FLUID ? this.p[k] : 0;
-        else out[k] = K[k] === FLUID && i > 0 && j > 0 && i < NX - 1 && j < NY - 1 ? 0.5 * ((v[k + 1] - v[k - 1]) - (u[k + NX] - u[k - NX])) : 0;
+        else if (name === "speed") out[k] = K[k] === FLUID ? Math.hypot(u[k], v[k]) / g : 0;
+        else if (name === "p") out[k] = K[k] === FLUID ? (this.pG ? this.pG[k] : this.p[k]) : this.pG ? NaN : 0;
+        else out[k] = K[k] === FLUID && i > 0 && j > 0 && i < NX - 1 && j < NY - 1 ? 0.5 * ((v[k + 1] - v[k - 1]) - (u[k + NX] - u[k - NX])) / gv : 0;
       }
       return out;
     }
