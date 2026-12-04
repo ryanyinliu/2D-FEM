@@ -124,7 +124,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       s.log(`  pass ${k + 1}: Cl ${L.Cl.toFixed(4)} Cd ${L.Cd.toFixed(5)}  max ν_t ${(mx / sa.nu).toFixed(0)} ν${bg ? `, background ${(bg / sa.nu).toFixed(0)} ν` : ""}${aNow !== aT ? ` (at ${aNow}°)` : ""}`);
       s.progress(Math.min(0.95, (k + 1) / 12));
       // converged: the last three passes (no background, final angle) agree within 1.5 % in Cl (or 0.003) and 3 % in Cd
-      if (!bg && aNow === aT && ok) calm.push(L); else calm = [];
+      if (!bg && aNow === aT) calm.push(L); else calm = [];
       if (calm.length > 3) calm.shift();
       if (calm.length === 3) {
         const sp = (f) => Math.max(...calm.map(f)) - Math.min(...calm.map(f));
