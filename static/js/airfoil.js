@@ -43,6 +43,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     sk.mesh = Object.assign(sk.mesh || {}, { growth: 0.3, zones: [
       { type: "rect", a: [-0.3 * c, -0.3 * c], b: [1.6 * c, 0.3 * c], h: 0.04 * c / f, blend: 0.25 },          // around the section
       { type: "rect", a: [0.9 * c, -0.4 * c], b: [4 * c, 0.4 * c], h: 0.1 * c / f, blend: 0.25 }] });          // near wake
+    if (o.Re > 2e4) {                 // turbulent (Spalart-Allmaras): boundary-layer cells down to y+ ~ 1 on the section
+      const Cf = 0.026 / Math.pow(o.Re, 1 / 7), ut = U * Math.sqrt(Cf / 2), y1 = (o.yplus || 1) * mp.mu / mp.rho / ut;
+      const r = o.ratio || 1.2, hEnd = 0.005 * c / f, n = Math.max(8, Math.ceil(Math.log(hEnd / y1) / Math.log(r)) + 1);
+      sk.mesh.layers = [{ ents: body, first: y1, ratio: r, n }];
+    }
     sk.airfoil = { up: o.up, code: o.code, chord: c, alpha: o.alpha, Re: o.Re, U, rho: mp.rho, mu: mp.mu, body, upper, far: [b.id, t.id, l.id] };
     FS.airfoilSetAlpha(sk, o.alpha);
     return sk;

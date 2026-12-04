@@ -141,6 +141,82 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     return Math.round(n);
   };
+  /* boundary-layer (inflation) mesh. spec: [{ ents: [entity ids of a closed wall loop], first: first cell height,
+     ratio: growth ratio, n: number of layers }]. Each boundary point of the loop gets a column of points along its
+     normal at heights first * (ratio^k - 1) / (ratio - 1); sharp convex corners (a trailing edge) get a fan of
+     columns. Neighbouring columns are joined by quads cut into two triangles (shorter diagonal): cells with an
+     aspect ratio of 1000 or more, which Delaunay would turn into slivers. The outermost layer becomes a fixed
+     boundary for the ordinary mesher outside it. Returns { tris: [[a, b, c, face]], inner: points, inBand(x, y) } */
+  function buildLayers(sk, bp, bh, segs, dom, specs) {
+    const out = { tris: [], inner: [], polys: [], info: [] };
+    for (const L of specs) {
+      const ids = new Set(L.ents || []), n = Math.max(1, Math.round(+L.n || 20)), r = Math.max(1.0001, +L.ratio || 1.2), y1 = +L.first;
+      if (!(y1 > 0) || !ids.size) continue;
+      const mine = segs.filter((sg) => sg.e && ids.has(sg.e.id));
+      if (mine.length < 3) continue;
+      // walk the loop (undirected)
+      const adj = new Map(); for (const sg of mine) { for (const [u, v] of [[sg.a, sg.b], [sg.b, sg.a]]) { if (!adj.has(u)) adj.set(u, []); adj.get(u).push(v); } }
+      if ([...adj.values()].some((a) => a.length !== 2)) throw new Error("Boundary layer: the chosen walls must form one closed loop");
+      const loop = [mine[0].a]; let prev = mine[0].a, cur = adj.get(prev)[0];
+      while (cur !== loop[0] && loop.length <= mine.length) { loop.push(cur); const nx = adj.get(cur).find((v) => v !== prev); prev = cur; cur = nx; }
+      if (loop.length !== mine.length) throw new Error("Boundary layer: the chosen walls must form one closed loop");
+      let area = 0; for (let i = 0; i < loop.length; i++) { const A = bp[loop[i]], B = bp[loop[(i + 1) % loop.length]]; area += A[0] * B[1] - B[0] * A[1]; }
+      if (area < 0) loop.reverse();                       // counter-clockwise: the right-hand normal points out of the body
+      const M = loop.length, P = loop.map((i) => bp[i]);
+      const segN = []; for (let i = 0; i < M; i++) { const A = P[i], B = P[(i + 1) % M], l = Math.hypot(B[0] - A[0], B[1] - A[1]); segN.push([(B[1] - A[1]) / l, -(B[0] - A[0]) / l]); }
+      // which side is fluid: test a point just off the middle of the first edge
+      { const A = P[0], B = P[1], l = Math.hypot(B[0] - A[0], B[1] - A[1]), mx = 0.5 * (A[0] + B[0]) + 1e-3 * l * segN[0][0], my = 0.5 * (A[1] + B[1]) + 1e-3 * l * segN[0][1];
+        if (!dom.inside(mx, my)) throw new Error("Boundary layer: only the outside of a closed body is supported"); }
+      const Y = [0]; for (let k = 1; k <= n; k++) Y.push(y1 * (Math.pow(r, k) - 1) / (r - 1));
+      const cols = [];                                       // { base: bp index, d: [dx, dy] }
+      for (let i = 0; i < M; i++) {
+        const a = segN[(i - 1 + M) % M], b = segN[i];
+        let turn = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);   // > 0: convex corner
+        if (turn > 25 * Math.PI / 180) {
+          const K = Math.ceil(turn / (12 * Math.PI / 180)), t0 = Math.atan2(a[1], a[0]);
+          for (let k = 0; k <= K; k++) { const t = t0 + turn * k / K; cols.push({ base: loop[i], d: [Math.cos(t), Math.sin(t)] }); }
+        } else {
+          let dx = a[0] + b[0], dy = a[1] + b[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+          const c = Math.max(dx * b[0] + dy * b[1], 0.6);   // keep the layer thickness constant across a mild corner (mitre)
+          cols.push({ base: loop[i], d: [dx / c, dy / c] });
+        }
+      }
+      // column points: k = 0 the wall point, 1..n-1 inner points, n the outer edge (an ordinary boundary point)
+      const C = cols.length, id = [];
+      for (const cl of cols) {
+        const B = bp[cl.base], row = [cl.base];
+        for (let k = 1; k <= n; k++) {
+          const q = [B[0] + Y[k] * cl.d[0], B[1] + Y[k] * cl.d[1]];
+          if (k < n) { out.inner.push(q); row.push(-out.inner.length); }
+          else { bp.push(q); bh.push(Infinity); row.push(bp.length - 1); }
+        }
+        id.push(row);
+      }
+      const poly = id.map((row) => bp[row[n]]);
+      for (let j = 0; j < C; j++) {
+        const a = id[j][n], b = id[(j + 1) % C][n], l = Math.hypot(bp[b][0] - bp[a][0], bp[b][1] - bp[a][1]);
+        bh[a] = Math.min(bh[a], l); bh[b] = Math.min(bh[b], l);
+        segs.push({ a, b, e: { id: -1, curved: () => false, project: (p) => ({ pt: p }) }, pc: null, layer: true });
+      }
+      for (const sg of mine) sg.inLayer = true;          // the wall edges are recovered by the layer cells
+      const pt = (v) => v < 0 ? out.inner[-v - 1] : bp[v];
+      for (let j = 0; j < C; j++) {
+        const A0 = id[j], B0 = id[(j + 1) % C];
+        for (let k = 0; k < n; k++) {
+          const a = A0[k], b = B0[k], c = B0[k + 1], d = A0[k + 1];
+          if (a === b) { out.tris.push([a, c, d]); continue; }           // fan at a corner: one triangle at the wall
+          const pa = pt(a), pb = pt(b), pc = pt(c), pd = pt(d);
+          if (Math.hypot(pa[0] - pc[0], pa[1] - pc[1]) <= Math.hypot(pb[0] - pd[0], pb[1] - pd[1])) { out.tris.push([a, b, c], [a, c, d]); }
+          else { out.tris.push([a, b, d], [b, c, d]); }
+        }
+      }
+      let x0 = Infinity, x1 = -Infinity, yy0 = Infinity, yy1 = -Infinity; for (const [x, y] of poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); yy0 = Math.min(yy0, y); yy1 = Math.max(yy1, y); }
+      out.polys.push({ poly, box: [x0, yy0, x1, yy1] });
+      out.info.push({ columns: C, layers: n, first: y1, ratio: r, thickness: Y[n], cells: 2 * C * n });
+    }
+    out.inBand = out.polys.length ? (x, y) => { for (const P of out.polys) if (x >= P.box[0] && x <= P.box[2] && y >= P.box[1] && y <= P.box[3] && FS.inPoly(P.poly, x, y)) return true; return false; } : () => false;
+    return out;
+  }
   FS.meshSketch = function (sk, hg, opt) {
     opt = opt || {};
     hg = hg || sk.physics.h;
@@ -183,6 +259,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         segs.push({ a: ids[j], b: ids[j + 1], e, pc });
       }
     }
+    // ---- boundary-layer (inflation) mesh: thin structured layers of stretched cells on chosen walls
+    const BL = buildLayers(sk, bp, bh, segs, dom, (sk.mesh && sk.mesh.layers) || []);
+    const inBand = BL.inBand;
     // ---- size field: user controls + fine boundary spacing, growing at rate G away from both
     const G = field.growth;
     const fine = [];
@@ -215,6 +294,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const h = sizeAt(x, y);
           if (rand() > (s0 / h) * (s0 / h)) continue;
           if (!dom.inside(x, y)) continue;
+          if (inBand(x, y)) continue;
           if (bgrid.nearest(x, y, h) < 0.6 * h) continue;
           ip.push([x, y]);
         }
@@ -240,7 +320,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const a = tri[e], b = tri[e % 3 === 2 ? e - 2 : e + 1];
         if (a < nb0 && b < nb0) continue;
         const mx = 0.5 * (P[a][0] + P[b][0]), my = 0.5 * (P[a][1] + P[b][1]);
-        if (!dom.inside(mx, my)) continue;
+        if (!dom.inside(mx, my) || inBand(mx, my)) continue;
         const L = Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1]), h0 = 0.5 * (hAt(a) + hAt(b));
         E.push([a, b, L, h0]); sL += L * L; sH += h0 * h0;
       }
@@ -254,7 +334,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let k = 0; k < ip.length; k++) {
         const i = nb0 + k;
         const x = ip[k][0] + 0.2 * Fx[i], y = ip[k][1] + 0.2 * Fy[i];
-        if (insideF(x, y) !== insideF(ip[k][0], ip[k][1])) continue;      // stay in the same area
+        if (insideF(x, y) !== insideF(ip[k][0], ip[k][1]) || inBand(x, y)) continue;      // stay in the same area
         if (bgrid.nearest(x, y, ih[k]) < 0.4 * ih[k]) continue;
         ip[k] = [x, y];
       }
@@ -274,13 +354,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         have.add(a < b ? a * n + b : b * n + a);
       }
       const missing = [];
-      segs.forEach((s, i) => { const a = s.a, b = s.b; if (!have.has(a < b ? a * n + b : b * n + a)) missing.push(i); });
+      segs.forEach((s, i) => { const a = s.a, b = s.b; if (!s.inLayer && !have.has(a < b ? a * n + b : b * n + a)) missing.push(i); });
       if (!missing.length) break;
       if (round === 19) throw new Error("boundary recovery failed (" + missing.length + " edges); try a smaller mesh size");
       const kill = new Set();
       const kgrid = new PointGrid(ip, Math.max(hmin, 1e-12));
       for (const i of missing) {
         const s = segs[i];
+        if (s.layer) {           // outer edge of a boundary layer: never split (it must match the layer columns); clear the points crowding it
+          const L = Math.hypot(bp[s.a][0] - bp[s.b][0], bp[s.a][1] - bp[s.b][1]), mx = 0.5 * (bp[s.a][0] + bp[s.b][0]), my = 0.5 * (bp[s.a][1] + bp[s.b][1]);
+          for (const j of kgrid.near(mx, my, 0.75 * L)) if (Math.hypot(ip[j][0] - mx, ip[j][1] - my) < 0.75 * L) kill.add(j);
+          continue;
+        }
         const m = s.e.project([0.5 * (bp[s.a][0] + bp[s.b][0]), 0.5 * (bp[s.a][1] + bp[s.b][1])]).pt;
         const L = Math.hypot(bp[s.a][0] - bp[s.b][0], bp[s.a][1] - bp[s.b][1]);
         bp.push(m); bh.push(L / 2);
@@ -297,9 +382,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const ar = 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
       if (Math.abs(ar) < 1e-12 * hmin * hmin) continue;
       const f = insideF((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3);
-      if (f < 0) continue;
+      if (f < 0 || inBand((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3)) continue;
       if (ar > 0) keep.push(T[t], T[t + 1], T[t + 2]); else keep.push(T[t], T[t + 2], T[t + 1]);
       regOf.push(f);
+    }
+    // the layer cells (structured, not Delaunay): inner layer points are appended after all others
+    if (BL.tris.length) {
+      const off = P.length; P = P.concat(BL.inner);
+      const at = (v) => v < 0 ? off + (-v - 1) : v;          // negative ids: inner layer points
+      for (const [t0, t1, t2, f0] of BL.tris) {
+        const a = at(t0), b = at(t1), c = at(t2), A = P[a], B = P[b], C = P[c];
+        const ar = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+        if (ar > 0) keep.push(a, b, c); else keep.push(a, c, b);
+        regOf.push(f0 != null ? f0 : insideF((A[0] + B[0] + C[0]) / 3, (A[1] + B[1] + C[1]) / 3));
+      }
     }
     // compact vertices
     const map = new Int32Array(P.length).fill(-1);
@@ -317,8 +413,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
     }
     const segOut = [];
-    for (const s of segs) if (map[s.a] >= 0 && map[s.b] >= 0) segOut.push({ a: map[s.a], b: map[s.b], e: s.e, pc: s.pc });
-    return { V, T: Tout, segs: segOut, reg: Int32Array.from(regOf), regions: R, minAngle: minAng, warnings };
+    for (const s of segs) if (!s.layer && map[s.a] >= 0 && map[s.b] >= 0) segOut.push({ a: map[s.a], b: map[s.b], e: s.e, pc: s.pc });
+    return { V, T: Tout, segs: segOut, reg: Int32Array.from(regOf), regions: R, minAngle: minAng, warnings, layers: BL.info };
   };
 })(FS);
 if (typeof module !== "undefined") module.exports = FS;

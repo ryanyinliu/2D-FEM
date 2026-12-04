@@ -27,7 +27,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const NE = G3.map((t) => [0.5 * t * (t - 1), 1 - t * t, 0.5 * t * (t + 1)]);
   const DNE = G3.map((t) => [t - 0.5, -2 * t, t + 0.5]);
   const LOC_EDGE = [[0, 3, 1], [1, 4, 2], [2, 5, 0]];
-  FS.QW = QW; FS.QP = QP;
+  FS.QW = QW; FS.QP = QP; FS.N2Q = N2;
 
   // ---------------------------------------------------------------- mesh
   FS.buildFEMesh = function (sk, msh) {
