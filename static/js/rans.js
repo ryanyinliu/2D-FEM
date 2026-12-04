@@ -151,6 +151,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     step(U, nsteps) {
       const nv = this.m.nv, A = this.A;
       let rs = 0;
+      this.cfl = Math.min(this.cfl, 1e3);    // the flow has changed since the last call: start each call with moderate steps
       for (let k = 0; k < (nsteps || 1); k++) {
         const T0 = this.nt.slice(), dti = this.dtInv(U);
         const R = this.assemble(U, this.nt, true, T0, dti);
@@ -166,14 +167,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const b = new Float64Array(nv); for (let i = 0; i < nv; i++) b[i] = -R[i] * rsc[i];
         const F = FS.luFactor(A, this.q, 0.01), dT = FS.luSolveRefined(A, F, b);
         // limit the update node by node: nu~ may at most double per step, and stops just below zero (Galerkin undershoots at the sharp wake edge on the coarse outer mesh; only the positive part reaches the momentum equations)
-        for (let i = 0; i < nv; i++) { const t = this.nt[i], cap = Math.max(t, this.nu); let dd = dT[i]; if (dd > cap) dd = cap; if (t + dd < -0.1 * this.nu) dd = -0.1 * this.nu - t; this.nt[i] = t + dd; }
+        let clip = 0;
+        for (let i = 0; i < nv; i++) { const t = this.nt[i], cap = Math.max(t, this.nu); let dd = dT[i]; if (dd > cap) { dd = cap; clip++; } if (t + dd < -0.1 * this.nu) { dd = -0.1 * this.nu - t; if (t > 0) clip++; } this.nt[i] = t + dd; }
         const Rs = this.assemble(U, this.nt, false); for (const [n] of this.fix) Rs[n] = 0;
         rs = this.norm(Rs);
         if (this.r0 == null) this.r0 = Math.max(rs, 1e-300);
         // grow the CFL number while the steady residual falls
         // CFL: grows by 2 per step (the transient may raise the residual for a while: that is the turbulence
-        // developing, not a failure); only a jump (x3) or a non-finite value cuts it back
-        if (this.rLast != null) this.cfl = !isFinite(rs) || rs > 3 * this.rLast ? Math.max(this.cfl * 0.2, 1) : Math.min(this.cfl * 2, 1e8);
+        // developing, not a failure); a jump (x3), a non-finite value or a clipped update cuts it back
+        // a step the node limiter had to clip (at more than 0.2 % of the nodes) was not a Newton step: halve the CFL number
+        if (this.rLast != null) this.cfl = !isFinite(rs) || rs > 3 * this.rLast ? Math.max(this.cfl * 0.2, 1) : clip > 0.002 * nv ? Math.max(this.cfl * 0.5, 1) : Math.min(this.cfl * 2, 1e8);
+        this.clip = clip;
         this.rLast = rs; this.hist.push(rs);
       }
       return rs;
