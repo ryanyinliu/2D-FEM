@@ -98,23 +98,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       await s.solve(1e-6);
     }
     const hist = A.ransHist = [], maxP = o.maxPasses || 30;
-    let calm = [];
+    let calm = [], usePTC = false;
     s.beginPhase("turbulence");
     for (let k = 0; k < maxP; k++) {
       if (s.cancel) throw new Error("cancelled");
       while (s.paused && !s.cancel) await new Promise((r) => setTimeout(r, 200));
       if (!bg && aNow !== aT && (!hist.length || hist[hist.length - 1].ok)) {   // turn only from a converged flow;      // turn the free stream by at most 2 degrees per pass
         aNow = Math.abs(aT - aNow) <= 2 ? aT : aNow + 2 * Math.sign(aT - aNow);
-        FS.airfoilSetAlphaLive(s, aNow); calm = [];
+        FS.airfoilSetAlphaLive(s, aNow); calm = []; usePTC = true;
         s.log(`  angle of attack ${aNow}°`);
       }
       const rs = sa.step(s.U, 8);
       bg *= 0.3; if (bg < 2 * sa.nu) bg = 0;
       sa.applyMu(1, bg);
-      const h = []; let [ok, U] = await s.newton(s.U, 1, 1e-8, 8, h, null, { noStall: true, noExtend: true, rtol: 1e-3, strict: true });
+      // once Newton has failed, go straight to pseudo-time until a pass converges (a failed Newton costs ~8 factorisations)
+      const h = []; let [ok, U] = usePTC ? [false, s.U] : await s.newton(s.U, 1, 1e-8, 8, h, null, { noStall: true, noExtend: true, rtol: 1e-3, strict: true });
       if (!ok) {                     // Newton's basin is small at Re ~ 10^6 once the background viscosity is gone: pseudo-time gets there
-        s.log("  flow: Newton did not converge this pass, pseudo-transient continuation");
-        s.ptcCfl0 = 10; s.ptcMaxSteps = 8; try { U = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; } ok = s.ptcDone;
+        s.log(usePTC ? "  flow: pseudo-transient continuation" : "  flow: Newton did not converge this pass, pseudo-transient continuation");
+        s.ptcCfl0 = 10; s.ptcMaxSteps = 8; try { U = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; } ok = s.ptcDone; usePTC = !ok;
       }
       s.U = U; s._R = null; s.cache = {};
       const L = FS.airfoilLoads(s), nut = sa.nut(); let mx = 0; for (const v of nut) mx = Math.max(mx, v);
