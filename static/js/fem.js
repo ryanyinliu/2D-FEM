@@ -967,7 +967,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         await yieldNow();
       }
       // no steady state found: return the best state, flagged
-      if (this.ptcMaxSteps) return U;               // capped by the caller: hand back the latest state, the outer loop continues
+      if (this.ptcMaxSteps) { this.ptcCflLast = cfl; return U; }               // capped by the caller: hand back the latest state, the outer loop continues
       this.info.unsteady = true;
       this.info.warning = "No exact steady state: the flow appears to be unsteady (vortex shedding or a wandering jet). The result shown is the most nearly steady state found; run a transient analysis to see the time-dependent flow.";
       this.log("  WARNING: " + this.info.warning);

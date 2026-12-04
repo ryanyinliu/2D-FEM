@@ -115,7 +115,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const h = []; let [ok, U] = usePTC ? [false, s.U] : await s.newton(s.U, 1, 1e-8, 8, h, null, { noStall: true, noExtend: true, rtol: 1e-3, strict: true });
       if (!ok) {                     // Newton's basin is small at Re ~ 10^6 once the background viscosity is gone: pseudo-time gets there
         s.log(usePTC ? "  flow: pseudo-transient continuation" : "  flow: Newton did not converge this pass, pseudo-transient continuation");
-        s.ptcCfl0 = 10; s.ptcMaxSteps = 8; try { U = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; } ok = s.ptcDone; usePTC = !ok;
+        s.ptcCfl0 = Math.max(10, usePTC && s.ptcCflLast ? 0.5 * s.ptcCflLast : 10); s.ptcMaxSteps = 8; try { U = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; } ok = s.ptcDone; usePTC = !ok;
       }
       s.U = U; s._R = null; s.cache = {};
       const L = FS.airfoilLoads(s), nut = sa.nut(); let mx = 0; for (const v of nut) mx = Math.max(mx, v);
@@ -130,6 +130,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const sp = (f) => Math.max(...calm.map(f)) - Math.min(...calm.map(f));
         if (sp((q) => q.Cl) < Math.max(3e-3, 0.015 * Math.abs(L.Cl)) && sp((q) => q.Cd) < 0.03 * Math.abs(L.Cd)) { calm.done = true; break; }
       }
+      if (o.onPass) o.onPass(k, aNow, bg);
       await new Promise((r) => setTimeout(r, 0));
     }
     s.progress(1);
