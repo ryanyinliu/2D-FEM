@@ -251,7 +251,7 @@
     const s = st.solver && st.solver.sk === st.sk && st.solver.flow ? st.solver : null;
     let L = null, cp = null; try { if (s) { L = FS.airfoilLoads(s); cp = FS.airfoilCp(s); } } catch (e) { L = null; }
     const n = (x, d) => isFinite(x) ? (+x.toPrecision(d || 4)).toString() : "–", sw = A.sweep || [];
-    openSheet(`<h2>Airfoil · NACA ${A.code}</h2><div class="sub">Chord ${n(A.chord)} m, free stream ${n(A.U, 3)} m/s, Re = ${n(A.Re, 3)}, far field 10 chords upstream / above / below and 20 downstream. The angle of attack turns the free stream, so one mesh serves the sweep.${A.Re > 5000 ? " <b>Above Re ≈ 5000 real airfoil flow is unsteady and then turbulent: this laminar steady solver is not valid there.</b>" : ""}</div>
+    openSheet(`<h2>Airfoil · NACA ${A.code}</h2><div class="sub">Chord ${n(A.chord)} m, free stream ${n(A.U, 3)} m/s, Re = ${n(A.Re, 3)}, far field 10 chords upstream / above / below and 20 downstream. The angle of attack turns the free stream, so one mesh serves the sweep.${FS.airfoilTurb(st.sk) ? ` <b>Turbulent</b> (fully turbulent Spalart–Allmaras RANS): ${st.sk.mesh.layers[0].n} boundary-layer cells over the section, the first ${n(st.sk.mesh.layers[0].first / A.chord, 2)} c thick (y⁺ ≈ 1). Expect several minutes per angle on a phone.` : A.Re > 5000 ? " <b>Above Re ≈ 5000 real airfoil flow is unsteady; above Re ≈ 20 000 the tool switches to a turbulence model (enter a Re above 20 000).</b>" : ""}</div>
       <div class="row"><label>NACA <input id="afC" value="${A.code}" maxlength="4" style="width:5em"></label><label>Re <input id="afR" value="${A.Re}" style="width:7em"></label><label>α (°) <input id="afA" value="${A.alpha}" style="width:4em"></label></div>
       <div class="btnrow"><button class="btn" id="afNew">Rebuild &amp; solve</button><button class="btn" id="afSw">Sweep 0–10°</button></div>
       ${L ? `<h3>At <span style="text-transform:none">α</span> = ${n(A.alpha, 3)}°</h3><table class="kv">
@@ -285,7 +285,7 @@
         const rows = [], keep = A.alpha;
         for (const a of [0, 2, 4, 6, 8, 10]) {
           busy(true, `Sweep: α = ${a}° (${rows.length + 1} of 6)…`); await sleep(30);
-          try { FS.airfoilSetAlpha(st.sk, a); const sv = new FS.Solver(st.mesh, st.sk, blog); current = sv; await sv.solve(); const r = FS.airfoilLoads(sv); rows.push(Object.assign({ alpha: a }, r)); if (a === keep) { st.solver = sv; } }
+          try { FS.airfoilSetAlpha(st.sk, a); const sv = new FS.Solver(st.mesh, st.sk, blog); current = sv; await (FS.airfoilTurb(st.sk) ? FS.airfoilRANS(sv) : sv.solve()); const r = FS.airfoilLoads(sv); rows.push(Object.assign({ alpha: a }, r)); if (a === keep) { st.solver = sv; } }
           catch (e) { busy(false); toast("Sweep stopped at α = " + a + "°: " + e.message, true, 6000); break; }
         }
         busy(false); FS.airfoilSetAlpha(st.sk, keep); A.sweep = rows; st.raster = null; st.rasterFull = null; st.lines = null; render(); airfoilSheet();
@@ -3554,7 +3554,7 @@
       $("btnStopKeep").classList.toggle("hidden", !(trn && trn.on && s.transient));
       s.onProgress = onSolveProgress; await solveStarted();
       if (st.sk.airfoil && !comp && !strc && !magn) { const hist = s.afHist = []; s.onIter = (U) => { const L = FS.airfoilLoads(s, U); hist.push([L.Cl, L.Cd]); }; }   // lift and drag at every iteration
-      if (trn && trn.on && s.transient && !strc && !magn) await s.transient(); else await s.solve();
+      if (trn && trn.on && s.transient && !strc && !magn) await s.transient(); else if (FS.airfoilTurb(st.sk) && s.flow && !comp && !strc && !magn) await FS.airfoilRANS(s); else await s.solve();
       solveEnded(true, `Finished in ${fU(s.info.time, "cputime", 3)}`);
       st.solver = s; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics();
       busy(false);

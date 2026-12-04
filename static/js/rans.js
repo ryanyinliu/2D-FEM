@@ -65,6 +65,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       this.pattern();
       this.cfl = o.cfl0 || 5; this.hist = [];
+      this.floorNu = o.floorNu == null ? 5 : o.floorNu; this.dFloor = o.dFloor || 0.1;
     }
     pattern() {
       const m = this.m, nv = m.nv, c = m.conn, adj = Array.from({ length: nv }, () => new Set());
@@ -164,13 +165,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         for (let p = 0; p < Ax.length; p++) Ax[p] *= rsc[Ai[p]];
         const b = new Float64Array(nv); for (let i = 0; i < nv; i++) b[i] = -R[i] * rsc[i];
         const F = FS.luFactor(A, this.q, 0.01), dT = FS.luSolveRefined(A, F, b);
-        // limit the update node by node: nu~ may at most double, or fall to (just below) zero, per step
+        // limit the update node by node: nu~ may at most double per step, and stops just below zero (Galerkin undershoots at the sharp wake edge on the coarse outer mesh; only the positive part reaches the momentum equations)
         for (let i = 0; i < nv; i++) { const t = this.nt[i], cap = Math.max(t, this.nu); let dd = dT[i]; if (dd > cap) dd = cap; if (t + dd < -0.1 * this.nu) dd = -0.1 * this.nu - t; this.nt[i] = t + dd; }
         const Rs = this.assemble(U, this.nt, false); for (const [n] of this.fix) Rs[n] = 0;
         rs = this.norm(Rs);
         if (this.r0 == null) this.r0 = Math.max(rs, 1e-300);
         // grow the CFL number while the steady residual falls
-        if (this.rLast != null) this.cfl = rs < this.rLast ? Math.min(this.cfl * 2, 1e8) : Math.max(this.cfl * 0.5, 1);
+        // CFL: grows by 2 per step (the transient may raise the residual for a while: that is the turbulence
+        // developing, not a failure); only a jump (x3) or a non-finite value cuts it back
+        if (this.rLast != null) this.cfl = !isFinite(rs) || rs > 3 * this.rLast ? Math.max(this.cfl * 0.2, 1) : Math.min(this.cfl * 2, 1e8);
         this.rLast = rs; this.hist.push(rs);
       }
       return rs;
@@ -194,9 +197,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     /* eddy viscosity per vertex and the effective element viscosity mu + rho nu_t seen by the momentum equations */
     nut() { const nv = this.m.nv, o = new Float64Array(nv), nu = this.nu; for (let i = 0; i < nv; i++) { const t = Math.max(this.nt[i], 0), chi = t / nu, c3v = chi ** 3; o[i] = t * c3v / (c3v + cv1 ** 3); } return o; }
-    applyMu(relax) {
-      const s = this.s, m = this.m, E = s.E, c = m.conn, nt = this.nut(), a = relax == null ? 1 : relax;
-      for (let e = 0; e < m.nt; e++) if (E.fluid[e]) { const v = (nt[c[6 * e]] + nt[c[6 * e + 1]] + nt[c[6 * e + 2]]) / 3, target = this.mu0[e] + E.rho[e] * v; E.mu[e] = (1 - a) * E.mu[e] + a * target; }
+    /* floor: away from the walls (beyond dFloor) the momentum equations get at least floorNu x nu of eddy
+       viscosity. The far field is irrotational (viscosity does nothing there) and the far wake already carries
+       tens to hundreds of nu of eddy viscosity; without a floor, Galerkin cross-wind wiggles at the thin wake's
+       edges on the coarse outer mesh make Newton diverge at Re ~ 10^6 */
+    applyMu(relax, bg) {
+      const s = this.s, m = this.m, E = s.E, c = m.conn, nt = this.nut(), a = relax == null ? 1 : relax, fl = this.floorNu * this.nu, dF = this.dFloor || 0;
+      for (let e = 0; e < m.nt; e++) if (E.fluid[e]) {
+        let v = (nt[c[6 * e]] + nt[c[6 * e + 1]] + nt[c[6 * e + 2]]) / 3;
+        if (fl > 0) { const d = (this.d[c[6 * e]] + this.d[c[6 * e + 1]] + this.d[c[6 * e + 2]]) / 3, w = Math.min(1, Math.max(0, d / dF - 1)); v = Math.max(v, w * fl); }
+        if (bg) v = Math.max(v, bg);
+        const target = this.mu0[e] + E.rho[e] * v; E.mu[e] = (1 - a) * E.mu[e] + a * target;
+      }
     }
   }
   FS.SAModel = SAModel;
