@@ -934,7 +934,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       let cfl = this.ptcCfl0 || 1, r = steadyRes(U); const r0 = r;
       let best = { U, r }, fails = 0;
       this.log(`  pseudo-time: steady residual ${r.toExponential(2)}`);
-      for (let step = 1; step <= 400; step++) {
+      this.ptcDone = false;
+      const maxSteps = this.ptcMaxSteps || 400;   // a segregated outer loop (RANS) may cap the steps per call and come back
+      for (let step = 1; step <= maxSteps; step++) {
         if (this.cancel) throw new Error("cancelled");
         setLoc(U, cfl);
         this.tr = { loc, U0: U };
@@ -958,13 +960,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         this.progress(lo + (1 - lo) * Math.min(0.95, Math.max(Math.log(cfl) / Math.log(1e6), Math.log(r0 / Math.max(r, 1e-300)) / Math.log(1e8), 0)));
         if (cfl > 1e4 || r < 1e-6 * r0 || ch < 1e-6) {
           const [ok2, Uf] = await this.newton(U, 1, tol, 15, hist);
-          if (ok2) return Uf;
+          if (ok2) { this.ptcDone = true; return Uf; }
           this.log("  final Newton did not converge: more pseudo-time steps");
           cfl = Math.min(cfl, 1e3);
         }
         await yieldNow();
       }
       // no steady state found: return the best state, flagged
+      if (this.ptcMaxSteps) return U;               // capped by the caller: hand back the latest state, the outer loop continues
       this.info.unsteady = true;
       this.info.warning = "No exact steady state: the flow appears to be unsteady (vortex shedding or a wandering jet). The result shown is the most nearly steady state found; run a transient analysis to see the time-dependent flow.";
       this.log("  WARNING: " + this.info.warning);

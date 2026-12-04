@@ -97,13 +97,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       s.log(`  RANS (Spalart–Allmaras): ${s.m.nv} turbulence unknowns, first cell ${(sk.mesh.layers[0].first / c).toExponential(2)} c; start with ν_t = ${(bg / sa.nu).toFixed(0)} ν${aNow !== aT ? ` at ${aNow}°` : ""}`);
       await s.solve(1e-6);
     }
-    const hist = A.ransHist = [], maxP = o.maxPasses || 24;
+    const hist = A.ransHist = [], maxP = o.maxPasses || 30;
     let calm = [];
     s.beginPhase("turbulence");
     for (let k = 0; k < maxP; k++) {
       if (s.cancel) throw new Error("cancelled");
       while (s.paused && !s.cancel) await new Promise((r) => setTimeout(r, 200));
-      if (!bg && aNow !== aT) {      // turn the free stream by at most 2 degrees per pass
+      if (!bg && aNow !== aT && (!hist.length || hist[hist.length - 1].ok)) {   // turn only from a converged flow;      // turn the free stream by at most 2 degrees per pass
         aNow = Math.abs(aT - aNow) <= 2 ? aT : aNow + 2 * Math.sign(aT - aNow);
         FS.airfoilSetAlphaLive(s, aNow); calm = [];
         s.log(`  angle of attack ${aNow}°`);
@@ -114,7 +114,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const h = []; let [ok, U] = await s.newton(s.U, 1, 1e-8, 8, h, null, { noStall: true, noExtend: true, rtol: 1e-3, strict: true });
       if (!ok) {                     // Newton's basin is small at Re ~ 10^6 once the background viscosity is gone: pseudo-time gets there
         s.log("  flow: Newton did not converge this pass, pseudo-transient continuation");
-        s.ptcCfl0 = 10; U = await s.ptc(s.U, h, 1e-6); ok = true;
+        s.ptcCfl0 = 10; s.ptcMaxSteps = 8; try { U = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; } ok = s.ptcDone;
       }
       s.U = U; s._R = null; s.cache = {};
       const L = FS.airfoilLoads(s), nut = sa.nut(); let mx = 0; for (const v of nut) mx = Math.max(mx, v);
@@ -123,7 +123,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       s.log(`  pass ${k + 1}: Cl ${L.Cl.toFixed(4)} Cd ${L.Cd.toFixed(5)}  max ν_t ${(mx / sa.nu).toFixed(0)} ν${bg ? `, background ${(bg / sa.nu).toFixed(0)} ν` : ""}${aNow !== aT ? ` (at ${aNow}°)` : ""}`);
       s.progress(Math.min(0.95, (k + 1) / 12));
       // converged: the last three passes (no background, final angle) agree within 1.5 % in Cl (or 0.003) and 3 % in Cd
-      if (!bg && aNow === aT) calm.push(L); else calm = [];
+      if (!bg && aNow === aT && ok) calm.push(L); else calm = [];
       if (calm.length > 3) calm.shift();
       if (calm.length === 3) {
         const sp = (f) => Math.max(...calm.map(f)) - Math.min(...calm.map(f));
