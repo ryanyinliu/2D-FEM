@@ -103,24 +103,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           let uq = 0, vq = 0, uy = 0, vx = 0;
           for (let j = 0; j < 6; j++) { const jj = (e * 6 + j) * NQ + q, Nj = FS.N2Q[q][j]; uq += Nj * ue[j]; vq += Nj * ve[j]; uy += m.dNy[jj] * ue[j]; vx += m.dNx[jj] * ve[j]; }
           const Om = Math.abs(vx - uy), nt = N[0] * Te[0] + N[1] * Te[1] + N[2] * Te[2], dq = Math.max(N[0] * de[0] + N[1] * de[1] + N[2] * de[2], 1e-12);
-          let P, D, dD, kd, dkd;          // production, destruction, its derivative; diffusivity and its derivative
+          let P, D, dD, dP, kd, dkd;      // production, destruction, their derivatives; diffusivity and its derivative
           if (nt >= 0) {
             const chi = nt / nu, c3v = chi * chi * chi, fv1 = c3v / (c3v + cv1 * cv1 * cv1), fv2 = 1 - chi / (1 + chi * fv1);
             const Sb = nt * fv2 / (kap * kap * dq * dq);
             const St = Sb >= -c2 * Om ? Om + Sb : Om + Om * (c2 * c2 * Om + c3 * Sb) / ((c3 - 2 * c2) * Om - Sb);
             const rr = St > 0 ? Math.min(nt / (St * kap * kap * dq * dq), 10) : 10, g = rr + cw2 * (Math.pow(rr, 6) - rr);
             const fw = g * Math.pow((1 + Math.pow(cw3, 6)) / (Math.pow(g, 6) + Math.pow(cw3, 6)), 1 / 6);
-            P = cb1 * St * nt; D = cw1 * fw * (nt / dq) * (nt / dq); dD = 2 * cw1 * fw * nt / (dq * dq); kd = (nu + nt) / sig; dkd = 1 / sig;
+            P = cb1 * St * nt; dP = cb1 * St; D = cw1 * fw * (nt / dq) * (nt / dq); dD = 2 * cw1 * fw * nt / (dq * dq); kd = (nu + nt) / sig; dkd = 1 / sig;
           } else {                        // negative branch: keeps nu~ < 0 (an undershoot) decaying, never growing
             const chi = nt / nu, c3v = chi * chi * chi, fn = (cn1 + c3v) / (cn1 - c3v);
-            P = cb1 * (1 - ct3) * Om * nt; D = -cw1 * (nt / dq) * (nt / dq); dD = -2 * cw1 * nt / (dq * dq); kd = (nu + nt * fn) / sig; dkd = 1 / sig;
+            P = cb1 * (1 - ct3) * Om * nt; dP = cb1 * (1 - ct3) * Om; D = -cw1 * (nt / dq) * (nt / dq); dD = -2 * cw1 * nt / (dq * dq); kd = (nu + nt * fn) / sig; dkd = 1 / sig;
           }
           for (let i = 0; i < 3; i++) {
             const conv = uq * Tx + vq * Ty, sup = tau * (uq * gx[i] + vq * gy[i]);
             re[i] += w * (N[i] * conv + kd * (gx[i] * Tx + gy[i] * Ty) - cb2 / sig * N[i] * G2 - N[i] * P + N[i] * D + sup * conv);
             if (jac) for (let j = 0; j < 3; j++) {
               const cj = uq * gx[j] + vq * gy[j];
-              ke[3 * i + j] += w * (N[i] * cj + kd * (gx[i] * gx[j] + gy[i] * gy[j]) + dkd * N[j] * (gx[i] * Tx + gy[i] * Ty) - 2 * cb2 / sig * N[i] * (Tx * gx[j] + Ty * gy[j]) + N[i] * N[j] * Math.max(dD, 0) + sup * cj);
+              ke[3 * i + j] += w * (N[i] * cj + kd * (gx[i] * gx[j] + gy[i] * gy[j]) + dkd * N[j] * (gx[i] * Tx + gy[i] * Ty) - 2 * cb2 / sig * N[i] * (Tx * gx[j] + Ty * gy[j]) + N[i] * N[j] * (dD - dP) + sup * cj);
             }
           }
         }
@@ -164,11 +164,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         for (let p = 0; p < Ax.length; p++) Ax[p] *= rsc[Ai[p]];
         const b = new Float64Array(nv); for (let i = 0; i < nv; i++) b[i] = -R[i] * rsc[i];
         const F = FS.luFactor(A, this.q, 0.01), dT = FS.luSolveRefined(A, F, b);
-        // limit the update: nu~ may at most double or fall to a fifth of itself (plus a floor) per step
-        let lim = 1;
-        for (let i = 0; i < nv; i++) { const t = this.nt[i], dd = dT[i], cap = 1.0 * Math.max(t, this.nu) ; if (Math.abs(dd) > cap) lim = Math.min(lim, cap / Math.abs(dd)); }
-        lim = Math.max(lim, 0.2);
-        for (let i = 0; i < nv; i++) { this.nt[i] += lim * dT[i]; if (this.nt[i] < -this.nu) this.nt[i] = -this.nu; }
+        // limit the update node by node: nu~ may at most double, or fall to (just below) zero, per step
+        for (let i = 0; i < nv; i++) { const t = this.nt[i], cap = Math.max(t, this.nu); let dd = dT[i]; if (dd > cap) dd = cap; if (t + dd < -0.1 * this.nu) dd = -0.1 * this.nu - t; this.nt[i] = t + dd; }
         const Rs = this.assemble(U, this.nt, false); for (const [n] of this.fix) Rs[n] = 0;
         rs = this.norm(Rs);
         if (this.r0 == null) this.r0 = Math.max(rs, 1e-300);
@@ -177,6 +174,23 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         this.rLast = rs; this.hist.push(rs);
       }
       return rs;
+    }
+    /* starting guess: turbulent flat-plate boundary layer along the walls (thickness 0.37 x Re_x^-0.2 from the
+       stagnation point, eddy viscosity kappa u_tau y in the inner part, 0.0168 U delta* outside) and a wake
+       of the trailing-edge thickness spreading downstream; free stream elsewhere. xs(x, y) -> [distance along
+       the stream from the leading edge, cross-stream offset from the trailing edge]; U, L: speed, chord */
+    guess(xs, U, L) {
+      const m = this.m, X = m.X, nu = this.nu, kap = 0.41;
+      for (let i = 0; i < m.nv; i++) {
+        if (this.isFix[i]) continue;
+        const [sx, sy] = xs(X[2 * i], X[2 * i + 1]), d = this.d[i];
+        const xb = Math.min(Math.max(sx, 0.02 * L), L), Rx = U * xb / nu, del = 0.37 * xb * Math.pow(Rx, -0.2), Cf = 0.0592 * Math.pow(Rx, -0.2), ut = U * Math.sqrt(Cf / 2);
+        const outer = 0.0168 * U * del / 8;           // Clauser: 0.0168 U delta*, delta* ~ delta / 8
+        let v = 0;
+        if (sx <= L) { if (d < 1.2 * del) v = Math.min(kap * ut * d, outer) * (d < del ? 1 : Math.max(0, 1 - (d - del) / (0.2 * del))); }
+        else { const w = del * (1 + 0.15 * (sx - L) / L) + 1e-12; if (Math.abs(sy) < 1.5 * w) v = outer * Math.max(0, 1 - Math.abs(sy) / (1.5 * w)) * Math.pow(1 + (sx - L) / L, 0.5); }
+        this.nt[i] = Math.max(this.nuInf, v);
+      }
     }
     /* eddy viscosity per vertex and the effective element viscosity mu + rho nu_t seen by the momentum equations */
     nut() { const nv = this.m.nv, o = new Float64Array(nv), nu = this.nu; for (let i = 0; i < nv; i++) { const t = Math.max(this.nt[i], 0), chi = t / nu, c3v = chi ** 3; o[i] = t * c3v / (c3v + cv1 ** 3); } return o; }

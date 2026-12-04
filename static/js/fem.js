@@ -558,6 +558,42 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (fluid && heat && bg && Tr) { re[iu + i] -= bg * gx * Tr * m.Fe[e * 6 + i]; re[iv + i] -= bg * gy * Tr * m.Fe[e * 6 + i]; }
         if (heat && Q) re[iT + i] -= Q * this.hScale() * m.Fe[e * 6 + i];
       }
+      /* streamline-upwind Petrov-Galerkin for momentum (turbulent cases, this.supgM): at a cell Reynolds number
+         of 10^4 and more the Galerkin solution wiggles away from the walls and Newton diverges. Adds
+         tau (u.grad N_i)(rho u.grad u + grad p) - zero where the (inviscid) momentum balance holds, so it
+         changes nothing in smooth potential flow - with tau = 1 / sqrt((2|u|/h_s)^2 + (12 nu/h_min^2)^2): h_s the
+         element length along the stream, h_min its smallest height (thin wall cells: diffusion wins, tau -> 0) */
+      if (fluid && this.supgM && s > 0) {
+        const X = m.X, v0 = c[6 * e], v1 = c[6 * e + 1], v2 = c[6 * e + 2];
+        const x0 = X[2 * v0], y0 = X[2 * v0 + 1], x1 = X[2 * v1], y1 = X[2 * v1 + 1], x2 = X[2 * v2], y2 = X[2 * v2 + 1], A2 = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        const gx = [(y1 - y2) / A2, (y2 - y0) / A2, (y0 - y1) / A2], gy = [(x2 - x1) / A2, (x0 - x2) / A2, (x1 - x0) / A2];
+        const px = gx[0] * pe[0] + gx[1] * pe[1] + gx[2] * pe[2], py = gy[0] * pe[0] + gy[1] * pe[1] + gy[2] * pe[2];
+        const ub = s * (ue[3] + ue[4] + ue[5]) / 3, vb = s * (ve[3] + ve[4] + ve[5]) / 3, um = Math.hypot(ub, vb);
+        const sg = Math.abs(ub * gx[0] + vb * gy[0]) + Math.abs(ub * gx[1] + vb * gy[1]) + Math.abs(ub * gx[2] + vb * gy[2]);
+        let gm = 0; for (let k = 0; k < 3; k++) gm = Math.max(gm, Math.hypot(gx[k], gy[k]));
+        const hs = um > 0 ? 2 * um / Math.max(sg, 1e-300) : 1 / gm, hm = 1 / gm, nu = mu / rho;
+        const tau = 1 / Math.sqrt((2 * um / hs) ** 2 + (12 * nu / (hm * hm)) ** 2 + 1e-300);
+        if (um > 0) for (let q = 0; q < NQ; q++) {
+          const w = m.wdet[e * NQ + q] * tau;
+          let uq = 0, vq = 0, ux = 0, uy = 0, vx = 0, vy = 0; const dx = new Float64Array(6), dy = new Float64Array(6);
+          for (let j = 0; j < 6; j++) { const jj = (e * 6 + j) * NQ + q, Nj = N2[q][j]; dx[j] = m.dNx[jj]; dy[j] = m.dNy[jj]; uq += Nj * ue[j]; vq += Nj * ve[j]; ux += dx[j] * ue[j]; uy += dy[j] * ue[j]; vx += dx[j] * ve[j]; vy += dy[j] * ve[j]; }
+          uq *= s; vq *= s;
+          const ru = rho * (uq * ux + vq * uy) + px, rv = rho * (uq * vx + vq * vy) + py;
+          for (let i = 0; i < 6; i++) {
+            const ai = uq * dx[i] + vq * dy[i];
+            re[iu + i] += w * ai * ru; re[iv + i] += w * ai * rv;
+            if (jac) {
+              for (let j = 0; j < 6; j++) {
+                const Nj = s * N2[q][j], aj = uq * dx[j] + vq * dy[j];
+                // d/du_j: advecting velocity in the residual and in the test function
+                put(iu + i, iu + j, w * (ai * rho * (aj + Nj * ux) + Nj * dx[i] * ru)); put(iu + i, iv + j, w * (ai * rho * Nj * uy + Nj * dy[i] * ru));
+                put(iv + i, iu + j, w * (ai * rho * Nj * vx + Nj * dx[i] * rv)); put(iv + i, iv + j, w * (ai * rho * (aj + Nj * vy) + Nj * dy[i] * rv));
+              }
+              for (let k = 0; k < 3; k++) { put(iu + i, ip + k, w * ai * gx[k]); put(iv + i, ip + k, w * ai * gy[k]); }
+            }
+          }
+        }
+      }
       const tr = this.tr;             // transient: BDF inertia  M (a0 x - H), H from earlier time levels
       if (tr) for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
         const mm = M[o36 + i * 6 + j], n = c[6 * e + j];
