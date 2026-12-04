@@ -25,37 +25,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const W = new Set(wallTags), segs = [];
     for (let b = 0; b < m.nb; b++) if (W.has(m.bTag[b])) segs.push(m.bNodes[3 * b], m.bNodes[3 * b + 2]);
     const X = m.X, ns = segs.length / 2;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (let k = 0; k < segs.length; k++) { const n = segs[k]; x0 = Math.min(x0, X[2 * n]); x1 = Math.max(x1, X[2 * n]); y0 = Math.min(y0, X[2 * n + 1]); y1 = Math.max(y1, X[2 * n + 1]); }
-    // bucket the wall edges; search rings of buckets outward until the ring is farther than the best distance
-    const cell = Math.max(x1 - x0, y1 - y0, 1e-12) / 64, key = (i, j) => i * 100003 + j, G = new Map();
-    for (let k = 0; k < ns; k++) {
-      const a = segs[2 * k], b = segs[2 * k + 1];
-      const i0 = Math.floor((Math.min(X[2 * a], X[2 * b]) - x0) / cell), i1 = Math.floor((Math.max(X[2 * a], X[2 * b]) - x0) / cell);
-      const j0 = Math.floor((Math.min(X[2 * a + 1], X[2 * b + 1]) - y0) / cell), j1 = Math.floor((Math.max(X[2 * a + 1], X[2 * b + 1]) - y0) / cell);
-      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const kk = key(i, j); if (!G.has(kk)) G.set(kk, []); G.get(kk).push(k); }
-    }
     const segD = (k, x, y) => {
       const a = segs[2 * k], b = segs[2 * k + 1], ax = X[2 * a], ay = X[2 * a + 1], dx = X[2 * b] - ax, dy = X[2 * b + 1] - ay, L2 = dx * dx + dy * dy;
       let t = L2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
       return Math.hypot(ax + t * dx - x, ay + t * dy - y);
     };
+    // walls have a few hundred edges: a direct search over all of them is fast enough (n2 x ns)
     const d = new Float64Array(m.n2);
-    for (let n = 0; n < m.n2; n++) {
-      const x = X[2 * n], y = X[2 * n + 1], ci = Math.floor((x - x0) / cell), cj = Math.floor((y - y0) / cell);
-      // distance to the wall box gives the first ring worth searching
-      const dbx = Math.max(x0 - x, 0, x - x1), dby = Math.max(y0 - y, 0, y - y1), r0 = Math.max(0, Math.floor(Math.hypot(dbx, dby) / cell) - 1);
-      let best = Infinity;
-      for (let R = r0; R < 100000; R++) {
-        if ((R - 1) * cell > best) break;
-        for (let i = ci - R; i <= ci + R; i++) for (let j = cj - R; j <= cj + R; j++) {
-          if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== R) continue;
-          const L = G.get(key(i, j)); if (L) for (const k of L) { const v = segD(k, x, y); if (v < best) best = v; }
-        }
-        if (R > 200 && best < Infinity) break;
-      }
-      d[n] = best;
-    }
+    for (let n = 0; n < m.n2; n++) { const x = X[2 * n], y = X[2 * n + 1]; let best = Infinity; for (let k = 0; k < ns; k++) { const v = segD(k, x, y); if (v < best) best = v; } d[n] = best; }
     return d;
   };
 
