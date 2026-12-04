@@ -153,8 +153,9 @@
   }
   const landscape = () => window.matchMedia("(orientation: landscape) and (max-height: 560px)").matches;
   function fit() {
-    const [lo, hi] = st.sk.entities.length ? st.sk.bbox() : [[0, 0], [1, 1]];
+    let [lo, hi] = st.sk.entities.length ? st.sk.bbox() : [[0, 0], [1, 1]];
     const res = st.tab === "results" && st.solver;
+    if (res && st.sk.airfoil) { const c = st.sk.airfoil.chord; lo = [-0.4 * c, -0.7 * c]; hi = [1.6 * c, 0.7 * c]; }   // results: frame the section, not the 30-chord far field
     if (landscape()) {                               // colour bar is a vertical strip on the left
       const left = res ? 74 : 0, W = V.W;
       V.W = W - left; V.fit(lo, hi, 0.05, 40, st.tab === "sketch" ? 56 : 10); V.W = W;
@@ -253,7 +254,7 @@
     openSheet(`<h2>Airfoil · NACA ${A.code}</h2><div class="sub">Chord ${n(A.chord)} m, free stream ${n(A.U, 3)} m/s, Re = ${n(A.Re, 3)}, far field 10 chords upstream / above / below and 20 downstream. The angle of attack turns the free stream, so one mesh serves the sweep.${A.Re > 5000 ? " <b>Above Re ≈ 5000 real airfoil flow is unsteady and then turbulent: this laminar steady solver is not valid there.</b>" : ""}</div>
       <div class="row"><label>NACA <input id="afC" value="${A.code}" maxlength="4" style="width:5em"></label><label>Re <input id="afR" value="${A.Re}" style="width:7em"></label><label>α (°) <input id="afA" value="${A.alpha}" style="width:4em"></label></div>
       <div class="btnrow"><button class="btn" id="afNew">Rebuild &amp; solve</button><button class="btn" id="afSw">Sweep 0–10°</button></div>
-      ${L ? `<h3>At α = ${n(A.alpha, 3)}°</h3><table class="kv">
+      ${L ? `<h3>At <span style="text-transform:none">α</span> = ${n(A.alpha, 3)}°</h3><table class="kv">
         <tr><td>Lift coefficient C<sub>l</sub></td><td><b>${n(L.Cl)}</b></td></tr>
         <tr><td>Drag coefficient C<sub>d</sub></td><td><b>${n(L.Cd)}</b> = pressure ${n(L.Cdp)} + friction ${n(L.Cdf)} (${n(100 * L.Cdf / L.Cd, 3)} % friction)</td></tr>
         <tr><td>Lift / drag</td><td>${n(L.LD)}</td></tr>

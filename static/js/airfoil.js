@@ -39,7 +39,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const [b, r, t, l] = FS.rectangle(sk, -o.up * c, -o.side * c, (1 + o.down) * c, o.side * c);
     for (const e of [b, t, l]) { e.bc.flow = "moving"; e.bc.flowVal = [0, 0, 0]; }            // free stream (set below)
     r.bc.flow = "pressure"; r.bc.flowVal = [0];
-    Object.assign(sk.physics, { solveFlow: true, solveHeat: false, g: 0, gdir: [0, -1], h: 1.2 * c, Tref: 293.15, showField: "p", display: { overlay: "lines" } });
+    Object.assign(sk.physics, { solveFlow: true, solveHeat: false, g: 0, gdir: [0, -1], h: 1.2 * c, Tref: 293.15, showField: "p", display: { overlay: "lines", range: { p: { mode: "view" }, speed: { mode: "view" } } } });
     sk.mesh = Object.assign(sk.mesh || {}, { growth: 0.3, zones: [
       { type: "rect", a: [-0.3 * c, -0.3 * c], b: [1.6 * c, 0.3 * c], h: 0.04 * c / f, blend: 0.25 },          // around the section
       { type: "rect", a: [0.9 * c, -0.4 * c], b: [4 * c, 0.4 * c], h: 0.1 * c / f, blend: 0.25 }] });          // near wake
