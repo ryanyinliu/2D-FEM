@@ -572,7 +572,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const sg = Math.abs(ub * gx[0] + vb * gy[0]) + Math.abs(ub * gx[1] + vb * gy[1]) + Math.abs(ub * gx[2] + vb * gy[2]);
         let gm = 0; for (let k = 0; k < 3; k++) gm = Math.max(gm, Math.hypot(gx[k], gy[k]));
         const hs = um > 0 ? 2 * um / Math.max(sg, 1e-300) : 1 / gm, hm = 1 / gm, nu = mu / rho;
-        const tau = 1 / Math.sqrt((2 * um / hs) ** 2 + (12 * nu / (hm * hm)) ** 2 + 1e-300);
+        const hx = Math.max(Math.hypot(x1 - x0, y1 - y0), Math.hypot(x2 - x1, y2 - y1), Math.hypot(x0 - x2, y0 - y2));
+        const tau = hx > (this.supgMaxAspect || Infinity) * hm ? 0 : 1 / Math.sqrt((2 * um / hs) ** 2 + (12 * nu / (hm * hm)) ** 2 + 1e-300);   // (optionally off in stretched boundary-layer cells)
         if (um > 0) for (let q = 0; q < NQ; q++) {
           const w = m.wdet[e * NQ + q] * tau;
           let uq = 0, vq = 0, ux = 0, uy = 0, vx = 0, vy = 0; const dx = new Float64Array(6), dy = new Float64Array(6);
@@ -767,6 +768,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         }
         const b = new Float64Array(R.length); for (let i = 0; i < R.length; i++) b[i] = -R[i] * this.rs[i];
         const tS = Date.now(), dU = FS.luSolveRefined(this.A, F, b); this.tSolve = (Date.now() - tS) / 1000;
+        if (this.debugLin) { const r = FS.spmv(this.A, dU); let a = 0, c = 0; for (let i = 0; i < r.length; i++) { a += (r[i] - b[i]) ** 2; c += b[i] * b[i]; } this.log(`    linear solve: relative residual ${Math.sqrt(a / Math.max(c, 1e-300)).toExponential(2)}`); }
         for (let i = 0; i < dU.length; i++) dU[i] *= this.cs[i];
         { let d0 = 0, u0 = 1; for (let i = 0; i < dU.length; i++) { d0 = Math.max(d0, Math.abs(dU[i])); u0 = Math.max(u0, Math.abs(U[i])); }
           if (d0 / u0 < 0.1 * tol) { const Uc = U.slice(); for (let i = 0; i < Uc.length; i++) Uc[i] += dU[i]; hist.push(rn); return [true, Uc]; } }     // correction negligible: converged (no refactorisation at round-off)
@@ -929,7 +931,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         }
       };
       const pc = this.pctx; this.pctx = null; const lo = pc ? pc.lo : 0;
-      let cfl = 1, r = steadyRes(U); const r0 = r;
+      let cfl = this.ptcCfl0 || 1, r = steadyRes(U); const r0 = r;
       let best = { U, r }, fails = 0;
       this.log(`  pseudo-time: steady residual ${r.toExponential(2)}`);
       for (let step = 1; step <= 400; step++) {

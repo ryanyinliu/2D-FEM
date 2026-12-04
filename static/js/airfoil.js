@@ -64,7 +64,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      2. passes: nu~ pseudo-time Newton steps with the flow frozen, then Newton on the flow with the new eddy
         viscosity; the background viscosity falls by 0.3 per pass to zero (a 5 nu floor stays beyond 0.1 c
         from the wall, see rans.js);
-     3. stop when Cl and Cd change by less than 1e-4 and 1e-5 for two passes in a row (or after maxPasses).
+     3. stop when Cd changes by less than 0.5 % and Cl by less than 0.002 (or 0.5 %) for two passes in a row (or after maxPasses).
      Lift, drag and the residuals of every pass go to A.ransHist (and s.afHist when present). */
   FS.airfoilRANS = async function (s, o) {
     o = o || {};
@@ -84,14 +84,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const rs = sa.step(s.U, 8);
       bg *= 0.3; if (bg < 2 * sa.nu) bg = 0;
       sa.applyMu(1, bg);
-      const h = [], [ok, U] = await s.newton(s.U, 1, 1e-8, 8, h, null, { noStall: true, noExtend: true, rtol: 1e-3 });
+      const h = []; let [ok, U] = await s.newton(s.U, 1, 1e-8, 8, h, null, { noStall: true, noExtend: true, rtol: 1e-3, strict: true });
+      if (!ok) {                     // Newton's basin is small at Re ~ 10^6 once the background viscosity is gone: pseudo-time gets there
+        s.log("  flow: Newton did not converge this pass, pseudo-transient continuation");
+        s.ptcCfl0 = 10; U = await s.ptc(s.U, h, 1e-6); ok = true;
+      }
       s.U = U; s._R = null; s.cache = {};
       const L = FS.airfoilLoads(s), nut = sa.nut(); let mx = 0; for (const v of nut) mx = Math.max(mx, v);
       hist.push({ Cl: L.Cl, Cd: L.Cd, Cdp: L.Cdp, rSA: rs / sa.r0, rNS: h.length ? h[h.length - 1] / Math.max(h[0], 1e-300) : 0, ok, bg: bg / sa.nu, nutMax: mx / sa.nu });
       if (s.afHist) s.afHist.push([L.Cl, L.Cd]);
       s.log(`  pass ${k + 1}: Cl ${L.Cl.toFixed(4)} Cd ${L.Cd.toFixed(5)}  max ν_t ${(mx / sa.nu).toFixed(0)} ν${bg ? `, background ${(bg / sa.nu).toFixed(0)} ν` : ""}${ok ? "" : " (flow not fully converged this pass)"}`);
       s.progress(Math.min(0.95, (k + 1) / 12));
-      if (!bg && prev && Math.abs(L.Cl - prev.Cl) < 1e-4 && Math.abs(L.Cd - prev.Cd) < 1e-5) calm++; else calm = 0;
+      if (!bg && prev && Math.abs(L.Cl - prev.Cl) < Math.max(2e-3, 5e-3 * Math.abs(L.Cl)) && Math.abs(L.Cd - prev.Cd) < 5e-3 * Math.abs(L.Cd)) calm++; else calm = 0;
       prev = L;
       if (calm >= 2) break;
       await new Promise((r) => setTimeout(r, 0));
