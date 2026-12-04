@@ -176,7 +176,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return { loops, errors, bad };
     }
-    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, rel: this.rel || [], labels: this.labels || [], entities: this.entities.map((e) => e.construction ? Object.assign(e.toJSON(), { construction: true }) : e.toJSON()) }; }
+    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, rel: this.rel || [], labels: this.labels || [], airfoil: this.airfoil || undefined, entities: this.entities.map((e) => e.construction ? Object.assign(e.toJSON(), { construction: true }) : e.toJSON()) }; }
     static fromJSON(d) {
       const s = new Sketch();
       Object.assign(s.physics, d.physics || {});
@@ -184,7 +184,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       s.regions = (d.regions || []).map((r) => ({ seed: r.seed.slice(), mat: Object.assign({}, r.mat), q: +r.q || 0 }));
       s.ifaces = Object.assign({}, d.ifaces || {});
       s.regionDefaults = d.regionDefaults ? JSON.parse(JSON.stringify(d.regionDefaults)) : null;
-      s.labels = Array.isArray(d.labels) ? JSON.parse(JSON.stringify(d.labels)) : [];      // the user's labels on result plots
+      s.labels = Array.isArray(d.labels) ? JSON.parse(JSON.stringify(d.labels)) : [];
+      if (d.airfoil) s.airfoil = JSON.parse(JSON.stringify(d.airfoil));      // an airfoil analysis model (airfoil.js)      // the user's labels on result plots
       s.units = d.units ? Object.assign({}, d.units) : null;
       s.rel = (d.rel || []).map((r) => JSON.parse(JSON.stringify(r)));
       for (const ed of d.entities || []) { const e = s.add(FS.entityFromJSON(ed)); if (ed.construction) e.construction = true; }

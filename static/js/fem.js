@@ -766,6 +766,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         for (let i = 0; i < U.length; i++) { dmax = Math.max(dmax, Math.abs(dU[i])); umax = Math.max(umax, Math.abs(Un[i])); }
         const ratio = rnn / Math.max(rn, 1e-300);
         U = Un; R = Rn; rn = rnn; ru = rnu;
+        if (this.onIter) try { this.onIter(U, s, rn / r0); } catch (e) { /* a monitor must never stop the solve */ }     // per-iteration monitors (e.g. lift and drag history)
         rh.push(Math.min(rn / r0, ru / ru0));
         if (rh.length >= 8 && rh[rh.length - 1] > 0.7 * rh[rh.length - 8] && !opt.noStall) { this.log("    stalled (slow progress)"); return [false, U, rn, r0]; }    // creeping: let the caller change strategy
         refactor = fresh ? ratio > 0.3 || alpha < 1 : ratio > 0.25;      // a stale Jacobian is kept only while it contracts fast

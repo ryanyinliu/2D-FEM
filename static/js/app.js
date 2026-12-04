@@ -222,6 +222,75 @@
     }
     return o;
   }
+  /* airfoil analysis (airfoil.js): section, Reynolds number and angle of attack; lift, drag (pressure and friction),
+     pitching moment about c/4, Cp on both surfaces, Cl and Cd at every iteration, and an angle-of-attack sweep with
+     the lift curve and the drag polar */
+  function xyPlot(cv, series, o) {
+    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 320, H = cv.clientHeight || 200; cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const S of series) for (const [x, y] of S.pts) if (isFinite(x) && isFinite(y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    if (!isFinite(x0)) return; if (o.y0 != null) y0 = Math.min(y0, o.y0); if (!(x1 > x0)) x1 = x0 + 1; if (!(y1 > y0)) { y1 = y0 + 1e-3 + Math.abs(y0) * 0.1; y0 -= 1e-3; }
+    const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+    const ml = 50, mr = 10, mt = 10, mb = 30, X = (x) => ml + (x - x0) / (x1 - x0) * (W - ml - mr), Y = (y) => o.invert ? mt + (y - y0) / (y1 - y0) * (H - mt - mb) : H - mb - (y - y0) / (y1 - y0) * (H - mt - mb);
+    g.strokeStyle = "#e3e8ee"; g.fillStyle = "#5d6b7a"; g.font = "11px system-ui"; g.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) { const v = y0 + (y1 - y0) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(+v.toPrecision(3) + "", 2, y + 4); }
+    for (let k = 0; k <= 4; k++) { const v = x0 + (x1 - x0) * k / 4; g.fillText(+v.toPrecision(3) + "", X(v) - 8, H - mb + 13); }
+    g.fillText(o.xl || "", W / 2 - 20, H - 3); g.save(); g.translate(10, mt + 2); g.restore();
+    let lx = ml + 6;
+    for (const S of series) {
+      g.strokeStyle = S.col; g.fillStyle = S.col; g.lineWidth = 2; g.beginPath(); let pen = false;
+      for (const [x, y] of S.pts) { if (!isFinite(y)) { pen = false; continue; } if (pen) g.lineTo(X(x), Y(y)); else { g.moveTo(X(x), Y(y)); pen = true; } }
+      g.stroke(); if (S.dots) for (const [x, y] of S.pts) { g.beginPath(); g.arc(X(x), Y(y), 3, 0, 7); g.fill(); }
+      if (S.label) { g.font = "600 11px system-ui"; g.fillText(S.label, lx, mt + 12); lx += g.measureText(S.label).width + 14; g.font = "11px system-ui"; }
+    }
+  }
+  function airfoilSheet() {
+    const A = st.sk.airfoil; if (!A) return toast("Load the airfoil example first", true);
+    const s = st.solver && st.solver.sk === st.sk && st.solver.flow ? st.solver : null;
+    let L = null, cp = null; try { if (s) { L = FS.airfoilLoads(s); cp = FS.airfoilCp(s); } } catch (e) { L = null; }
+    const n = (x, d) => isFinite(x) ? (+x.toPrecision(d || 4)).toString() : "–", sw = A.sweep || [];
+    openSheet(`<h2>Airfoil · NACA ${A.code}</h2><div class="sub">Chord ${n(A.chord)} m, free stream ${n(A.U, 3)} m/s, Re = ${n(A.Re, 3)}, far field 10 chords upstream / above / below and 20 downstream. The angle of attack turns the free stream, so one mesh serves the sweep.${A.Re > 5000 ? " <b>Above Re ≈ 5000 real airfoil flow is unsteady and then turbulent: this laminar steady solver is not valid there.</b>" : ""}</div>
+      <div class="row"><label>NACA <input id="afC" value="${A.code}" maxlength="4" style="width:5em"></label><label>Re <input id="afR" value="${A.Re}" style="width:7em"></label><label>α (°) <input id="afA" value="${A.alpha}" style="width:4em"></label></div>
+      <div class="btnrow"><button class="btn" id="afNew">Rebuild &amp; solve</button><button class="btn" id="afSw">Sweep 0–10°</button></div>
+      ${L ? `<h3>At α = ${n(A.alpha, 3)}°</h3><table class="kv">
+        <tr><td>Lift coefficient C<sub>l</sub></td><td><b>${n(L.Cl)}</b></td></tr>
+        <tr><td>Drag coefficient C<sub>d</sub></td><td><b>${n(L.Cd)}</b> = pressure ${n(L.Cdp)} + friction ${n(L.Cdf)} (${n(100 * L.Cdf / L.Cd, 3)} % friction)</td></tr>
+        <tr><td>Lift / drag</td><td>${n(L.LD)}</td></tr>
+        <tr><td>Pitching moment C<sub>m,c/4</sub> (nose-up +)</td><td>${n(L.Cm)}</td></tr>
+        <tr><td>Lift, drag per metre of span</td><td>${n(L.L)} N/m, ${n(L.D)} N/m</td></tr></table>
+        <h3>Pressure coefficient (−C<sub>p</sub> up)</h3><canvas id="afCp" style="width:100%;height:220px;border-radius:10px"></canvas>
+        ${s.afHist && s.afHist.length ? '<h3>Convergence: C<sub>l</sub> and C<sub>d</sub> per Newton iteration</h3><canvas id="afIt" style="width:100%;height:170px;border-radius:10px"></canvas>' : ""}` : '<div class="sub">Solve to see lift, drag and the pressure distribution.</div>'}
+      ${sw.length ? `<h3>Sweep</h3><table class="kv"><tr><td>α</td><td>C<sub>l</sub> · C<sub>d</sub> (pressure + friction) · L/D · C<sub>m</sub></td></tr>${sw.map((r) => `<tr><td>${r.alpha}°</td><td>${n(r.Cl)} · ${n(r.Cd)} (${n(r.Cdp, 3)} + ${n(r.Cdf, 3)}) · ${n(r.LD, 3)} · ${n(r.Cm, 3)}</td></tr>`).join("")}</table>
+        <h3>Lift curve C<sub>l</sub>(α)</h3><canvas id="afLc" style="width:100%;height:190px;border-radius:10px"></canvas>
+        <h3>Drag polar C<sub>l</sub>(C<sub>d</sub>)</h3><canvas id="afPo" style="width:100%;height:190px;border-radius:10px"></canvas>` : ""}
+      <div class="btnrow"><button class="btn primary" id="afOk">Close</button></div>`, (root) => {
+      root.querySelector("#afOk").onclick = closeSheet;
+      if (L) {
+        xyPlot(root.querySelector("#afCp"), [{ pts: cp.up.map(([x, c]) => [x, c]), col: "#1e88e5", label: "upper" }, { pts: cp.lo.map(([x, c]) => [x, c]), col: "#e53935", label: "lower" }], { xl: "x / c", invert: true });
+        const it = root.querySelector("#afIt"); if (it) xyPlot(it, [{ pts: s.afHist.map((h, k) => [k, h[0]]), col: "#1e88e5", label: "Cl", dots: true }, { pts: s.afHist.map((h, k) => [k, h[1]]), col: "#e53935", label: "Cd", dots: true }], { xl: "iteration" });
+      }
+      if (sw.length) {
+        xyPlot(root.querySelector("#afLc"), [{ pts: sw.map((r) => [r.alpha, r.Cl]), col: "#1e88e5", dots: true, label: "Cl" }, { pts: sw.map((r) => [r.alpha, 2 * Math.PI * r.alpha * Math.PI / 180]), col: "#b0bec5", label: "thin airfoil 2πα" }], { xl: "α (°)" });
+        xyPlot(root.querySelector("#afPo"), [{ pts: sw.map((r) => [r.Cd, r.Cl]), col: "#43a047", dots: true, label: "Cl vs Cd" }], { xl: "Cd" });
+      }
+      const rd = () => ({ code: (root.querySelector("#afC").value || "0012").replace(/\D/g, "").padStart(4, "0").slice(0, 4), Re: num(root.querySelector("#afR").value), alpha: num(root.querySelector("#afA").value) || 0 });
+      root.querySelector("#afNew").onclick = async () => {
+        const o = rd(); if (!(o.Re > 0)) return toast("Re must be positive", true);
+        closeSheet(); loadSketch(FS.airfoilCase(Object.assign({}, A, o))); await doSolve(true); airfoilSheet();
+      };
+      root.querySelector("#afSw").onclick = async () => {
+        closeSheet(); if (!st.mesh && !(await doMesh(false))) return;
+        const rows = [], keep = A.alpha;
+        for (const a of [0, 2, 4, 6, 8, 10]) {
+          busy(true, `Sweep: α = ${a}° (${rows.length + 1} of 6)…`); await sleep(30);
+          try { FS.airfoilSetAlpha(st.sk, a); const sv = new FS.Solver(st.mesh, st.sk, blog); current = sv; await sv.solve(); const r = FS.airfoilLoads(sv); rows.push(Object.assign({ alpha: a }, r)); if (a === keep) { st.solver = sv; } }
+          catch (e) { busy(false); toast("Sweep stopped at α = " + a + "°: " + e.message, true, 6000); break; }
+        }
+        busy(false); FS.airfoilSetAlpha(st.sk, keep); A.sweep = rows; st.raster = null; st.rasterFull = null; st.lines = null; render(); airfoilSheet();
+      };
+    });
+  }
   /* motor results: constants, losses and the efficiency map */
   function motorSheet() {
     const s = st.solver; if (!s || !s.magnetic) return toast("Solve a motor first", true);
@@ -614,7 +683,7 @@
         h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", diss: "energy loss", T: "temp.", mach: "Mach", rho: "density", schlieren: "schlieren", pt: "total p", vm: "von Mises", disp: "displacement", ux: "x-disp.", uy: "y-disp.", sxx: "x-stress", syy: "y-stress", sxy: "shear", s1: "max princ.", s2: "min princ.", stt: "hoop", sf: "safety factor", bmag: "flux density", bx: "Bx", by: "By", az: "flux lines A", jz: "current dens." }[f]}</span></button>`;
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") + btn("edgeplot", "lines", "Edge plot", !!st.edgePick) +
-        (s && s.magnetic ? btn("motor", "phys", "Motor") : "") + (s && !s.structural && !s.magnetic ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("vibrant", "neonflow", "Vibrant") + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
+        (s && s.magnetic ? btn("motor", "phys", "Motor") : "") + (st.sk.airfoil ? btn("airfoil", "sum", "Airfoil") : "") + (s && !s.structural && !s.magnetic ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("vibrant", "neonflow", "Vibrant") + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
       if (s && s.history && s.heat) h += btn("thist", "lines", "T vs time");
       if (s && s.nframes > 1) h += '<div class="sep"></div>' + btn("fprev", "prev", "Back") + btn("fplay", st.playing ? "pause" : "play", st.playing ? "Pause" : "Play", st.playing) + btn("fnext", "next", "Step");
     }
@@ -651,7 +720,7 @@
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, selmenu: selectionSheet, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, labels: labelsSheet, check: () => runChecks(true), motor: () => motorSheet(), sweep: () => sweepSheet(), vibrant: () => vibrantSheet(), edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
+      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, labels: labelsSheet, check: () => runChecks(true), motor: () => motorSheet(), airfoil: () => airfoilSheet(), sweep: () => sweepSheet(), vibrant: () => vibrantSheet(), edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
       mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
       mpdone() { finishPoly(); }, mfine: finenessSheet, marcs: radiiSheet, mcorners: cornersSheet, mquality: qualitySheet,
       msize() { st.showSize = !st.showSize; buildToolbar(); render(); },
@@ -3483,6 +3552,7 @@
       $("btnPause").classList.remove("hidden"); $("btnPause").textContent = "Pause";
       $("btnStopKeep").classList.toggle("hidden", !(trn && trn.on && s.transient));
       s.onProgress = onSolveProgress; await solveStarted();
+      if (st.sk.airfoil && !comp && !strc && !magn) { const hist = s.afHist = []; s.onIter = (U) => { const L = FS.airfoilLoads(s, U); hist.push([L.Cl, L.Cd]); }; }   // lift and drag at every iteration
       if (trn && trn.on && s.transient && !strc && !magn) await s.transient(); else await s.solve();
       solveEnded(true, `Finished in ${fU(s.info.time, "cputime", 3)}`);
       st.solver = s; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics();
@@ -3497,6 +3567,7 @@
       else if (s.structural) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · peak von Mises ${fU(d.vmMax, "stress", 3)} · max displacement ${fU(d.dispMax, "length", 3)} · safety factor ${fmtN(d.sfMin)}`;
       else if (s.compressible) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · ${s.info.steps ? s.info.steps + " time steps" : s.info.iterations + " iterations" + (s.info.converged ? " ✓" : " (not fully converged)")} · peak Mach ${d.Mmax.toFixed(2)} · mass ${Math.abs(d.massRel) < 5e-3 ? "✓" : "⚠"}`;
       else if (s.heat) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
+      if (st.sk.airfoil && s.flow && !s.compressible) { try { const L = FS.airfoilLoads(s); msg += ` · Cl ${L.Cl.toFixed(3)} · Cd ${L.Cd.toFixed(4)}`; } catch (e) { /* no loads */ } }
       if (s.flow && !s.compressible && !s.structural && !s.magnetic) msg += ` · mass ${Math.abs(d.netOutflow) <= 1e-8 * Math.max(1e-12, d.inflow) + 1e-14 ? "✓" : "⚠"}`;
       toast(msg, false, 3500);
       if (s.warnings && s.warnings.length) setTimeout(() => toast(s.warnings[0], true, 5000), 3600);
@@ -3542,6 +3613,6 @@
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { airfoilSheet, timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 

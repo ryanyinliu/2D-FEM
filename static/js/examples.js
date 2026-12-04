@@ -394,5 +394,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       about: "Air in a 30 mm tall enclosure heated by a 45 °C wall; the rounded end loses heat to 20 °C surroundings (h = 10 W/(m²·K)).",
       make() { return FS.toSI(bench("Rounded"), { L: 0.05, fluid: "air", T0: 20 + C, dT: 25, conv: [10, 20 + C], transient: { mode: "coupled", dt: 0.25, tEnd: 40, every: 4 } }); }
     },
+    {
+      name: "Airfoil analysis (NACA, angle-of-attack sweep)",
+      about: "NACA 0012, chord 1 m in air at Re = 1000, α = 4°, far field 10 chords upstream and 20 downstream. Results → Airfoil: lift, drag (pressure + friction), pitching moment about c/4, Cp on both surfaces, convergence, and a 0–10° sweep with the lift curve and drag polar. Change the section (any NACA 4-digit), Re and α there.",
+      make() { return FS.airfoilCase({ code: "0012", Re: 1000, alpha: 4 }); }
+    },
   ];
 })(FS);
