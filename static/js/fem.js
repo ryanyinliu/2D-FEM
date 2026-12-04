@@ -776,11 +776,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           for (let i = 0; i < U.length; i++) Un[i] = U[i] + alpha * dU[i];
           const tA = Date.now(); Rn = this.applyDir(this.assemble(Un, s, false), Un); rnn = wn(Rn); this.tAsm = (Date.now() - tA) / 1000;
           rnu = this.norm(Rn);
-          if (rnn < (1 - 1e-4 * alpha) * rn || rnu < (1 - 1e-4 * alpha) * ru || rn < 1e-12) break;     // descent in the scaled or the raw residual
+          if (rnn < (1 - 1e-4 * alpha) * rn || (!opt.strict && rnu < (1 - 1e-4 * alpha) * ru) || rn < 1e-12) break;     // (strict: the scaled residual must fall)     // descent in the scaled or the raw residual
           alpha *= 0.5;
           if (!fresh && ls >= 1) break;   // stale Jacobian: refactor instead of backtracking further
         }
-        const desc = rnn < rn || rnu < ru;
+        const desc = rnn < rn || (!opt.strict && rnu < ru);
         if (!fresh && !desc) { refactor = true; this.log("    (refreshing Jacobian)"); continue; }
         if (pic > 0) {            // Picard step: full step unless the residual grows a lot (it is not a descent method)
           if (!(rnn < 3 * rn)) { this.log("    Picard step failed"); return [false, U, rn, r0]; }
