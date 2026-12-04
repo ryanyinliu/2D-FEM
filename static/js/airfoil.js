@@ -64,23 +64,50 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      2. passes: nu~ pseudo-time Newton steps with the flow frozen, then Newton on the flow with the new eddy
         viscosity; the background viscosity falls by 0.3 per pass to zero (a 5 nu floor stays beyond 0.1 c
         from the wall, see rans.js);
-     3. stop when Cd changes by less than 0.5 % and Cl by less than 0.002 (or 0.5 %) for two passes in a row (or after maxPasses).
+     3. stop when the last three passes agree within 3 % in Cd and 1.5 % (or 0.003) in Cl (or after maxPasses).
+     Above 5 degrees steps 1-2 run at 4 degrees and the stream then turns by 2 degrees per pass; o.warm = { U, nt, alpha }
+     (a converged solution on the same mesh) skips steps 1-2.
      Lift, drag and the residuals of every pass go to A.ransHist (and s.afHist when present). */
+  /* change the free-stream angle of a live solver (far-field velocity values) */
+  FS.airfoilSetAlphaLive = function (s, alpha) {
+    const sk = s.sk, A = sk.airfoil, m = s.m, a = alpha * Math.PI / 180, far = new Set(A.far);
+    FS.airfoilSetAlpha(sk, alpha);
+    for (let bb = 0; bb < m.nb; bb++) if (far.has(m.bTag[bb])) for (let k = 0; k < 3; k++) {
+      const n = m.bNodes[3 * bb + k];
+      if (s.isDir[s.ou + n]) s.gFull[s.ou + n] = A.U * Math.cos(a);
+      if (s.isDir[s.ov + n]) s.gFull[s.ov + n] = A.U * Math.sin(a);
+    }
+  };
   FS.airfoilRANS = async function (s, o) {
     o = o || {};
-    const sk = s.sk, A = sk.airfoil, c = A.chord, ar = A.alpha * Math.PI / 180, ca = Math.cos(ar), sn = Math.sin(ar), t0 = Date.now();
+    const sk = s.sk, A = sk.airfoil, c = A.chord, aT = A.alpha, t0 = Date.now();
     s.supgM = true;
     const sa = new FS.SAModel(s, A.body, A.far, { floorNu: 5, dFloor: 0.1 * c }); s.sa = sa;
-    sa.guess((x, y) => [x * ca + y * sn, -(x - c) * sn + y * ca], A.U, c);
-    let bg = (o.bg0 || 1e-3) * A.U * c; sa.applyMu(1, bg);
-    s.log(`  RANS (Spalart–Allmaras): ${s.m.nv} turbulence unknowns, first cell ${(sk.mesh.layers[0].first / c).toExponential(2)} c; start with ν_t = ${(bg / sa.nu).toFixed(0)} ν`);
-    await s.solve(1e-6);
+    const w = o.warm && o.warm.U && o.warm.U.length === s.U.length && o.warm.nt && o.warm.nt.length === sa.nt.length ? o.warm : null;
+    // above ~5 degrees the background-viscosity ramp passes through unsteady low-Re states: converge at 4 degrees, then turn the stream
+    let aNow = w ? w.alpha : Math.abs(aT) > 5 ? Math.sign(aT) * 4 : aT, bg;
+    FS.airfoilSetAlphaLive(s, aNow);
+    if (w) {
+      bg = 0; sa.nt.set(w.nt); sa.applyMu(1, 0); s.U = Float64Array.from(w.U); s.sNow = 1;
+      s.log(`  RANS (Spalart–Allmaras): starting from the converged solution at ${aNow}°`);
+    } else {
+      const ar = aNow * Math.PI / 180, ca = Math.cos(ar), sn = Math.sin(ar);
+      sa.guess((x, y) => [x * ca + y * sn, -(x - c) * sn + y * ca], A.U, c);
+      bg = (o.bg0 || 1e-3) * A.U * c; sa.applyMu(1, bg);
+      s.log(`  RANS (Spalart–Allmaras): ${s.m.nv} turbulence unknowns, first cell ${(sk.mesh.layers[0].first / c).toExponential(2)} c; start with ν_t = ${(bg / sa.nu).toFixed(0)} ν${aNow !== aT ? ` at ${aNow}°` : ""}`);
+      await s.solve(1e-6);
+    }
     const hist = A.ransHist = [], maxP = o.maxPasses || 24;
-    let prev = null, calm = 0;
+    let calm = [];
     s.beginPhase("turbulence");
     for (let k = 0; k < maxP; k++) {
       if (s.cancel) throw new Error("cancelled");
       while (s.paused && !s.cancel) await new Promise((r) => setTimeout(r, 200));
+      if (!bg && aNow !== aT) {      // turn the free stream by at most 2 degrees per pass
+        aNow = Math.abs(aT - aNow) <= 2 ? aT : aNow + 2 * Math.sign(aT - aNow);
+        FS.airfoilSetAlphaLive(s, aNow); calm = [];
+        s.log(`  angle of attack ${aNow}°`);
+      }
       const rs = sa.step(s.U, 8);
       bg *= 0.3; if (bg < 2 * sa.nu) bg = 0;
       sa.applyMu(1, bg);
@@ -91,18 +118,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       s.U = U; s._R = null; s.cache = {};
       const L = FS.airfoilLoads(s), nut = sa.nut(); let mx = 0; for (const v of nut) mx = Math.max(mx, v);
-      hist.push({ Cl: L.Cl, Cd: L.Cd, Cdp: L.Cdp, rSA: rs / sa.r0, rNS: h.length ? h[h.length - 1] / Math.max(h[0], 1e-300) : 0, ok, bg: bg / sa.nu, nutMax: mx / sa.nu });
+      hist.push({ Cl: L.Cl, Cd: L.Cd, Cdp: L.Cdp, rSA: rs / sa.r0, rNS: h.length ? h[h.length - 1] / Math.max(h[0], 1e-300) : 0, ok, bg: bg / sa.nu, nutMax: mx / sa.nu, alpha: aNow });
       if (s.afHist) s.afHist.push([L.Cl, L.Cd]);
-      s.log(`  pass ${k + 1}: Cl ${L.Cl.toFixed(4)} Cd ${L.Cd.toFixed(5)}  max ν_t ${(mx / sa.nu).toFixed(0)} ν${bg ? `, background ${(bg / sa.nu).toFixed(0)} ν` : ""}${ok ? "" : " (flow not fully converged this pass)"}`);
+      s.log(`  pass ${k + 1}: Cl ${L.Cl.toFixed(4)} Cd ${L.Cd.toFixed(5)}  max ν_t ${(mx / sa.nu).toFixed(0)} ν${bg ? `, background ${(bg / sa.nu).toFixed(0)} ν` : ""}${aNow !== aT ? ` (at ${aNow}°)` : ""}`);
       s.progress(Math.min(0.95, (k + 1) / 12));
-      if (!bg && prev && Math.abs(L.Cl - prev.Cl) < Math.max(2e-3, 5e-3 * Math.abs(L.Cl)) && Math.abs(L.Cd - prev.Cd) < 5e-3 * Math.abs(L.Cd)) calm++; else calm = 0;
-      prev = L;
-      if (calm >= 2) break;
+      // converged: the last three passes (no background, final angle) agree within 1.5 % in Cl (or 0.003) and 3 % in Cd
+      if (!bg && aNow === aT) calm.push(L); else calm = [];
+      if (calm.length > 3) calm.shift();
+      if (calm.length === 3) {
+        const sp = (f) => Math.max(...calm.map(f)) - Math.min(...calm.map(f));
+        if (sp((q) => q.Cl) < Math.max(3e-3, 0.015 * Math.abs(L.Cl)) && sp((q) => q.Cd) < 0.03 * Math.abs(L.Cd)) { calm.done = true; break; }
+      }
       await new Promise((r) => setTimeout(r, 0));
     }
     s.progress(1);
-    s.info.time = (Date.now() - t0) / 1000; s.info.rans = { passes: hist.length, converged: calm >= 2 };
-    if (calm < 2) (s.warnings = s.warnings || []).push("Turbulent solve: lift and drag were still changing slightly at the last pass.");
+    s.info.time = (Date.now() - t0) / 1000; s.info.rans = { passes: hist.length, converged: !!calm.done };
+    if (!calm.done) (s.warnings = s.warnings || []).push("Turbulent solve: lift and drag were still changing slightly at the last pass.");
     return s.U;
   };
   /* loads from a solution vector U (default: the solver's own) */

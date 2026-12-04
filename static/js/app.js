@@ -282,10 +282,10 @@
       };
       root.querySelector("#afSw").onclick = async () => {
         closeSheet(); if (!st.mesh && !(await doMesh(false))) return;
-        const rows = [], keep = A.alpha;
+        const rows = [], keep = A.alpha; let warm = null;
         for (const a of [0, 2, 4, 6, 8, 10]) {
           busy(true, `Sweep: α = ${a}° (${rows.length + 1} of 6)…`); await sleep(30);
-          try { FS.airfoilSetAlpha(st.sk, a); const sv = new FS.Solver(st.mesh, st.sk, blog); current = sv; await (FS.airfoilTurb(st.sk) ? FS.airfoilRANS(sv) : sv.solve()); const r = FS.airfoilLoads(sv); rows.push(Object.assign({ alpha: a }, r)); if (a === keep) { st.solver = sv; } }
+          try { FS.airfoilSetAlpha(st.sk, a); const sv = new FS.Solver(st.mesh, st.sk, blog); current = sv; if (FS.airfoilTurb(st.sk)) { await FS.airfoilRANS(sv, { warm }); warm = { U: sv.U, nt: sv.sa.nt.slice(), alpha: a }; } else await sv.solve(); const r = FS.airfoilLoads(sv); rows.push(Object.assign({ alpha: a }, r)); if (a === keep) { st.solver = sv; } }
           catch (e) { busy(false); toast("Sweep stopped at α = " + a + "°: " + e.message, true, 6000); break; }
         }
         busy(false); FS.airfoilSetAlpha(st.sk, keep); A.sweep = rows; st.raster = null; st.rasterFull = null; st.lines = null; render(); airfoilSheet();
