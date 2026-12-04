@@ -115,7 +115,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const h = []; let [ok, U] = usePTC ? [false, s.U] : await s.newton(s.U, 1, 1e-8, 8, h, null, { noStall: true, noExtend: true, rtol: 1e-3, strict: true });
       if (!ok) {                     // Newton's basin is small at Re ~ 10^6 once the background viscosity is gone: pseudo-time gets there
         s.log(usePTC ? "  flow: pseudo-transient continuation" : "  flow: Newton did not converge this pass, pseudo-transient continuation");
-        s.ptcCfl0 = Math.max(10, usePTC && s.ptcCflLast ? 0.5 * s.ptcCflLast : 10); s.ptcMaxSteps = 8; try { U = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; } ok = s.ptcDone; usePTC = !ok;
+        s.ptcCfl0 = Math.max(10, usePTC && s.ptcCflLast ? 0.5 * s.ptcCflLast : 10); s.ptcMaxSteps = 8; try { U = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; } usePTC = !s.ptcDone; ok = s.ptcDone || s.ptcRes < 0.05;   // segregated: each turbulence update disturbs the flow, so 'converged enough' is a small scaled residual
       }
       s.U = U; s._R = null; s.cache = {};
       const L = FS.airfoilLoads(s), nut = sa.nut(); let mx = 0; for (const v of nut) mx = Math.max(mx, v);
