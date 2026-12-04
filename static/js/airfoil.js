@@ -72,7 +72,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     s.supgM = true;
     const sa = new FS.SAModel(s, A.body, A.far, { floorNu: 5, dFloor: 0.1 * c }); s.sa = sa;
     sa.guess((x, y) => [x * ca + y * sn, -(x - c) * sn + y * ca], A.U, c);
-    let bg = 1e-3 * A.U * c; sa.applyMu(1, bg);
+    let bg = (o.bg0 || 1e-3) * A.U * c; sa.applyMu(1, bg);
     s.log(`  RANS (Spalart–Allmaras): ${s.m.nv} turbulence unknowns, first cell ${(sk.mesh.layers[0].first / c).toExponential(2)} c; start with ν_t = ${(bg / sa.nu).toFixed(0)} ν`);
     await s.solve(1e-6);
     const hist = A.ransHist = [], maxP = o.maxPasses || 24;
