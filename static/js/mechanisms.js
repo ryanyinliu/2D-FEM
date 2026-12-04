@@ -151,14 +151,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* 6. Labyrinth seal (turbines, compressors, pumps): a row of teeth over a shaft. Each tooth throttles the
      leak and each cavity wastes the jet's energy in a vortex, so far less fluid leaks than through a plain gap
      of the same clearance (at high enough Reynolds number; in slow creeping flow the cavities only widen the path). Air, 0.3 mm clearance, 1 kPa across the seal. */
-  FS.labyrinth = function (plain) {
-    const sk = base("air"), k = S(mm), c = 0.3, D = 3, tw = 0.2, p = 3, n = 5, Lt = (n - 1) * p + tw;
+  FS.labyrinth = function (plain, dp, sk0, dy) {
+    const sk = sk0 || base("air"), k = S(mm), c = 0.3, D = 3, tw = 0.2, p = 3, n = 5, Lt = (n - 1) * p + tw, o = dy || 0;
     const top = [[0, c]];
     if (!plain) for (let i = 0; i < n; i++) { const x = i * p; if (i) top.push([x, c + D], [x, c]); top.push([x + tw, c]); if (i < n - 1) top.push([x + tw, c + D]); }
     else top.push([Lt, c]);
-    path(sk, top.map(k)); sk.add(new FS.Line([0, 0], k([Lt, 0])));
-    pres(sk.add(new FS.Line([0, 0], k([0, c]))), 1000); pres(sk.add(new FS.Line(k([Lt, 0]), k([Lt, c]))), 0);
-    phys(sk, { solveHeat: false, h: 0.12 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
+    path(sk, top.map((q) => k([q[0], q[1] + o]))); sk.add(new FS.Line(k([0, o]), k([Lt, o])));
+    pres(sk.add(new FS.Line(k([0, o]), k([0, c + o]))), dp || 1000); pres(sk.add(new FS.Line(k([Lt, o]), k([Lt, c + o]))), 0);
+    if (!sk0) phys(sk, { solveHeat: false, h: 0.12 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
+    return sk;
+  };
+  /* the labyrinth above a plain gap of the same clearance and length, the same pressure across both: the labels
+     give each leak's mean speed through the clearance, so the two leaks compare directly */
+  FS.labyrinthPair = function (dp) {
+    const sk = base("air"), k = S(mm), c = 0.3, Lt = 12.2, dy = -2;
+    FS.labyrinth(false, dp, sk, 0); FS.labyrinth(true, dp, sk, dy);
+    phys(sk, { solveHeat: false, h: 0.12 * mm, Tref: 293.15, showField: "speed", display: { overlay: "particles" } });
+    sk.labels = [{ p: k([Lt - 0.3, c / 2]), text: "Labyrinth leak", meanU: [k([Lt - 0.05, 0]), k([Lt - 0.05, c])] },
+      { p: k([Lt - 0.3, dy + c / 2]), text: "Plain gap leak", meanU: [k([Lt - 0.05, dy]), k([Lt - 0.05, dy + c])] }];
     return sk;
   };
 
@@ -219,6 +229,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     out.h = 0.05 * mm; sh.h = 0.05 * mm;
     sh.bc.flow = "rotating"; sh.bc.flowVal = [3000 * 2 * Math.PI / 60, 0, 0];
     phys(sk, { solveHeat: false, g: 0, h: 0.06 * mm, Tref: 300, showField: "p" });
+    // the film is 0.08 to 0.32 mm thick on a 20 mm shaft, too thin to see whole: labels at the pressure peak and
+    // trough (full Sommerfeld: cos θ = -3ε/(2+ε²) from the widest gap, in the direction of rotation) give the values
+    const th = Math.acos(-3 * eps / (2 + eps * eps)), at = (t) => { const a = Math.PI / 2 + t, h = c * (1 + eps * Math.cos(t)); return [(R - h / 2) * Math.cos(a), (R - h / 2) * Math.sin(a)]; };
+    const Rs = R - c, W = 12 * Math.PI * 0.486 * (Rs * 3000 * 2 * Math.PI / 60) * Rs * Rs * eps / (c * c * (2 + eps * eps) * Math.sqrt(1 - eps * eps));
+    sk.labels = [{ p: at(th), text: "Peak (oil dragged into the narrowing gap)", value: true }, { p: at(2 * Math.PI - th), text: "Trough (widening gap)", value: true },
+      { p: [0, R * 0.25], text: `Load carried ≈ ${(W / 1000).toFixed(1)} kN per metre of length (lubrication theory)` }];
     return sk;
   };
 
@@ -262,7 +278,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const cyl = sk.add(new FS.Circle(k([L / 2, gap + r]), r * mm)); cyl.h = 0.03 * mm;
     cyl.bc.flow = "rotating"; cyl.bc.flowVal = [-150, 0, 0];               // clockwise: the gap side moves +x
     pres(l); pres(rr); void [b, t];
-    phys(sk, { solveHeat: false, h: 0.08 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
+    // the net flow is about 2 % of the cylinder's surface speed: shown as x-velocity on a ±5 mm/s scale (the fast
+    // ring round the cylinder saturates; the steady drift to the right everywhere else is the pumping), with
+    // particles drifting downstream and the net mean speed across the outlet
+    phys(sk, { solveHeat: false, h: 0.08 * mm, Tref: 293.15, showField: "u", display: { overlay: "particles", range: { u: { mode: "custom", lo: -0.005, hi: 0.005 } } } });
+    sk.labels = [{ p: k([L - 1.5, H * 0.75]), text: "Net pumped flow →", meanU: [k([L - 0.5, 0]), k([L - 0.5, H])] }];
     return sk;
   };
 
@@ -340,6 +360,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     inlet(l, 1.5, 0); pres(r); b.bc.flow = "slip"; t.bc.flow = "slip";
     phys(sk, { solveHeat: false, h: 6 * mm, Tref: 293.15, showField: "p", display: { overlay: "lines" } });
     sk.mesh.zones.push({ type: "rect", a: k([25, -5]), b: k([95, 5]), h: 1 * mm });
+    sk.labels = [{ p: k([28.5 - 0.02, 0]), text: "Nose port: stagnation p₀", value: true }, { p: k([54, 1.5 + 0.02]), text: "Static port (8 d back)", value: true }];
     return sk;
   };
 
@@ -384,14 +405,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     M("Orifice plate flow meter", "Water through a sharp-edged plate with β = 0.5: jet contraction, recirculation behind the plate and a permanent pressure loss.", () => FS.orifice()),
     M("Fluidic oscillator (sweeping jet, transient)", "A 1 mm water jet with two feedback loops switches from wall to wall by itself (Coandă effect). Shown as swirl; press Play.", () => FS.fluidicOscillator()),
     M("Vortex diode", "Water entering tangentially spins up into a vortex before it can reach the centre port: high resistance. Left: forward; right: reverse, with the same flow rate. Reverse flows freely.", () => FS.vortexDiodePair()),
-    M("Labyrinth seal", "Air leaks through five teeth with 0.3 mm clearance under 1 kPa: each cavity dissipates the jet. Compare with a plain gap in the report.", () => FS.labyrinth()),
+    M("Labyrinth seal vs plain gap", "Air under 1 kPa through five teeth with 0.3 mm clearance (top) and a plain gap of the same clearance (bottom). In laminar flow the labyrinth leaks slightly more: it only wins when turbulent mixing in the cavities destroys each jet.", () => FS.labyrinthPair()),
     M("Hot/cold T-junction mixer", "60 °C water from a side branch mixes into a 15 °C stream; the outlet approaches the energy-balance mix.", () => FS.tMixer()),
     M("Counter-flow heat exchanger", "70 °C water above, 20 °C water below, flowing opposite ways on each side of a 1 mm steel wall (conjugate heat transfer).", () => FS.counterflowHX()),
     M("Jet pump (ejector)", "A 1 mm water jet entrains the surrounding water and pumps it through a mixing tube with no moving parts.", () => FS.jetPump()),
     M("Journal bearing (oil film)", "Shaft at 3000 rpm in engine oil, 0.2 mm clearance, eccentricity 0.6: the pressure in the converging film carries the load.", () => FS.journalBearing()),
     M("Bistable fluidic amplifier (flip-flop)", "The power jet clings to one wall; a small control flow from the upper port sends it to the lower outlet.", () => FS.fluidicAmplifier()),
     M("Wing section at Re 1000 (NACA 0012)", "A 20 mm wing at 8° in air at 0.75 m/s, the scale of insects and micro-drones: pressure field, lift and drag.", () => FS.airfoil()),
-    M("Viscous micropump", "A cylinder spinning near one wall of a 1 mm water channel pumps fluid with no valves.", () => FS.microPump()),
+    M("Viscous micropump", "A cylinder spinning near one wall of a 1 mm water channel pumps fluid with no valves: x-velocity on a ±5 mm/s scale shows the slow net drift (about 2 % of the surface speed).", () => FS.microPump()),
     M("Rayleigh step bearing", "A runner moving at 2 m/s drags oil into a stepped gap (0.4 → 0.2 mm); the pressure peak at the step carries the load.", () => FS.stepBearing()),
     M("Staggered tube bank (cross-flow)", "20 °C air at 0.25 m/s across four staggered rows of 80 °C tubes (4 mm): wakes, mixing and heat transfer.", () => FS.tubeBank()),
     M("Wide-angle diffuser (stall)", "Water slows down in a 15° half-angle diffuser; the flow separates from one wall and the pressure recovery falls short of ideal.", () => FS.diffuser()),

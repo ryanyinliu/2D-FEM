@@ -148,18 +148,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.pmode = mode === "tracers" || mode === "smoke" ? mode : null; if (!this.pmode) { this.P = null; return; }
       const n = Math.max(100, Math.min(20000, count | 0)), K = this.kind;
       if (!this.fluidCells) { const a = []; for (let k = 0; k < K.length; k++) if (K[k] === FLUID) a.push(k); this.fluidCells = Int32Array.from(a); const b = []; for (let k = 0; k < K.length; k++) if (this.inl[k]) b.push(k); this.inletCells = Int32Array.from(b); }
-      this.P = { n, x: new Float32Array(n), y: new Float32Array(n), age: new Float32Array(n), life: new Float32Array(n), alive: new Uint8Array(n), next: 0 };
+      // px, py: where each particle was at the last draw (its trail is drawn from there); fresh: just born, no trail yet
+      this.P = { n, x: new Float32Array(n), y: new Float32Array(n), px: new Float32Array(n), py: new Float32Array(n), fresh: new Uint8Array(n).fill(1), age: new Float32Array(n), life: new Float32Array(n), alive: new Uint8Array(n), next: 0 };
       if (this.pmode === "tracers") for (let i = 0; i < n; i++) this.spawnTracer(i, Math.random());
     }
+    /* tracers are reborn mostly at the inlets, so they run along whole streamlines from where the flow enters;
+       a third anywhere in the fluid, so slow swirls and dead corners are traced too */
     spawnTracer(i, ageFrac) {
-      const P = this.P, fc = this.fluidCells; if (!fc.length) return;
-      const k = fc[(Math.random() * fc.length) | 0];
+      const P = this.P, fc = this.fluidCells, ic = this.inletCells; if (!fc.length) return;
+      const atIn = ic && ic.length && ageFrac === 0 && Math.random() < 0.67, k = atIn ? ic[(Math.random() * ic.length) | 0] : fc[(Math.random() * fc.length) | 0];
       P.x[i] = (k % this.NX) + Math.random() - 0.5; P.y[i] = ((k / this.NX) | 0) + Math.random() - 0.5;
-      P.life[i] = 2.5 + 3 * Math.random(); P.age[i] = (ageFrac || 0) * P.life[i]; P.alive[i] = 1;
+      P.life[i] = (atIn ? 5 : 2.5) + 3 * Math.random(); P.age[i] = (ageFrac || 0) * P.life[i]; P.alive[i] = 1; P.fresh[i] = 1;
     }
     emitAt(gx, gy, spread) {               // smoke: one particle near (gx, gy)
       const P = this.P, i = P.next; P.next = (P.next + 1) % P.n;
-      P.x[i] = gx + (Math.random() - 0.5) * spread; P.y[i] = gy + (Math.random() - 0.5) * spread; P.age[i] = 0; P.life[i] = 7 + 4 * Math.random(); P.alive[i] = 1;
+      P.x[i] = gx + (Math.random() - 0.5) * spread; P.y[i] = gy + (Math.random() - 0.5) * spread; P.age[i] = 0; P.life[i] = 7 + 4 * Math.random(); P.alive[i] = 1; P.fresh[i] = 1;
     }
     stepParticles(dt) {
       const P = this.P; if (!P) return;
@@ -173,15 +176,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           else if (ic.length) { const k = ic[(Math.random() * ic.length) | 0]; this.emitAt(k % NX, (k / NX) | 0, 1); }
         }
       }
+      // each particle moves with the simulated velocity (whatever it is doing now: the solved flow, a stir, a
+      // push), in midpoint (RK2) sub-steps of at most 0.4 cell, so it stays on its streamline through tight bends.
+      // Into a wall: it slides along it (the step's other component); out through an outlet: it leaves
+      const fl = (x, y) => { const ci = Math.round(x), cj = Math.round(y); return ci < 0 || cj < 0 || ci >= NX || cj >= NY ? 0 : K[cj * NX + ci]; };
       for (let i = 0; i < P.n; i++) {
         if (!P.alive[i]) continue;
-        let x = P.x[i], y = P.y[i];
-        // midpoint (RK2) step in the grid velocity
-        const u1 = this.sample(u, x, y), v1 = this.sample(v, x, y), xm = x + 0.5 * dt * u1, ym = y + 0.5 * dt * v1;
-        x += dt * this.sample(u, xm, ym); y += dt * this.sample(v, xm, ym);
+        let x = P.x[i], y = P.y[i], gone = false;
+        const sp = Math.hypot(this.sample(u, x, y), this.sample(v, x, y)), ns = Math.min(8, Math.max(1, Math.ceil(sp * dt / 0.4))), h = dt / ns;
+        for (let q = 0; q < ns && !gone; q++) {
+          const u1 = this.sample(u, x, y), v1 = this.sample(v, x, y), xm = x + 0.5 * h * u1, ym = y + 0.5 * h * v1;
+          const ux = this.sample(u, xm, ym), vy = this.sample(v, xm, ym), nx = x + h * ux, ny = y + h * vy, k = fl(nx, ny);
+          if (k === FLUID) { x = nx; y = ny; }
+          else if (k === OPEN || k < 0 || (k === WALL && (nx < 0.5 || ny < 0.5 || nx > NX - 1.5 || ny > NY - 1.5))) gone = true;
+          else if (fl(nx, y) === FLUID) x = nx;
+          else if (fl(x, ny) === FLUID) y = ny;
+        }
         P.age[i] += dt;
-        const ci = Math.round(x), cj = Math.round(y), out = ci < 0 || cj < 0 || ci >= NX || cj >= NY || K[cj * NX + ci] !== FLUID;
-        if (out || P.age[i] > P.life[i]) { if (this.pmode === "tracers") this.spawnTracer(i, 0); else P.alive[i] = 0; continue; }
+        if (gone || P.age[i] > P.life[i]) { if (this.pmode === "tracers") this.spawnTracer(i, 0); else P.alive[i] = 0; continue; }
         P.x[i] = x; P.y[i] = y;
       }
     }
