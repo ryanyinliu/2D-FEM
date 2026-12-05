@@ -146,6 +146,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     return { ok, maxRes, dof, n };
   };
+  /* state of the sketch for the "fully defined" lamp: full (0 DOF), under (DOF left), conflict (relations
+     cannot all be met), unknown (too large to rank) or empty */
+  FS.sketchStatus = function (sk) {
+    if (!sk.entities.length) return { state: "empty", dof: 0 };
+    const r = FS.solveRelations(sk);
+    if (!r.ok) return { state: "conflict", dof: null };
+    let dof = r.dof;
+    if (dof == null && r.n == null) dof = sk.entities.reduce((a, e) => a + NP[e.kind], 0);   // no relations at all: every parameter is free
+    if (dof == null) return { state: "unknown", dof: null };
+    return { state: dof === 0 ? "full" : "under", dof };
+  };
   function gauss(A, b) {
     const n = b.length, M = A.map((r, i) => Array.from(r).concat([b[i]]));
     for (let c = 0; c < n; c++) {

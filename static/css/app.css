@@ -264,3 +264,7 @@ body.hl-on #scrim { background: transparent; }
 #vibpanel .vb { min-width: 74px; min-height: 44px; padding: 8px 14px; border-radius: 22px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; font: 600 14px system-ui; }
 #vibpanel .vb.on { background: #fff; color: #111; }
 #vibpanel .vexit { background: #e53935; border-color: #e53935; min-width: 120px; font-size: 16px; }
+
+/* "fully defined" lamp in the top bar: green = fully defined, red = degrees of freedom left (number shown) or conflict (!) */
+.lampbtn svg { width: 34px; height: 34px; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.45)); }
+.lampbtn.full #lampFace { fill: url(#lampG); }

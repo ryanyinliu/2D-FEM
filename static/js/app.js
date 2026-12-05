@@ -100,7 +100,19 @@
   function changed(geom) {
     if (geom !== false) { st.mesh = null; }
     st.solver = null; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = null;
-    autosave(); render();
+    autosave(); render(); lampSoon();
+  }
+  /* top-bar lamp: green when the sketch is fully defined, red with the DOF count when not, red "!" on a conflict */
+  let lampT = 0;
+  function lampSoon() { clearTimeout(lampT); lampT = setTimeout(lampUpdate, 250); }
+  function lampUpdate() {
+    const b = document.getElementById("btnLamp"); if (!b) return;
+    let S = { state: "empty" }; try { S = FS.sketchStatus(st.sk); } catch (e) { S = { state: "unknown" }; }
+    b.classList.toggle("hidden", S.state === "empty"); b.classList.toggle("full", S.state === "full");
+    const t = S.state === "full" ? "✓" : S.state === "conflict" ? "!" : S.state === "under" ? (S.dof > 99 ? "99+" : String(S.dof)) : "?";
+    const txt = document.getElementById("lampTxt"); txt.textContent = t; txt.setAttribute("font-size", t.length > 2 ? 8 : t.length > 1 ? 10 : 13);
+    const say = S.state === "full" ? "Fully defined" : S.state === "conflict" ? "Relations conflict" : S.state === "under" ? `Not fully defined: ${S.dof} degree(s) of freedom left` : "Definition unknown (sketch too large to check)";
+    b.title = say; b.setAttribute("aria-label", say); st.defState = S;
   }
   function redo() {
     if (!st.redo.length) return toast("Nothing to redo");
@@ -1127,6 +1139,7 @@
   $("btnArcDir").onclick = () => { st.arcCCW = !st.arcCCW; render(); };
   $("btnFit").onclick = fit;
   $("btnUndo").onclick = undo;
+  $("btnLamp").onclick = () => { if (st.defState && st.defState.state === "conflict") return toast("Some relations or dimensions conflict: open Define → Display / delete relations", true, 4000); fullyDefineSheet(); };
   $("btnRedo").onclick = redo;
 
   // ------------------------------------------------------------ sheets
@@ -3740,14 +3753,14 @@
   // ---------------------------------------------------------- start up
   function loadSketch(sk) {
     st.sk = sk; st.sel = []; st.pts = []; st.chainStart = null; st.mesh = null; st.solver = null; st.raster = null; st.lines = null; st.line = null; st.probe = null; st.edgeSel = null; st.edgePick = false;
-    autosave(); fit(); buildToolbar(); render();
+    autosave(); fit(); buildToolbar(); render(); lampSoon();
   }
   window.addEventListener("resize", () => { const flip = (innerWidth > innerHeight) !== (V.W > V.H); resize(); if (flip) { fit(); drawColorbarIfAny(); } toolbarCues(); });
   function drawColorbarIfAny() { if (st.raster) drawColorbar(); }
   const saved = LS.get("fsm.current", null);
   let sk0 = null;
   try { if (saved && saved.entities) sk0 = FS.Sketch.fromJSON(saved); } catch (e) { sk0 = null; }
-  st.sk = sk0 || FS.EXAMPLES[0].make();
+  st.sk = sk0 || FS.EXAMPLES[0].make(); setTimeout(lampSoon, 0);
   const firstRun = !LS.get("fsm.seenHelp", false);
   if (firstRun) st.tab = "solve";            // open on the showcase, one tap from a result
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === st.tab));
