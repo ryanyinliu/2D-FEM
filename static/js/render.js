@@ -664,3 +664,185 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
 })(FS);
 
+/* Driving dimensions drawn to the ANSI / ASME Y14.5 dimensioning style:
+   - thin extension lines with a small gap at the part and a short overshoot past the dimension line
+   - dimension lines with filled 3:1 arrowheads; arrows move outside (pointing in) when there is no room
+   - unidirectional text (always reads horizontally), centred in a break of the dimension line
+   - radius "R" and diameter "⌀" with a leader aimed at the centre and a horizontal landing at the text
+   - angles with an arc dimension line centred on the vertex
+   Placement is kept per dimension (r.off: offset in model units, r.ang: leader angle) so it follows the geometry. */
+(function (FS) {
+  const GAP = 3, OVER = 6, AL = 10, AW = 3.4, DEF = 30;              // px: ext-line gap / overshoot, arrow length / half-width, default offset
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1]], add = (a, b) => [a[0] + b[0], a[1] + b[1]], mul = (a, k) => [a[0] * k, a[1] * k];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1], len = (a) => Math.hypot(a[0], a[1]), nrm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
+  function arrow(g, tip, dir) {        // dir: screen unit vector the arrow points along
+    const b = sub(tip, mul(dir, AL)), n = [-dir[1], dir[0]];
+    g.beginPath(); g.moveTo(tip[0], tip[1]); g.lineTo(b[0] + n[0] * AW, b[1] + n[1] * AW); g.lineTo(b[0] - n[0] * AW, b[1] - n[1] * AW); g.closePath(); g.fill();
+  }
+  function line(g, a, b) { g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+  // what a dimension measures, as model-space geometry
+  FS.dimGeom = function (sk, r) {
+    const P = (q) => { const e = sk.byId(q.e); return e ? FS.pointOf(e, q.k) : null; }, E = (id) => sk.byId(id);
+    if (r.type === "length") { const e = E(r.a); if (!e || e.kind !== "line") return null; return { kind: "lin", p: e.p0, q: e.p1, u: nrm(sub(e.p1, e.p0)) }; }
+    if (r.type === "hdist" || r.type === "vdist") { const p = P(r.pa), q = P(r.pb); if (!p || !q) return null; return { kind: "lin", p, q, u: r.type === "hdist" ? [1, 0] : [0, 1] }; }
+    if (r.type === "distance") {
+      if (r.pa && r.pb) { const p = P(r.pa), q = P(r.pb); if (!p || !q || len(sub(q, p)) < 1e-15) return null; return { kind: "lin", p, q, u: nrm(sub(q, p)) }; }
+      const foot = (p, e) => { const d = nrm(sub(e.p1, e.p0)); return add(e.p0, mul(d, dot(sub(p, e.p0), d))); };
+      if (r.pa) { const p = P(r.pa), e = E(r.b); if (!p || !e) return null; const q = foot(p, e); if (len(sub(q, p)) < 1e-15) return null; return { kind: "lin", p, q, u: nrm(sub(q, p)) }; }
+      const A = E(r.a), B = E(r.b); if (!A || !B) return null; const p = A.point(0.5), q = foot(p, B); if (len(sub(q, p)) < 1e-15) return null; return { kind: "lin", p, q, u: nrm(sub(q, p)) };
+    }
+    if (r.type === "radius" || r.type === "diameter") { const e = E(r.a); if (!e || !e.c) return null; return { kind: r.type, c: e.c, r: e.r, e }; }
+    if (r.type === "angle") {
+      const A = E(r.a), B = E(r.b); if (!A || !B) return null;
+      const da = sub(A.p1, A.p0), db = sub(B.p1, B.p0), cr = da[0] * db[1] - da[1] * db[0]; if (Math.abs(cr) < 1e-14 * len(da) * len(db)) return null;
+      const t = ((B.p0[0] - A.p0[0]) * db[1] - (B.p0[1] - A.p0[1]) * db[0]) / cr, O = add(A.p0, mul(da, t));
+      const far = (e) => len(sub(e.p0, O)) > len(sub(e.p1, O)) ? e.p0 : e.p1;
+      return { kind: "angle", O, a: far(A), b: far(B), A, B };
+    }
+    return null;
+  };
+  FS.drawDimensions = function (g, v, sk, opt) {
+    opt = opt || {}; const out = [], rs = (sk.rel || []).filter((r) => FS.isDimension(r) && !r.off_);
+    if (!rs.length) return out;
+    const S = (p) => [v.sx(p[0]), v.sy(p[1])], W = (s) => [v.wx(s[0]), v.wy(s[1])];
+    let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    try { [lo, hi] = sk.bbox(); } catch (e) { }
+    const mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+    g.save(); g.lineCap = "butt"; g.lineJoin = "miter"; const levels = [], ordBases = new Set();
+    const font = "500 12.5px system-ui"; g.font = font; g.textAlign = "center"; g.textBaseline = "middle";
+    for (const r of rs) {
+      const G = FS.dimGeom(sk, r); if (!G) continue;
+      const sel = opt.active === r, col = sel ? "#e65100" : opt.color || "#0d3c78";
+      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1;
+      const txt = opt.text(r), tw = g.measureText(txt).width + 8, th = 16;
+      let box = null;
+      const label = (c) => {               // text with a white backing so it reads over the grid and geometry
+        box = [c[0] - tw / 2, c[1] - th / 2, c[0] + tw / 2, c[1] + th / 2];
+        g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(box[0], box[1], tw, th);
+        if (sel) { g.strokeStyle = col; g.lineWidth = 1.2; g.strokeRect(box[0], box[1], tw, th); g.lineWidth = 1; }
+        g.fillStyle = col; g.fillText(txt, c[0], c[1] + 0.5);
+      };
+      if (G.kind === "lin" && r.style === "ord" && (r.type === "hdist" || r.type === "vdist")) {
+        // ordinate / basepoint: every value measured from the base point, written along a common row
+        const hz = r.type === "hdist", ax = hz ? 1 : 0;              // hz: row above the part, extension lines vertical
+        const base = G.p, pt = G.q, rowW = hz ? lo[1] - (r.off != null ? r.off : DEF / v.s) : hi[0] + (r.off != null ? r.off : DEF / v.s);
+        const ordLine = (p, t) => {
+          const a = S(p), e = hz ? [a[0], v.sy(rowW)] : [v.sx(rowW), a[1]], d = nrm(sub(e, a));
+          if (len(sub(e, a)) > GAP + 1) line(g, add(a, mul(d, GAP)), e);
+          const w = g.measureText(t).width + 6;
+          g.save(); g.translate(e[0] + (hz ? 0 : 3), e[1] + (hz ? 3 + w : 0)); if (hz) g.rotate(-Math.PI / 2);   // reads upwards, below the row end
+          g.textAlign = "left"; g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(-1, -th / 2, w, th);
+          g.fillStyle = col; g.fillText(t, 2, 0.5); g.restore();
+          return hz ? [e[0] - th / 2, e[1] + 3, e[0] + th / 2, e[1] + 3 + w] : [e[0] + 3, e[1] - th / 2, e[0] + 3 + w, e[1] + th / 2];
+        };
+        const bk = base.map((x) => x.toPrecision(9)).join() + ax;
+        if (!ordBases.has(bk)) { ordBases.add(bk); ordLine(base, "0"); }
+        box = ordLine(pt, txt);
+        out.push({ r, box, kind: "ord", hz, top: hz ? lo[1] : hi[0] });
+        void ax; continue;
+      }
+      if (G.kind === "lin") {
+        const u = G.u, n = [-u[1], u[0]];                                    // model-space measuring direction and its normal
+        const s1 = dot(n, G.p), s2 = dot(n, G.q), smax = Math.max(s1, s2), smin = Math.min(s1, s2);
+        let off = r.off;
+        if (off == null) {                                                     // default: outside the part, stacked like baseline dimensions
+          const side = dot(n, sub(add(G.p, G.q).map((x) => x / 2), mid)) >= 0 ? 1 : -1; off = side * DEF / v.s;
+          const span = [Math.min(dot(u, G.p), dot(u, G.q)), Math.max(dot(u, G.p), dot(u, G.q))];
+          for (let tries = 0; tries < 12; tries++) {
+            const L0 = off >= 0 ? smax + off : smin + off;
+            if (!levels.some((q) => Math.abs(Math.abs(dot(q.n, n)) - 1) < 1e-6 && Math.abs(q.L * dot(q.n, n) - L0) * v.s < 18 && q.s0 < span[1] && span[0] < q.s1)) break;
+            off += side * 22 / v.s;
+          }
+        }
+        const Lv = off >= 0 ? smax + off : smin + off;                      // level of the dimension line along n
+        const P1 = add(G.p, mul(n, Lv - s1)), Q1 = add(G.q, mul(n, Lv - s2));
+        const a = S(P1), b = S(Q1), pa = S(G.p), pb = S(G.q);
+        // extension lines: gap at the part, overshoot past the dimension line
+        for (const [o, d] of [[pa, a], [pb, b]]) { const e = sub(d, o), L = len(e); if (L < GAP + 1) continue; const k = nrm(e); line(g, add(o, mul(k, GAP)), add(d, mul(k, OVER))); }
+        const ab = sub(b, a), Lab = len(ab); if (Lab < 1) continue; const k = mul(ab, 1 / Lab);
+        const c = add(a, mul(ab, 0.5)), sN = nrm([n[0], -n[1]]), away = mul(sN, off >= 0 ? 1 : -1);   // screen direction away from the part
+        const vert = Math.abs(k[1]) > 0.7, room = Lab > 2 * AL + 6 + (vert ? 0 : tw);
+        line(g, a, b);                                                        // continuous dimension line
+        if (room) { arrow(g, a, mul(k, -1)); arrow(g, b, k); }
+        else { line(g, sub(a, mul(k, AL + 8)), a); line(g, b, add(b, mul(k, AL + 8))); arrow(g, a, k); arrow(g, b, mul(k, -1)); }   // no room: arrows outside, pointing in
+        if (vert) label(add(c, [(away[0] >= 0 ? 1 : -1) * (tw / 2 + 5), 0]));          // vertical: text beside, read horizontally
+        else if (room) label(add(c, mul(away, th / 2 + 2)));                            // text just above (outside) the line
+        else label(add(b, mul(k, AL + 10 + tw / 2)));                                   // short: past the second arrow
+        levels.push({ n, L: Lv, s0: Math.min(dot(u, G.p), dot(u, G.q)), s1: Math.max(dot(u, G.p), dot(u, G.q)) });
+        out.push({ r, box, kind: "lin", n, s: [smin, smax], off });
+      } else if (G.kind === "radius" || G.kind === "diameter") {
+        // ANSI (as on a drawing): dash-dot centre lines; a leader from outside with its arrow touching the
+        // circle / arc and aimed at the centre, a short horizontal landing, then "⌀10" or "R5"
+        const C = S(G.c), R = G.r * v.s;
+        g.save(); g.setLineDash([12, 3, 2, 3]); g.lineWidth = 0.9; const ext = R + Math.max(6, 0.18 * R);
+        const arcOnly = G.e.kind === "arc";
+        line(g, [C[0] - ext, C[1]], [C[0] + ext, C[1]]); line(g, [C[0], C[1] - ext], [C[0], C[1] + ext]); g.restore();
+        void arcOnly;
+        let ang = r.ang;
+        if (ang == null) {                     // default leader: up-right (45°) for a diameter, 120° for a radius, moved onto the arc if needed
+          ang = G.kind === "diameter" ? Math.PI / 4 : 2 * Math.PI / 3;
+          if (G.e.kind === "arc") { const a0 = G.e.a0, sw = G.e.sweep, rel = (((ang - a0) * Math.sign(sw)) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+            if (rel > Math.abs(sw)) ang = a0 + sw * (rel - Math.abs(sw) < 2 * Math.PI - rel ? 0.85 : 0.15); }
+        }
+        const dir = [Math.cos(ang), -Math.sin(ang)];                           // screen, from the centre outwards
+        if (r.style === "in") {                                                 // radial: from the centre / across the circle, text along the line
+          const tip = add(C, mul(dir, R)), from = G.kind === "diameter" ? sub(C, mul(dir, R)) : C;
+          line(g, from, tip); arrow(g, tip, dir); if (G.kind === "diameter") arrow(g, from, mul(dir, -1));
+          else { line(g, [C[0] - 4, C[1] - 4], [C[0] + 4, C[1] + 4]); line(g, [C[0] - 4, C[1] + 4], [C[0] + 4, C[1] - 4]); }
+          let rot = Math.atan2(dir[1], dir[0]); if (rot > Math.PI / 2) rot -= Math.PI; if (rot < -Math.PI / 2) rot += Math.PI;   // keep the text upright
+          const at = G.kind === "diameter" ? add(C, mul(dir, Math.min(R * 0.5, R - tw / 2 - AL))) : add(C, mul(dir, R * 0.55));
+          const nn = [Math.sin(rot), -Math.cos(rot)], tc = add(at, mul(nn, th / 2 + 1));
+          g.save(); g.translate(tc[0], tc[1]); g.rotate(rot); g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(-tw / 2, -th / 2, tw, th); g.fillStyle = col; g.fillText(txt, 0, 0.5); g.restore();
+          box = [tc[0] - Math.max(tw, th) / 2, tc[1] - Math.max(tw, th) / 2, tc[0] + Math.max(tw, th) / 2, tc[1] + Math.max(tw, th) / 2];
+          out.push({ r, box, kind: "rad", c: G.c, R: G.r }); continue;
+        }
+        const toff = r.loff != null ? r.loff * v.s : DEF + 6;
+        const lay = (dd) => { const kn = add(C, mul(dd, R + Math.max(toff, AL + 8))), rt = dd[0] >= 0, ld = add(kn, [rt ? 12 : -12, 0]), cx = ld[0] + (rt ? tw / 2 + 1 : -tw / 2 - 1);
+          return { kn, rt, ld, bx: [cx - tw / 2, ld[1] - th / 2, cx + tw / 2, ld[1] + th / 2] }; };
+        let dir2 = dir, Lo = lay(dir);
+        if (r.ang == null && opt.avoid) {     // default leader: swing away from boundary-condition labels
+          const hit = (b) => opt.avoid.some((q) => b[0] < q[2] && q[0] < b[2] && b[1] < q[3] && q[1] < b[3]);
+          for (const da of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) { const d2 = [Math.cos(ang + da), -Math.sin(ang + da)], L2 = lay(d2); if (!hit(L2.bx)) { dir2 = d2; Lo = L2; break; } }
+        }
+        const tip = add(C, mul(dir2, R)), knee = Lo.kn, right = Lo.rt, land = Lo.ld;
+        line(g, knee, tip); arrow(g, tip, mul(dir2, -1)); line(g, knee, land);
+        label(add(land, [right ? tw / 2 + 1 : -tw / 2 - 1, 0]));
+        out.push({ r, box, kind: "rad", c: G.c, R: G.r });
+      } else if (G.kind === "angle") {
+        const O = G.O, ua = nrm(sub(G.a, O)), ub0 = nrm(sub(G.b, O));
+        const want = r.v * Math.PI / 180, raw = Math.acos(Math.max(-1, Math.min(1, dot(ua, ub0))));
+        const ub = Math.abs(raw - want) <= Math.abs(Math.PI - raw - want) ? ub0 : mul(ub0, -1);   // the wedge that shows the dimensioned value
+        const rad = r.off != null ? r.off : DEF * 1.6 / v.s;
+        let t0 = Math.atan2(ua[1], ua[0]), t1 = Math.atan2(ub[1], ub[0]), sw = t1 - t0;
+        while (sw > Math.PI) sw -= 2 * Math.PI; while (sw < -Math.PI) sw += 2 * Math.PI;
+        const Os = S(O), Rs = rad * v.s;
+        g.beginPath(); g.arc(Os[0], Os[1], Rs, -t0, -(t0 + sw), sw > 0); g.stroke();      // screen y is flipped
+        const e0 = S(add(O, mul(ua, rad))), e1 = S(add(O, mul(ub, rad)));
+        const tan = (t, s) => nrm([-Math.sin(t) * s, -Math.cos(t) * s]);             // screen tangent along increasing sweep
+        arrow(g, e0, tan(t0, -Math.sign(sw))); arrow(g, e1, tan(t0 + sw, Math.sign(sw)));
+        // extension lines where the edge stops short of the arc
+        for (const [pFar, uu, e] of [[G.a, ua, e0], [G.b, ub, e1]]) { const reach = dot(sub(pFar, O), uu); if (reach > 0 && reach < rad) line(g, add(S(add(O, mul(uu, reach))), mul(nrm(sub(e, Os)), GAP)), add(e, mul(nrm(sub(e, Os)), OVER))); else if (reach <= 0) line(g, Os, add(e, mul(nrm(sub(e, Os)), OVER))); }
+        const tm = t0 + sw / 2, tc = add(Os, mul([Math.cos(tm), -Math.sin(tm)], Rs + th));
+        label(tc);
+        out.push({ r, box, kind: "ang", O });
+      }
+    }
+    g.restore();
+    return out;
+  };
+})(FS);
+/* sketch origin: a point with red x and y axis arrows (fixed size on screen) */
+FS.drawOrigin = function (g, v, px) {
+  px = px || 1; const X = v.sx(0), Y = v.sy(0), L = 42 * px, hl = 9 * px, hw = 4 * px;
+  if (X < -L || Y > v.H + L || X > v.W + L || Y < -L) return;
+  g.save(); g.strokeStyle = "#d32f2f"; g.fillStyle = "#d32f2f"; g.lineWidth = 2 * px; g.lineCap = "round";
+  for (const [dx, dy, t] of [[1, 0, "x"], [0, -1, "y"]]) {
+    const ex = X + dx * L, ey = Y + dy * L;
+    g.beginPath(); g.moveTo(X, Y); g.lineTo(ex - dx * hl * 0.8, ey - dy * hl * 0.8); g.stroke();
+    g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - dx * hl - dy * hw, ey - dy * hl + dx * hw); g.lineTo(ex - dx * hl + dy * hw, ey - dy * hl - dx * hw); g.closePath(); g.fill();
+    g.font = `700 ${12 * px}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(t, ex + dx * 9 * px + (dy ? 9 * px : 0), ey + dy * 9 * px + (dx ? -8 * px : 0));
+  }
+  g.beginPath(); g.arc(X, Y, 4 * px, 0, 7); g.fill(); g.fillStyle = "#fff"; g.beginPath(); g.arc(X, Y, 1.6 * px, 0, 7); g.fill();
+  g.restore();
+};

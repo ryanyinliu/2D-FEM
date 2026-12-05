@@ -22,9 +22,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   }
   FS.pointKeys = (e) => e.kind === "line" ? ["p0", "p1"] : e.kind === "arc" ? ["s", "t", "c"] : ["c"];
   FS.pointOf = (e, k) => ptOf(e.kind, getP(e), k);
-  FS.REL_NAMES = { horizontal: "Horizontal", vertical: "Vertical", parallel: "Parallel", perpendicular: "Perpendicular", collinear: "Collinear", coincident: "Coincident", onEntity: "On edge", midpoint: "Midpoint", tangent: "Tangent", concentric: "Concentric", equal: "Equal", fix: "Fixed", length: "Length", radius: "Radius", diameter: "Diameter", distance: "Distance", angle: "Angle" };
+  FS.REL_NAMES = { horizontal: "Horizontal", vertical: "Vertical", parallel: "Parallel", perpendicular: "Perpendicular", collinear: "Collinear", coincident: "Coincident", onEntity: "On edge", midpoint: "Midpoint", tangent: "Tangent", concentric: "Concentric", equal: "Equal", fix: "Fixed", length: "Length", radius: "Radius", diameter: "Diameter", distance: "Distance", hdist: "Horizontal distance", vdist: "Vertical distance", angle: "Angle" };
   FS.REL_GLYPH = { horizontal: "H", vertical: "V", parallel: "∥", perpendicular: "⊥", collinear: "⁄⁄", coincident: "•", onEntity: "◦", midpoint: "M", tangent: "T", concentric: "◎", equal: "=", fix: "⚓" };
-  FS.isDimension = (r) => ["length", "radius", "diameter", "distance", "angle"].includes(r.type);
+  FS.isDimension = (r) => ["length", "radius", "diameter", "distance", "hdist", "vdist", "angle"].includes(r.type);
 
   /* implicit relations from the current geometry: shared endpoints, endpoints lying on another edge */
   function implicit(sk, tol) {
@@ -74,6 +74,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (r.pa && r.pb) { const a = pt(r.pa), b = pt(r.pb); return [Math.hypot(a[0] - b[0], a[1] - b[1]) - r.v]; }
         if (r.pa) return [Math.abs(lineDist(pt(r.pa), r.b)) - r.v];
         { const q = P(r.b); return [Math.abs(lineDist([q[0], q[1]], r.a)) - r.v]; }
+      case "hdist": { const a = pt(r.pa), b = pt(r.pb); return [Math.abs(a[0] - b[0]) - r.v]; }       // ANSI horizontal / vertical dimensions between two points
+      case "vdist": { const a = pt(r.pa), b = pt(r.pb); return [Math.abs(a[1] - b[1]) - r.v]; }
       case "angle": { const a = unit(dir(r.a)), b = unit(dir(r.b)); const ang = Math.acos(Math.max(-1, Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1])))); return [scale * (ang - (r.v % 180 > 90 ? 180 - r.v % 180 : r.v % 180) * Math.PI / 180)]; }
     }
     return [];

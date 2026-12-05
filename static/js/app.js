@@ -180,10 +180,11 @@
     if (res) drawResults();
     if (st.tab === "mesh" && st.showSize) drawSizeMap();
     if ((st.tab === "mesh" || st.tab === "solve" || (res && st.showMesh)) && st.mesh) drawMeshFast(st.tab === "mesh");
-    const placed = [];
+    const placed = []; st.placedBoxes = placed;
     FS.drawSketch(ctx, V, st.sk, { hl: (st.hl || []).concat(st.hlHover || []), hl2: st.hl2 || [], sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh" || (st.tab === "sketch" && LS.get("fsm.bcArrows", "on") !== "off"), arrows: !res && LS.get("fsm.bcArrows", "on") === "on", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
     if (Rg && (st.tab !== "sketch" || st.tool === "select")) FS.drawRegionLabels(ctx, V, Rg, placed);
     if (Rg && st.selFace != null && Rg.faces[st.selFace]) FS.drawFaceHighlight(ctx, V, Rg.faces[st.selFace], "Area " + (st.selFace + 1), placed);   // tag on top, dodging labels
+    if (!res) FS.drawOrigin(ctx, V);                    // origin: red x / y arrows and a point
     drawPreview();
     if (st.tab === "sketch" && MODE !== "simple") drawRelations();
     if (st.tab === "mesh") drawMeshControls();
@@ -888,6 +889,9 @@
     if (mouse && (e.button === 1 || e.button === 2 || (e.button === 0 && (spaceDown || st.hand)))) {   // pan with any mouse
       G = { type: "pan", x0: x, y0: y, cx0: V.cx, cy0: V.cy, moved: false, button: e.button }; cv.style.cursor = "grabbing"; e.preventDefault(); return;
     }
+    if (ptrs.size === 1 && st.tab === "sketch" && MODE !== "simple" && !isDraw()) {
+      const h = hitDim(x, y); if (h) { G = { type: "dimdrag", h, x0: x, y0: y, moved: false }; return; }
+    }
     if (ptrs.size === 2) {
       const [a, b] = Array.from(ptrs.values());
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
@@ -915,6 +919,11 @@
     }
     ptrs.set(e.pointerId, [x, y]);
     if (!G) return;
+    if (G.type === "dimdrag") {
+      if (!G.moved && Math.hypot(x - G.x0, y - G.y0) < 5) return;
+      if (!G.moved) { snapshot(); G.moved = true; st.dimActive = G.h.r; }
+      dragDim(G.h, x, y); render(); return;
+    }
     if (G.type === "dragpt") {
       if (!G.moved && Math.hypot(x - G.x0, y - G.y0) < 4) return;
       if (!G.moved) { snapshot(); G.moved = true; }
@@ -974,6 +983,12 @@
     if (!ptrs.has(e.pointerId)) return;
     const [x, y] = local(e);
     ptrs.delete(e.pointerId);
+    if (G && G.type === "dimdrag") {
+      ptrs.clear(); const h = G.h, mv = G.moved; G = null;
+      if (cancel) { render(); return; }
+      if (mv) { st.dimActive = null; autosave(); render(); } else dimEditSheet(h.r);
+      return;
+    }
     if (G && G.type === "dragpt") {
       ptrs.clear();
       if (G.moved) { changed(); toast(G.dof === 0 ? "Fully defined" : G.dof != null ? `${G.dof} degree(s) of freedom left` : "Moved"); }
@@ -2416,10 +2431,15 @@
   function dimensionSheet() {
     const sel = st.relSel || [], K = (it) => it.pt ? "point" : st.sk.byId(it.e).kind;
     const [a, b] = sel, opts = [];
-    if (sel.length === 1 && K(a) === "line") { const e = st.sk.byId(a.e); opts.push(["length", { a: a.e }, e.length(), "length"]); }
+    if (sel.length === 1 && K(a) === "line") { const e = st.sk.byId(a.e), dx = Math.abs(e.p1[0] - e.p0[0]), dy = Math.abs(e.p1[1] - e.p0[1]), tl = 1e-9 * st.sk.scale();
+      opts.push(["length", { a: a.e }, e.length(), "length"]);
+      if (dx > tl && dy > tl) opts.push(["hdist", { pa: { e: a.e, k: "p0" }, pb: { e: a.e, k: "p1" } }, dx, "length"], ["vdist", { pa: { e: a.e, k: "p0" }, pb: { e: a.e, k: "p1" } }, dy, "length"]); }
     if (sel.length === 1 && (K(a) === "circle" || K(a) === "arc")) { const e = st.sk.byId(a.e); opts.push(["radius", { a: a.e }, e.r, "length"], ["diameter", { a: a.e }, 2 * e.r, "length"]); }
     if (sel.length === 2) {
-      if (K(a) === "point" && K(b) === "point") { const p = FS.pointOf(st.sk.byId(a.pt.e), a.pt.k), q = FS.pointOf(st.sk.byId(b.pt.e), b.pt.k); opts.push(["distance", { pa: a.pt, pb: b.pt }, Math.hypot(p[0] - q[0], p[1] - q[1]), "length"]); }
+      if (K(a) === "point" && K(b) === "point") { const p = FS.pointOf(st.sk.byId(a.pt.e), a.pt.k), q = FS.pointOf(st.sk.byId(b.pt.e), b.pt.k), tl = 1e-9 * st.sk.scale();
+        if (Math.abs(p[0] - q[0]) > tl) opts.push(["hdist", { pa: a.pt, pb: b.pt }, Math.abs(p[0] - q[0]), "length"]);
+        if (Math.abs(p[1] - q[1]) > tl) opts.push(["vdist", { pa: a.pt, pb: b.pt }, Math.abs(p[1] - q[1]), "length"]);
+        if (Math.abs(p[0] - q[0]) > tl && Math.abs(p[1] - q[1]) > tl) opts.push(["distance", { pa: a.pt, pb: b.pt }, Math.hypot(p[0] - q[0], p[1] - q[1]), "length"]); }
       const pl = K(a) === "point" && K(b) === "line" ? [a, b] : K(b) === "point" && K(a) === "line" ? [b, a] : null;
       if (pl) { const e = st.sk.byId(pl[1].e), p = FS.pointOf(st.sk.byId(pl[0].pt.e), pl[0].pt.k), d = Math.abs((p[0] - e.p0[0]) * (e.p1[1] - e.p0[1]) - (p[1] - e.p0[1]) * (e.p1[0] - e.p0[0])) / e.length(); opts.push(["distance", { pa: pl[0].pt, b: pl[1].e }, d, "length"]); }
       if (K(a) === "line" && K(b) === "line") {
@@ -2445,11 +2465,51 @@
     });
   }
   // glyphs for relations and labels for dimensions, drawn next to their entities
+  // dimension text as on a drawing: the number in the display unit (the unit is on the grid label), ⌀ / R / °
+  function dimText(r) {
+    if (r.type === "angle") return (+(+r.v).toPrecision(4)) + "°";
+    const n = +(+U.toDisp(r.v, "length")).toPrecision(4);
+    return (r.type === "diameter" || r.dia ? "⌀" : r.type === "radius" ? "R" : "") + n;
+  }
+  function hitDim(x, y) { for (const h of st.dimHits || []) if (h.box && x >= h.box[0] - 4 && x <= h.box[2] + 4 && y >= h.box[1] - 4 && y <= h.box[3] + 4) return h; return null; }
+  function dragDim(h, x, y) {             // move a dimension: offset of the dimension line, leader angle, or arc radius
+    const W = [V.wx(x), V.wy(y)], r = h.r;
+    if (h.kind === "lin") { const L = h.n[0] * W[0] + h.n[1] * W[1], [lo, hi] = h.s; r.off = L >= hi ? L - hi : L <= lo ? L - lo : (L - lo < hi - L ? -1e-12 : 1e-12); }
+    else if (h.kind === "rad") { r.ang = Math.atan2(W[1] - h.c[1], W[0] - h.c[0]); r.loff = Math.max(0, Math.hypot(W[0] - h.c[0], W[1] - h.c[1]) - h.R); }
+    else if (h.kind === "ang") r.off = Math.max(1e-12, Math.hypot(W[0] - h.O[0], W[1] - h.O[1]));
+    else if (h.kind === "ord") r.off = h.hz ? h.top - W[1] : W[0] - h.top;
+  }
+  function dimEditSheet(r) {
+    const ang = r.type === "angle", q = ang ? "angle" : "length", lin = ["length", "distance", "hdist", "vdist"].includes(r.type);
+    const STY = { hdist: [["", "Linear (baseline / continuous)"], ["ord", "Basepoint (ordinate from the first point)"]], vdist: [["", "Linear (baseline / continuous)"], ["ord", "Basepoint (ordinate from the first point)"]],
+      radius: [["", "Leader from outside"], ["in", "Radial (from the centre)"]], diameter: [["", "Leader from outside"], ["in", "Across the circle"]] };
+    st.dimActive = r; st.nextHL = { a: entsOf(FS.relationEntities(r)) }; render();
+    openSheet(`<h2>${FS.REL_NAMES[r.type]}</h2><div class="sub">Driving dimension: changing the value moves the geometry. Drag the dimension text on the drawing to place it.</div>
+      <div class="row" style="align-items:flex-end">${inpU("deV", FS.REL_NAMES[r.type], r.v, q)}<button class="btn primary" id="deSet" style="flex:0 0 auto">Set</button></div>
+      ${lin ? `<h3>Shown as</h3>${chipRow("deDia", [["", "Length"], ["1", "⌀ Diameter (solid part)"]], r.dia ? "1" : "")}` : ""}
+      ${STY[r.type] ? `<h3>Style</h3>${chipRow("deSty", STY[r.type], r.style || "")}` : ""}
+      <div class="btnrow"><button class="btn" id="dePlace">Default placement</button><button class="btn danger" id="deDel">Delete</button><button class="btn primary" id="deOk">Done</button></div>`, (root) => {
+      const done = () => { st.dimActive = null; closeSheet(); render(); };
+      root.querySelector("#deSet").onclick = () => {
+        const v = numU(root.querySelector("#deV").value, q); if (!(v > 0)) return toast("Enter a positive value", true);
+        snapshot(); const old = r.v; r.v = v; const res = FS.solveRelations(st.sk);
+        if (!res.ok) { r.v = old; FS.solveRelations(st.sk); st.undo.pop(); return toast("That value conflicts with the other relations", true, 4000); }
+        changed(); toast(`${FS.REL_NAMES[r.type]} ${ang ? fU(v, "angle") : fU(v, "length")}`); dimEditSheet(r);
+      };
+      root.querySelectorAll("[data-deDia]").forEach((b) => b.onclick = () => { snapshot(); r.dia = b.dataset.dedia === "1"; autosave(); dimEditSheet(r); });
+      root.querySelectorAll("[data-deSty]").forEach((b) => b.onclick = () => { snapshot(); if (b.dataset.desty) r.style = b.dataset.desty; else delete r.style; delete r.off; autosave(); dimEditSheet(r); });
+      root.querySelector("#dePlace").onclick = () => { snapshot(); delete r.off; delete r.ang; delete r.loff; autosave(); render(); };
+      root.querySelector("#deDel").onclick = () => { snapshot(); st.sk.rel.splice(st.sk.rel.indexOf(r), 1); FS.solveRelations(st.sk); changed(); done(); };
+      root.querySelector("#deOk").onclick = done;
+    });
+  }
   function drawRelations() {
-    const rs = st.sk.rel || []; if (!rs.length && !(st.relSel || []).length) return;
+    const rs = st.sk.rel || []; if (!rs.length && !(st.relSel || []).length) { st.dimHits = []; return; }
     ctx.save(); ctx.font = "600 11px system-ui"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
     const count = new Map();
+    st.dimHits = FS.drawDimensions(ctx, V, st.sk, { text: dimText, active: st.dimActive, avoid: st.placedBoxes });   // ANSI dimensions (Y14.5 style)
     for (const r of rs) {
+      if (FS.isDimension(r) && FS.dimGeom(st.sk, r)) continue;
       const id = r.a != null ? r.a : r.pa ? r.pa.e : null, e = id != null ? st.sk.byId(id) : null; if (!e) continue;
       const k = count.get(id) || 0; count.set(id, k + 1);
       const base = r.pa ? FS.pointOf(st.sk.byId(r.pa.e), r.pa.k) : e.point(0.5);
