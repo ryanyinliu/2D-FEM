@@ -1153,8 +1153,8 @@
       el.classList.add("hlrow");
       const on = () => { const es = entsOf(el.dataset.hl.split(",").filter(Boolean)); st.hlHover = es; root.querySelectorAll(".hlrow.on").forEach((x) => x.classList.remove("on")); el.classList.add("on"); document.body.classList.add("hl-on"); render(); revealHL(es); };
       const off = () => { if (st.hlHover) { st.hlHover = null; el.classList.remove("on"); document.body.classList.toggle("hl-on", (st.hl || []).length + (st.hl2 || []).length > 0); render(); } };
-      el.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") on(); });
-      el.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") off(); });
+      el.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse" || e.pointerType === "pen") on(); });
+      el.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" || e.pointerType === "pen") off(); });
       el.addEventListener("pointerdown", on); el.addEventListener("focus", on);
     });
   }
