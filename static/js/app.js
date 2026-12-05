@@ -181,7 +181,7 @@
     if (st.tab === "mesh" && st.showSize) drawSizeMap();
     if ((st.tab === "mesh" || st.tab === "solve" || (res && st.showMesh)) && st.mesh) drawMeshFast(st.tab === "mesh");
     const placed = [];
-    FS.drawSketch(ctx, V, st.sk, { hl: (st.hl || []).concat(st.hlHover || []), hl2: st.hl2 || [], sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    FS.drawSketch(ctx, V, st.sk, { hl: (st.hl || []).concat(st.hlHover || []), hl2: st.hl2 || [], sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh" || (st.tab === "sketch" && LS.get("fsm.bcArrows", "on") !== "off"), arrows: !res && LS.get("fsm.bcArrows", "on") === "on", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
     if (Rg && (st.tab !== "sketch" || st.tool === "select")) FS.drawRegionLabels(ctx, V, Rg, placed);
     if (Rg && st.selFace != null && Rg.faces[st.selFace]) FS.drawFaceHighlight(ctx, V, Rg.faces[st.selFace], "Area " + (st.selFace + 1), placed);   // tag on top, dodging labels
     drawPreview();
@@ -1282,7 +1282,7 @@
       const lims = () => [+box.dataset.lo, +box.dataset.hi], lg = box.dataset.log === "1";
       const val = (t) => { const [a, b] = lims(); return lg ? Math.exp(Math.log(a) + t * (Math.log(b) - Math.log(a))) : a + t * (b - a); };
       const place = () => { const v = numU(f.value, q === "count" ? "ratio" : q), [a, b] = lims(); if (v == null) return; const t = lg ? (Math.log(v) - Math.log(a)) / (Math.log(b) - Math.log(a)) : (v - a) / (b - a); r.value = Math.max(0, Math.min(1000, Math.round(1000 * t))); };
-      r.oninput = () => { f.value = fmtIn(+toD(val(r.value / 1000)).toPrecision(4)); };
+      r.oninput = () => { f.value = fmtIn(+toD(val(r.value / 1000)).toPrecision(4)); f.dispatchEvent(new Event("live")); };
       r.onchange = () => { r.oninput(); f.dispatchEvent(new Event("change")); };
       f.addEventListener("change", place);
       const setLim = () => {
@@ -1402,7 +1402,9 @@
       const pdp = root.querySelector("#pdp"); if (pdp) pdp.onchange = () => { const v = numU(pdp.value, "pressure"); if (v == null) return; snapshot(); e.bc.per = Object.assign({}, e.bc.per, { dp: v }); changed(false); };
       const bco = root.querySelector("#bCorr"); if (bco) bco.onclick = () => corrSheet(e);
       root.querySelectorAll("[data-prof]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flowVal = [x.bc.flowVal[0], +b.dataset.prof]; }, false));
-      const bind = (id, q, fn) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = numU(el.value, q); if (v != null) { snapshot(); for (const x of st.sel) fn(x, v); changed(false); } }; };
+      const bind = (id, q, fn) => { const el = root.querySelector("#" + id); if (!el) return; let live = false;
+        el.addEventListener("live", () => { const v = numU(el.value, q); if (v == null) return; if (!live) { snapshot(); live = true; } for (const x of st.sel) fn(x, v); render(); });   // arrows follow the slider
+        el.onchange = () => { const v = numU(el.value, q); if (v != null) { if (!live) snapshot(); live = false; for (const x of st.sel) fn(x, v); changed(false); } }; };
       const fq = { rotating: "angvel", flowrate: "flowline", pressure: "pressure" }[bc.flow] || "velocity";
       bind("fv0", fq, (x, v) => { x.bc.flowVal[0] = v; }); bind("fv1", bc.flow === "rotating" ? "length" : "velocity", (x, v) => { x.bc.flowVal[1] = v; }); bind("fv2", "length", (x, v) => { x.bc.flowVal[2] = v; });
       root.querySelectorAll("[data-ifc]").forEach((b) => b.onclick = () => { snapshot(); for (const x of st.sel) st.sk.ifaces[x.id] = b.dataset.ifc; changed(false); bcSheet(); });
@@ -2950,6 +2952,8 @@
   function settingsSheet() {
     openSheet(`<h2>Settings</h2>
       <h3>Mode</h3>${chipRow("smode", [["simple", "Simple (shapes)"], ["advanced", "Advanced (sketch tools)"]], MODE)}
+      <h3>Boundary conditions on the drawing</h3>${chipRow("sbca", [["on", "Arrows + values"], ["labels", "Values only"], ["off", "Hide"]], LS.get("fsm.bcArrows", "on"))}
+      <div class="sub">Arrows show inlets, moving walls, pressure, heat flux and structural loads; their length follows the value.</div>
       <h3>Sketch tool panel</h3>${chipRow("srail", [["left", "Left side"], ["right", "Right side"], ["off", "Off (toolbar only)"]], LS.get("fsm.rail", "left"))}
       <div class="sub">The side panel groups the sketch tools (Draw, Modify, Copy & arrange, Define, Helpers); a group opens when you hover over it with a mouse or an S Pen / EMR pen, or when you tap it.</div>
       <div class="list">
@@ -2961,6 +2965,7 @@
       </div>
       <div class="btnrow"><button class="btn primary" id="sOk">Done</button></div>`, (root) => {
       root.querySelectorAll("[data-smode]").forEach((b) => b.onclick = () => { setMode(b.dataset.smode); settingsSheet(); });
+      root.querySelectorAll("[data-sbca]").forEach((b) => b.onclick = () => { LS.set("fsm.bcArrows", b.dataset.sbca); render(); settingsSheet(); });
       root.querySelectorAll("[data-srail]").forEach((b) => b.onclick = () => { LS.set("fsm.rail", b.dataset.srail); if (window.__rail) window.__rail.update(); settingsSheet(); });
       root.querySelector("#sUnits").onclick = unitsSheet; root.querySelector("#sLook").onclick = appearanceSheet;
       root.querySelector("#sPhone").onclick = phoneSheet; root.querySelector("#sBg").onclick = backgroundSheet; root.querySelector("#sKeys").onclick = shortcutsSheet;

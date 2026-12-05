@@ -207,6 +207,99 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
     }
   };
+
+  /* Boundary conditions as arrows on the sketch. Each edge gets a row of arrows: inflow / pressure / heat flux /
+     structural loads point into the material, moving and rotating walls along the edge, supports get hatching or
+     rollers. Arrow length follows the magnitude, relative to the largest value of the same kind in the model
+     (so a 2 m/s inlet draws twice as long as a 1 m/s one), between 12 and 46 px. */
+  FS.BC_STRUCT_COLOR = { disp: "#6a1b9a", pressure: "#c62828", traction: "#ef6c00", force: "#d84315", fixed: "#37474f", roller: "#37474f" };
+  FS.bcArrowItems = function (sk) {
+    const ph = sk.physics || {}, struct = !!(ph.struct && ph.struct.on), mag = !!(ph.mag && ph.mag.on), out = [];
+    if (mag) return out;
+    for (const e of sk.entities) {
+      const b = e.bc || {};
+      if (struct) {
+        const t = b.sbc || "free", v = b.sval || [0, 0];
+        if (t === "pressure") out.push({ e, grp: "spress", kind: "normal", m: +v[0] || 0, col: FS.BC_STRUCT_COLOR.pressure });
+        else if (t === "traction") out.push({ e, grp: "strac", kind: "vec", vec: [+v[0] || 0, +v[1] || 0], col: FS.BC_STRUCT_COLOR.traction });
+        else if (t === "force") out.push({ e, grp: "sforce", kind: "vec", vec: [+v[0] || 0, +v[1] || 0], col: FS.BC_STRUCT_COLOR.force, few: true });
+        else if (t === "disp") out.push({ e, grp: "sdisp", kind: "vec", vec: [+v[0] || 0, +v[1] || 0], col: FS.BC_STRUCT_COLOR.disp, hollow: true });
+        else if (t === "fixed" || t === "roller") out.push({ e, grp: t, kind: t, col: FS.BC_STRUCT_COLOR[t] });
+        continue;
+      }
+      const f = b.flow, fv = b.flowVal || [], col = FS.FLOW_COLOR[f];
+      if (f === "inlet" || f === "flowrate") {
+        const U = f === "flowrate" ? (+fv[0] || 0) / Math.max(e.length(), 1e-12) : (+fv[0] || 0), prof = Math.round(+fv[1] || 0), ang = fv[2];
+        const dir = ang !== undefined && ang !== null && ang !== "" && isFinite(+ang) && f === "inlet" ? +ang * Math.PI / 180 : null;
+        if (prof !== 2) out.push({ e, grp: "vel", kind: dir == null ? "normal" : "dir", dir, m: U, prof: prof === 1, col });
+      } else if (f === "moving") out.push({ e, grp: "vel", kind: "vec", vec: [+fv[0] || 0, +fv[1] || 0], col, inset: true });
+      else if (f === "rotating" && (e.c || fv.length > 2)) out.push({ e, grp: "vel", kind: "rot", w: +fv[0] || 0, c: e.c || [+fv[1] || 0, +fv[2] || 0], col, inset: true });
+      else if (f === "pressure") out.push({ e, grp: "pres", kind: "normal", m: +fv[0] || 0, col });
+      else if (f === "outlet") out.push({ e, grp: "out", kind: "normal", m: -1, fixed: true, col });
+      if (b.heat === "flux") out.push({ e, grp: "flux", kind: "normal", m: +(b.heatVal || [])[0] || 0, col: "#f9a825", wavy: true });
+    }
+    return out;
+  };
+  FS.drawBCArrows = function (ctx, v, sk, opt) {
+    opt = opt || {};
+    const items = FS.bcArrowItems(sk).filter((it) => !(opt.internal && opt.internal.has(it.e.id)));
+    if (!items.length) return;
+    let R = null; try { R = FS.regions(sk); } catch (e) { }
+    const inside = (x, y, fluidOnly) => { if (!R) return false; const fi = R.face(x, y); return fi >= 0 && (!fluidOnly || R.faces[fi].kind === "fluid"); };
+    // largest magnitude per group
+    const mx = {};
+    const mag = (it, P) => it.kind === "vec" ? Math.hypot(it.vec[0], it.vec[1]) : it.kind === "rot" ? Math.abs(it.w) * Math.hypot(P[0] - it.c[0], P[1] - it.c[1]) : Math.abs(it.m || 0);
+    for (const it of items) { const P = it.e.point(0.5); mx[it.grp] = Math.max(mx[it.grp] || 0, mag(it, P)); }
+    const Lmin = 12 * (opt.px || 1), Lmax = 46 * (opt.px || 1), px = opt.px || 1;
+    const lenOf = (it, m) => it.fixed ? 18 * px : mx[it.grp] > 0 && Math.abs(m) > 1e-12 * mx[it.grp] ? Lmin + (Lmax - Lmin) * Math.min(1, Math.abs(m) / mx[it.grp]) : 0;
+    const head = (x0, y0, x1, y1, col, hollow) => {
+      const L = Math.hypot(x1 - x0, y1 - y0); if (L < 3) return;
+      const ux = (x1 - x0) / L, uy = (y1 - y0) / L, hl = Math.min(9 * px, 0.45 * L), hw = 0.55 * hl;
+      ctx.strokeStyle = col; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - ux * hl * 0.8, y1 - uy * hl * 0.8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - ux * hl - uy * hw, y1 - uy * hl + ux * hw); ctx.lineTo(x1 - ux * hl + uy * hw, y1 - uy * hl - ux * hw); ctx.closePath();
+      if (hollow) { ctx.fillStyle = "#fff"; ctx.fill(); ctx.stroke(); } else { ctx.fillStyle = col; ctx.fill(); }
+    };
+    ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const it of items) {
+      const e = it.e, Ls = e.length() * v.s; if (Ls < 6) continue;
+      const n = it.few ? Math.max(1, Math.min(5, Math.round(Ls / 70))) : Math.max(3, Math.min(14, Math.round(Ls / 34)));
+      const fluidOnly = it.grp === "vel" || it.grp === "pres" || it.grp === "out";
+      for (let k = 0; k < n; k++) {
+        const t = e.kind === "circle" ? (k + 0.5) / n : n === 1 ? 0.5 : 0.1 + 0.8 * k / (n - 1);
+        const P = e.point(t), dt = 1e-4, A = e.point(Math.max(0, t - dt)), B = e.point(Math.min(1, t + dt));
+        let tx = B[0] - A[0], ty = B[1] - A[1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+        let nx = -ty, ny = tx;                               // world normal; flip to point into the material
+        const eps = 4 / v.s;
+        const inL = inside(P[0] + nx * eps, P[1] + ny * eps, fluidOnly), inR = inside(P[0] - nx * eps, P[1] - ny * eps, fluidOnly);
+        if (!inL && inR) { nx = -nx; ny = -ny; }
+        const X = v.sx(P[0]), Y = v.sy(P[1]), sn = [nx, -ny];  // screen-space inward normal (y down)
+        if (it.kind === "fixed" || it.kind === "roller") {     // supports drawn on the outside
+          const ox = -sn[0], oy = -sn[1];
+          ctx.strokeStyle = it.col; ctx.lineWidth = 1.6 * px;
+          if (it.kind === "fixed") { const sx = tx, sy = -ty; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + ox * 9 * px - sx * 6 * px, Y + oy * 9 * px - sy * 6 * px); ctx.stroke(); }
+          else { ctx.beginPath(); ctx.arc(X + ox * 6 * px, Y + oy * 6 * px, 4.5 * px, 0, 7); ctx.stroke(); }
+          continue;
+        }
+        let ux, uy, m;                                         // screen direction and magnitude
+        if (it.kind === "normal") { m = it.m * (it.prof ? 4 * t * (1 - t) : 1); ux = sn[0] * Math.sign(m || 1); uy = sn[1] * Math.sign(m || 1); }
+        else if (it.kind === "dir") { m = it.m * (it.prof ? 4 * t * (1 - t) : 1); ux = Math.cos(it.dir) * Math.sign(m || 1); uy = -Math.sin(it.dir) * Math.sign(m || 1); }
+        else if (it.kind === "rot") { const rx = P[0] - it.c[0], ry = P[1] - it.c[1]; const vx = -it.w * ry, vy = it.w * rx; m = Math.hypot(vx, vy); ux = vx / (m || 1); uy = -vy / (m || 1); }
+        else { m = Math.hypot(it.vec[0], it.vec[1]); ux = it.vec[0] / (m || 1); uy = -it.vec[1] / (m || 1); }
+        const L = lenOf(it, m); if (!(L > 0)) continue;
+        // arrows that push into the material end at the edge; outflow / tangential ones start at it
+        const into = ux * sn[0] + uy * sn[1];
+        let x0, y0, x1, y1;
+        if (!it.inset && Math.abs(into) < 0.5 && it.grp !== "vel") { const o = 10 * px; x0 = X - sn[0] * o - ux * L / 2; y0 = Y - sn[1] * o - uy * L / 2; x1 = x0 + ux * L; y1 = y0 + uy * L; }   // load along the edge: beside it, outside
+        else if (it.inset) { const o = 7 * px; x0 = X + sn[0] * o - ux * L / 2; y0 = Y + sn[1] * o - uy * L / 2; x1 = x0 + ux * L; y1 = y0 + uy * L; }
+        else if (into < -0.2) { x0 = X + sn[0] * 2; y0 = Y + sn[1] * 2; x1 = x0 + ux * L; y1 = y0 + uy * L; }
+        else if (it.grp === "vel" || it.grp === "out") { x0 = X; y0 = Y; x1 = X + ux * L; y1 = Y + uy * L; }   // velocity: starts at the inlet, into the fluid
+        else { x1 = X - sn[0] * 2; y1 = Y - sn[1] * 2; x0 = x1 - ux * L; y0 = y1 - uy * L; }                       // loads: arrive at the surface
+        head(x0, y0, x1, y1, it.col, it.hollow);
+        if (opt.arrowBoxes) opt.arrowBoxes.push([Math.min(x0, x1) - 5, Math.min(y0, y1) - 5, Math.max(x0, x1) + 5, Math.max(y0, y1) + 5]);
+      }
+    }
+    ctx.restore();
+  };
   FS.drawSketch = function (ctx, v, sk, opt) {
     opt = opt || {};
     const sel = opt.sel || [];
@@ -222,6 +315,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
     }
     drawHighlights(ctx, v, opt, false);                 // bands under the labels
+    if (opt.arrows && !opt.thin) { opt.arrowBoxes = []; FS.drawBCArrows(ctx, v, sk, opt); }   // arrows on top of the selection band: they follow the menu live
     if (opt.thin) { drawLabels(ctx, v, sk, opt); drawHighlights(ctx, v, opt, true); return; }   // results view: outlines only
     // vertices
     const ends = [];
@@ -283,19 +377,29 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         let t = "";
         const U = FS.U, V3 = (x, q) => U.fmt(+x, q, 3);
         if (opt.internal && opt.internal.has(e.id)) continue;           // interfaces between areas carry no BC label
-        const f = e.bc.flow, fv = e.bc.flowVal;
-        if (f !== "wall") t += ({ inlet: "inlet " + (+fv[1] === 2 ? "f(x,y,s)" : V3(fv[0], "velocity")), moving: "moving " + V3(Math.hypot(+fv[0], +fv[1]), "velocity"), rotating: "ω=" + V3(fv[0], "angvel"), flowrate: "Q=" + V3(fv[0], "flowline"), pressure: "p=" + V3(fv[0], "pressure"), periodic: "periodic" + (e.bc.per && +e.bc.per.dp ? " Δp=" + V3(e.bc.per.dp, "pressure") : ""), outlet: "outlet", slip: "symmetry" })[f] || f;
-        if (e.bc.heat !== "insulated") t += (t ? " · " : "") + ({ temperature: e.bc.texpr ? "T(x,y,s)" : "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature"), radiation: "ε=" + (+e.bc.heatVal[0]).toPrecision(2) + ", T_sur=" + V3(e.bc.heatVal[1], "temperature"), convrad: "h=" + V3(e.bc.heatVal[0], "htc") + ", ε=" + (+e.bc.heatVal[2]).toPrecision(2) })[e.bc.heat];
+        const f = e.bc.flow, fv = e.bc.flowVal, ph = sk.physics || {};
+        if (ph.struct && ph.struct.on) {                                   // structural: supports and loads
+          const sb = e.bc.sbc || "free", sv = e.bc.sval || [0, 0], vec = (q) => sv[1] ? `(${V3(sv[0], q)}, ${V3(sv[1], q)})` : V3(sv[0], q);
+          t = ({ fixed: "fixed", roller: "roller", pressure: "p=" + V3(sv[0], "stress"), traction: "t=" + vec("stress"), force: "F=" + (sv[1] ? `(${(+sv[0]).toPrecision(3)}, ${(+sv[1]).toPrecision(3)}) N` : (+sv[0]).toPrecision(3) + " N"), disp: "u=" + vec("length") })[sb] || "";
+        } else if (ph.mag && ph.mag.on) t = "";
+        else if (f !== "wall") t += ({ inlet: "inlet " + (+fv[1] === 2 ? "f(x,y,s)" : V3(fv[0], "velocity")), moving: "moving " + V3(Math.hypot(+fv[0], +fv[1]), "velocity"), rotating: "ω=" + V3(fv[0], "angvel"), flowrate: "Q=" + V3(fv[0], "flowline"), pressure: "p=" + V3(fv[0], "pressure"), periodic: "periodic" + (e.bc.per && +e.bc.per.dp ? " Δp=" + V3(e.bc.per.dp, "pressure") : ""), outlet: "outlet", slip: "symmetry" })[f] || f;
+        if (e.bc.heat !== "insulated" && !(ph.struct && ph.struct.on) && !(ph.mag && ph.mag.on)) t += (t ? " · " : "") + ({ temperature: e.bc.texpr ? "T(x,y,s)" : "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature"), radiation: "ε=" + (+e.bc.heatVal[0]).toPrecision(2) + ", T_sur=" + V3(e.bc.heatVal[1], "temperature"), convrad: "h=" + V3(e.bc.heatVal[0], "htc") + ", ε=" + (+e.bc.heatVal[2]).toPrecision(2) })[e.bc.heat];
         if (!t) continue;
-        const p = e.point(e.kind === "circle" ? 0.125 : 0.5), X = v.sx(p[0]) + 8, Y = v.sy(p[1]) - 12;
-        const w = ctx.measureText(t).width + 10;
+        const p = e.point(e.kind === "circle" ? 0.125 : 0.5), w = ctx.measureText(t).width + 10, ab = opt.arrowBoxes || [];
+        const ov = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+        // next to the edge midpoint, trying a few spots so the label does not cover the BC arrows
+        let X = 0, Y = 0, box = null;
+        for (const [dx, dy] of [[8, -12], [8, 14], [-w - 2, -12], [-w - 2, 14], [8, -34], [8, 36]]) {
+          X = v.sx(p[0]) + dx; Y = v.sy(p[1]) + dy; const b = [X - 5, Y - 9, X - 5 + w, Y + 9];
+          if (!ab.some((q) => ov(b, q))) { box = b; break; }
+        }
+        if (!box) { X = v.sx(p[0]) + 8; Y = v.sy(p[1]) - 12; box = [X - 5, Y - 9, X - 5 + w, Y + 9]; }
         // one label per spot: skip labels that would overlap one already drawn (e.g. many fin edges)
-        const box = [X - 5, Y - 9, X - 5 + w, Y + 9];
-        if (placed.some((b) => (box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3]) ||
+        if (placed.some((b) => ov(box, b) ||
           (b.t === t && Math.hypot(b[0] - box[0], b[1] - box[1]) < 90))) continue;   // same label nearby
         box.t = t; placed.push(box);
         ctx.fillStyle = "rgba(255,255,255,.88)"; ctx.fillRect(X - 5, Y - 9, w, 18);
-        ctx.fillStyle = FS.FLOW_COLOR[e.bc.flow]; ctx.fillText(t, X, Y);
+        ctx.fillStyle = ph.struct && ph.struct.on ? (FS.BC_STRUCT_COLOR[e.bc.sbc] || "#37474f") : FS.FLOW_COLOR[e.bc.flow]; ctx.fillText(t, X, Y);
       }
       ctx.textBaseline = "alphabetic";
     }
