@@ -2487,10 +2487,10 @@
   function hitDim(x, y) { for (const h of st.dimHits || []) if (h.box && x >= h.box[0] - 4 && x <= h.box[2] + 4 && y >= h.box[1] - 4 && y <= h.box[3] + 4) return h; return null; }
   function dragDim(h, x, y) {             // move a dimension: offset of the dimension line, leader angle, or arc radius
     const W = [V.wx(x), V.wy(y)], r = h.r;
-    if (h.kind === "lin") { const L = h.n[0] * W[0] + h.n[1] * W[1], [lo, hi] = h.s; r.off = L >= hi ? L - hi : L <= lo ? L - lo : (L - lo < hi - L ? -1e-12 : 1e-12); }
+    if (h.kind === "lin") { const L = h.n[0] * W[0] + h.n[1] * W[1], [lo, hi] = h.s; r.doff = L >= hi ? L - hi : L <= lo ? L - lo : (L - lo < hi - L ? -1e-12 : 1e-12); }
     else if (h.kind === "rad") { r.ang = Math.atan2(W[1] - h.c[1], W[0] - h.c[0]); r.loff = Math.max(0, Math.hypot(W[0] - h.c[0], W[1] - h.c[1]) - h.R); }
-    else if (h.kind === "ang") r.off = Math.max(1e-12, Math.hypot(W[0] - h.O[0], W[1] - h.O[1]));
-    else if (h.kind === "ord") r.off = h.hz ? h.top - W[1] : W[0] - h.top;
+    else if (h.kind === "ang") r.doff = Math.max(1e-12, Math.hypot(W[0] - h.O[0], W[1] - h.O[1]));
+    else if (h.kind === "ord") r.doff = h.hz ? h.top - W[1] : W[0] - h.top;
   }
   function dimEditSheet(r) {
     const ang = r.type === "angle", q = ang ? "angle" : "length", lin = ["length", "distance", "hdist", "vdist"].includes(r.type);
@@ -2510,8 +2510,8 @@
         changed(); toast(`${FS.REL_NAMES[r.type]} ${ang ? fU(v, "angle") : fU(v, "length")}`); dimEditSheet(r);
       };
       root.querySelectorAll("[data-deDia]").forEach((b) => b.onclick = () => { snapshot(); r.dia = b.dataset.dedia === "1"; autosave(); dimEditSheet(r); });
-      root.querySelectorAll("[data-deSty]").forEach((b) => b.onclick = () => { snapshot(); if (b.dataset.desty) r.style = b.dataset.desty; else delete r.style; delete r.off; autosave(); dimEditSheet(r); });
-      root.querySelector("#dePlace").onclick = () => { snapshot(); delete r.off; delete r.ang; delete r.loff; autosave(); render(); };
+      root.querySelectorAll("[data-deSty]").forEach((b) => b.onclick = () => { snapshot(); if (b.dataset.desty) r.style = b.dataset.desty; else delete r.style; delete r.doff; autosave(); dimEditSheet(r); });
+      root.querySelector("#dePlace").onclick = () => { snapshot(); delete r.doff; delete r.ang; delete r.loff; autosave(); render(); };
       root.querySelector("#deDel").onclick = () => { snapshot(); st.sk.rel.splice(st.sk.rel.indexOf(r), 1); FS.solveRelations(st.sk); changed(); done(); };
       root.querySelector("#deOk").onclick = done;
     });

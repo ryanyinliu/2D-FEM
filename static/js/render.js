@@ -670,7 +670,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
    - unidirectional text (always reads horizontally), centred in a break of the dimension line
    - radius "R" and diameter "⌀" with a leader aimed at the centre and a horizontal landing at the text
    - angles with an arc dimension line centred on the vertex
-   Placement is kept per dimension (r.off: offset in model units, r.ang: leader angle) so it follows the geometry. */
+   Placement is kept per dimension (r.doff: offset in model units, r.ang: leader angle) so it follows the geometry. */
 (function (FS) {
   const GAP = 3, OVER = 6, AL = 10, AW = 3.4, DEF = 30;              // px: ext-line gap / overshoot, arrow length / half-width, default offset
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1]], add = (a, b) => [a[0] + b[0], a[1] + b[1]], mul = (a, k) => [a[0] * k, a[1] * k];
@@ -702,7 +702,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return null;
   };
   FS.drawDimensions = function (g, v, sk, opt) {
-    opt = opt || {}; const out = [], rs = (sk.rel || []).filter((r) => FS.isDimension(r) && !r.off_);
+    opt = opt || {}; const out = [], rs = (sk.rel || []).filter((r) => FS.isDimension(r));
     if (!rs.length) return out;
     const S = (p) => [v.sx(p[0]), v.sy(p[1])], W = (s) => [v.wx(s[0]), v.wy(s[1])];
     let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
@@ -725,7 +725,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (G.kind === "lin" && r.style === "ord" && (r.type === "hdist" || r.type === "vdist")) {
         // ordinate / basepoint: every value measured from the base point, written along a common row
         const hz = r.type === "hdist", ax = hz ? 1 : 0;              // hz: row above the part, extension lines vertical
-        const base = G.p, pt = G.q, rowW = hz ? lo[1] - (r.off != null ? r.off : DEF / v.s) : hi[0] + (r.off != null ? r.off : DEF / v.s);
+        const base = G.p, pt = G.q, rowW = hz ? lo[1] - (r.doff != null ? r.doff : DEF / v.s) : hi[0] + (r.doff != null ? r.doff : DEF / v.s);
         const ordLine = (p, t) => {
           const a = S(p), e = hz ? [a[0], v.sy(rowW)] : [v.sx(rowW), a[1]], d = nrm(sub(e, a));
           if (len(sub(e, a)) > GAP + 1) line(g, add(a, mul(d, GAP)), e);
@@ -744,7 +744,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (G.kind === "lin") {
         const u = G.u, n = [-u[1], u[0]];                                    // model-space measuring direction and its normal
         const s1 = dot(n, G.p), s2 = dot(n, G.q), smax = Math.max(s1, s2), smin = Math.min(s1, s2);
-        let off = r.off;
+        let off = r.doff;
         if (off == null) {                                                     // default: outside the part, stacked like baseline dimensions
           const side = dot(n, sub(add(G.p, G.q).map((x) => x / 2), mid)) >= 0 ? 1 : -1; off = side * DEF / v.s;
           const span = [Math.min(dot(u, G.p), dot(u, G.q)), Math.max(dot(u, G.p), dot(u, G.q))];
@@ -812,7 +812,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const O = G.O, ua = nrm(sub(G.a, O)), ub0 = nrm(sub(G.b, O));
         const want = r.v * Math.PI / 180, raw = Math.acos(Math.max(-1, Math.min(1, dot(ua, ub0))));
         const ub = Math.abs(raw - want) <= Math.abs(Math.PI - raw - want) ? ub0 : mul(ub0, -1);   // the wedge that shows the dimensioned value
-        const rad = r.off != null ? r.off : DEF * 1.6 / v.s;
+        const rad = r.doff != null ? r.doff : DEF * 1.6 / v.s;
         let t0 = Math.atan2(ua[1], ua[0]), t1 = Math.atan2(ub[1], ub[0]), sw = t1 - t0;
         while (sw > Math.PI) sw -= 2 * Math.PI; while (sw < -Math.PI) sw += 2 * Math.PI;
         const Os = S(O), Rs = rad * v.s;
