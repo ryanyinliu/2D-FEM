@@ -77,6 +77,13 @@ button { font: inherit; color: inherit; }
 .swatch { width: 18px; height: 6px; border-radius: 3px; flex: none; }
 .switch { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--soft-line); font-size: 15px; }
 .switch input { width: 24px; height: 24px; }
+table.dev { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.dev th { position: sticky; top: 0; z-index: 1; background: var(--surface2); text-align: left; font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 12px; }
+table.dev td { padding: 7px 4px; border-bottom: 1px solid var(--soft-line); cursor: pointer; }
+table.dev td.num { text-align: right; font-family: ui-monospace, monospace; white-space: nowrap; }
+table.dev tr.on td { background: color-mix(in srgb, var(--accent, #1e88e5) 18%, transparent); font-weight: 600; }
+table.dev .brand { display: block; font-size: 11px; opacity: 0.65; }
+.devbox { max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; margin-top: 6px; }
 table.kv { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.kv td { padding: 7px 2px; border-bottom: 1px solid var(--soft-line); }
 table.kv td:last-child { text-align: right; font-family: ui-monospace, monospace; font-size: 13px; }

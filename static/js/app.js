@@ -1126,6 +1126,7 @@
     const nh = st.nextHL; st.nextHL = null; st.hlHover = null;
     st.selFace = st.nextFace != null ? st.nextFace : null; st.nextFace = null;          // area menus highlight their area
     if (mount) mount($("sheetBody"));
+    { const dv = $("sheetBody").querySelector("#devOn"); if (dv && !dv.onchange) bindDevSection($("sheetBody"), physicsSheet); }   // the Physics menus' mesh section
     bindSliders($("sheetBody"));
     bindHLRows($("sheetBody"));
     setHL(nh ? nh.a : [], nh ? nh.b : []);
@@ -1213,12 +1214,64 @@
      Limits are remembered per field on the device (in SI). The number field keeps its id, so the sheet's
      own change handler commits the value; the bar moves the field and fires "change" when released. */
   const LIMS = () => LS.get("fsm.lims", {});
+  /* ---- phone mesh limit: the phone model (detected, or picked from the table) sets the largest mesh (FS.DEVICES in devices.js) */
+  const IS_ANDROID = /Android/i.test(navigator.userAgent || "");
+  let devDetected = null, devModel = "";
+  (function detectDevice() {
+    devModel = FS.uaModel(navigator.userAgent); devDetected = FS.matchDevice(devModel);
+    try { if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(["model"]).then((v) => { if (v && v.model && !devDetected) { devModel = v.model; devDetected = FS.matchDevice(v.model); } }).catch(() => { }); } catch (e) { }
+  })();
+  function devState() { const s = LS.get("fsm.dev", null) || {}; return { on: s.on != null ? !!s.on : IS_ANDROID, id: s.id || null }; }
+  function devSet(patch) { LS.set("fsm.dev", Object.assign(devState(), patch)); }
+  function devCurrent() { const s = devState(); return (s.id && FS.deviceById(s.id)) || devDetected || FS.genericDevice(navigator.deviceMemory || 4); }
+  function devLimit() { const s = devState(); if (!s.on) return null; const d = devCurrent(); return { d, max: d.cells }; }
+  /* smallest global element size h whose estimated mesh fits the limit (two secant steps on N ~ 1/h^2) */
+  function devHFloor() {
+    const L = devLimit(); if (!L || !st.sk || !st.sk.entities.length) return null;
+    try {
+      FS.ensureModel(st.sk); let h = st.sk.physics.h;
+      for (let k = 0; k < 3; k++) { const n = FS.estimateElements(st.sk, h); if (!(n > 0)) return null; const hn = h * Math.sqrt(n / L.max); if (Math.abs(hn - h) < 0.02 * h) { h = hn; break; } h = hn; }
+      return isFinite(h) && h > 0 ? h : null;
+    } catch (e) { return null; }
+  }
+  /* the phone section of the mesh-size menus: toggle, current phone, searchable table */
+  function devSection(open) {
+    const s = devState(), cur = devCurrent(), L = devLimit(), hf = L ? devHFloor() : null, c = FS.deviceCells(cur);
+    const how = s.id ? "chosen from the table" : devDetected ? `detected (${devModel})` : `not recognised${devModel ? ` (${devModel})` : ""}: generic row from the reported memory`;
+    const rows = FS.DEVICES.map((d) => `<tr data-dev="${d.id}" class="${d.id === cur.id ? "on" : ""}" data-q="${(d.brand + " " + d.name + " " + d.chip + " " + d.codes.join(" ")).toLowerCase()}"><td><span class="brand">${d.brand}</span>${d.name}</td><td>${d.chip}</td><td class="num">${d.ram} GB</td><td class="num">${d.cells.toLocaleString()}</td></tr>`).join("");
+    return `<h3>Phone mesh limit</h3>
+      <label class="switch">Limit mesh to my phone<input type="checkbox" id="devOn" ${s.on ? "checked" : ""}></label>
+      <div class="sub">Phone: <b>${cur.brand === "Other" ? "" : cur.brand + " "}${cur.name}</b> — ${how}. Up to <b>${cur.cells.toLocaleString()}</b> elements (set by ${c.by === "time" ? "solve time" : "memory"}).${L ? (hf ? ` Smallest global element size here ≈ <b>${fU(hf, "length", 3)}</b>; the size sliders stop there and a mesh that comes out larger is coarsened automatically.` : " A mesh that comes out larger is coarsened automatically.") : " <b>Off:</b> no limit (big meshes may be slow or run out of memory)."}</div>
+      <details id="devDet" ${open ? "open" : ""}><summary>Phone model table (${FS.DEVICES.length} models) — tap a row to choose</summary>
+      <div class="row"><input id="devQ" type="search" placeholder="Search: S24, Pixel 8, Tab S8, OnePlus…" style="flex:1"></div>
+      <div class="btnrow" style="margin-top:4px"><button class="btn" id="devAuto"${s.id ? "" : " disabled"}>Use detected phone${devDetected ? ` (${devDetected.name})` : ""}</button></div>
+      <div class="devbox"><table class="dev"><thead><tr><th>Model</th><th>Chip</th><th>RAM</th><th>Max elements</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="sub">Max elements: a normal steady flow + heat solve finishes in about 5 minutes on that phone and fits in the memory the app may use. Transient and turbulent (airfoil RANS) solves take much longer on the same mesh.</div></details>`;
+  }
+  function bindDevSection(root, reopen0) {
+    const on = root.querySelector("#devOn"); if (!on) return;
+    const reopen = () => { const y = $("sheet").scrollTop; reopen0(); $("sheet").scrollTop = y; };   // keep the menu where it was
+    on.onchange = () => { devSet({ on: on.checked }); reopen(); };
+    const q = root.querySelector("#devQ");
+    if (q) q.oninput = () => { const t = q.value.trim().toLowerCase(); root.querySelectorAll("tr[data-dev]").forEach((r) => { r.style.display = !t || t.split(/\s+/).every((w) => r.dataset.q.includes(w)) ? "" : "none"; }); };
+    root.querySelectorAll("tr[data-dev]").forEach((r) => r.onclick = () => { devSet({ id: r.dataset.dev, on: true }); const d = FS.deviceById(r.dataset.dev); toast(`${d.name}: up to ${d.cells.toLocaleString()} elements`); reopen(); });
+    const au = root.querySelector("#devAuto"); if (au) au.onclick = () => { devSet({ id: null }); reopen(); };
+    const sel = root.querySelector("tr.on"); const box = root.querySelector(".devbox");
+    if (sel && box) requestAnimationFrame(() => { box.scrollTop = Math.max(0, sel.offsetTop - 60); });
+  }
+  function phoneSheet() {
+    openSheet(`<h2>Phone & mesh size limit</h2><div class="sub">The phone model sets the largest mesh this app builds, so solves stay quick and never run out of memory. The element-size sliders in the Mesh and Physics menus follow the limit.</div>${devSection(true)}
+      <div class="btnrow"><button class="btn primary" id="pOk">Done</button></div>`, (root) => { bindDevSection(root, phoneSheet); root.querySelector("#pOk").onclick = () => settingsSheet(); });
+  }
   function sliderU(id, label, si, q, lo, hi, help, log) {
-    const L = LIMS()[id] || {}, a = L.lo != null ? L.lo : lo, b = L.hi != null ? L.hi : hi;
+    const L = LIMS()[id] || {}; let a = L.lo != null ? L.lo : lo; const b = L.hi != null ? L.hi : hi;
+    // element-size sliders: the phone limit sets the lower end
+    const floor = (id === "h" || id === "mh") && q === "length" ? devHFloor() : null;
+    if (floor && a < floor) a = Math.min(floor, 0.999 * b);
     const d = (v) => q === "count" ? v : U.toDisp(v, q), lg = log && a > 0 && b > 0;
     const pos = (v) => { if (!(isFinite(v) && isFinite(a) && isFinite(b))) return 0; const t = lg ? (Math.log(v) - Math.log(a)) / (Math.log(b) - Math.log(a)) : (v - a) / (b - a); return Math.max(0, Math.min(1000, Math.round(1000 * t))); };
     const field = q === "count" ? inp(id, label, si, help) : inpU(id, label, si, q, help);
-    return `<div class="slider" data-sl="${id}" data-q="${q}" data-lo="${a}" data-hi="${b}" data-log="${lg ? 1 : 0}">${field}
+    return `<div class="slider" data-sl="${id}" data-q="${q}" data-lo="${a}" data-hi="${b}" data-log="${lg ? 1 : 0}"${floor ? ` data-floor="${a}"` : ""}>${field}
       <div class="sl-row"><input class="lim" id="${id}_lo" type="number" step="any" inputmode="decimal" value="${fmtIn(d(a))}" aria-label="lower limit"><input type="range" id="${id}_r" min="0" max="1000" step="1" value="${pos(+si)}" aria-label="${label}"><input class="lim" id="${id}_hi" type="number" step="any" inputmode="decimal" value="${fmtIn(d(b))}" aria-label="upper limit"></div></div>`;
   }
   function bindSliders(root) {
@@ -1238,6 +1291,13 @@
         box.dataset.lo = a; box.dataset.hi = b; const all = LIMS(); all[id] = { lo: a, hi: b }; LS.set("fsm.lims", all); place();
       };
       lo.onchange = setLim; hi.onchange = setLim;
+      if (box.dataset.floor) {
+        const fl = +box.dataset.floor, dv = devCurrent();
+        box.addEventListener("change", (ev) => {
+          if (ev.target === f) { const v = numU(f.value, q); if (v != null && v < fl * 0.999) { f.value = fmtIn(+toD(fl).toPrecision(4)); toast(`${dv.name} limit: smallest element size ${fU(fl, "length", 3)} (turn the phone limit off in Settings for finer meshes)`, false, 3500); } }
+          else if (ev.target === lo) { const v = toSI(num(lo.value)); if (isFinite(v) && v < fl * 0.999) lo.value = fmtIn(toD(fl)); }
+        }, true);
+      }
     });
   }
   const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -1943,9 +2003,11 @@
       <h3>Near walls (boundary layers)</h3>${chipRow("mwr", [["0", "Off"], ["0.5", "h/2"], ["0.25", "h/4"], ["0.125", "h/8"]], String(mc.wallRefine || 0))}
       <div class="sub">Smaller elements along every no-slip wall, growing back to the global size: resolves velocity and thermal boundary layers (wall shear, heat flux).</div>
       <h3>Edge sizes</h3><div class="sub">${edges.length ? '<div class="list">' + edges.map((e) => `<div data-hl="${e.id}" style="padding:6px 0;border-bottom:1px solid var(--line)">#${e.id} ${e.kind}: h = ${fU(e.h, "length")}</div>`).join("") + "</div>" : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
+      ${devSection(true)}
       <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)} · ${cellText()}` : "Not meshed yet."} With these sizes expect ≈ ${est.toLocaleString()} elements (≈ ${(est * 6.5).toLocaleString()} unknowns for flow + heat)${est > 60000 ? ". <b>Very fine:</b> meshing works up to about 2.5 million elements; solving more than about 50 000 elements is slow on a phone." : "."}</div>
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bMesh">Mesh now</button></div>`, (root) => {
       const set = (fn) => { snapshot(); fn(); changed(true); refineSheet(); };
+      bindDevSection(root, refineSheet);
       root.querySelector("#mh").onchange = (e) => { const v = numU(e.target.value, "length"); if (v > 0) set(() => { p.h = v; }); };
       root.querySelector("#mg").onchange = (e) => { const v = num(e.target.value); if (v > 0) set(() => { mc.growth = Math.min(2, Math.max(0.05, v)); }); };
       root.querySelectorAll("[data-mgc]").forEach((b) => b.onclick = () => set(() => { mc.growth = +b.dataset.mgc; }));
@@ -2171,7 +2233,7 @@
       <h3>Air gap (for the torque)</h3><div class="row">${inpU("mg1", "Inner radius", g[0], "length")}${inpU("mg2", "Outer radius", g[1], "length")}</div><div class="sub">A ring inside the air gap, around the rotor centre (${fU(c.center[0], "length")}, ${fU(c.center[1], "length")}); torque by Arkkio's method.</div>
       <h3>Drive and efficiency map</h3><div class="row">${inp("mV", "DC bus [V]", c.Vdc)}${inp("mIm", "Max. current, peak [A]", c.Imax || 2 * (+c.I || 10))}${inp("mN", "Top speed [rpm]", c.nmax)}</div>
       <div class="row">${inp("mF", "Slot fill factor", c.fill)}${inpU("mT", "Copper temperature", 273.15 + (+c.Tcu || 80), "temperature")}</div>
-      <h3>Mesh</h3>${sliderU("h", "Element size h", p.h, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "the air gap needs several elements across: refine it in the Mesh tab", true)}
+      <h3>Mesh</h3>${sliderU("h", "Element size h", p.h, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "the air gap needs several elements across: refine it in the Mesh tab", true)}${devSection(true)}
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSolve">Solve ▶</button></div>`, (root) => {
       root.querySelectorAll("[data-anl]").forEach((b) => b.onclick = () => setAnalysis(b.dataset.anl));
       root.querySelectorAll("[data-mmode]").forEach((b) => b.onclick = () => { snapshot(); c.mode = b.dataset.mmode; if (c.mode === "zero") c.I = 0; else if (!+c.I) c.I = 10; changed(false); magPhysicsSheet(); });
@@ -2199,7 +2261,7 @@
       ${c.model === "stress" ? `<div class="row">${inpU("sth", "Thickness", c.thickness, "length")}</div>` : ""}
       <label class="switch">Self weight (gravity on the material)<input type="checkbox" id="sgr" ${c.gravity ? "checked" : ""}></label>
       ${solids.length ? `<h3>Solid materials</h3><table class="kv">${solids.map(mrow).join("")}</table><div class="sub">Typical handbook values for the grade; tap inside an area → Edit properties to change E, ν or the yield strength.</div>` : '<p class="sub"><b>No solid area yet</b>: tap inside an area in Setup and choose a metal, polymer or ceramic.</p>'}
-      <h3>Mesh</h3>${sliderU("h", "Element size h", p.h, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "smaller = finer & slower; refine at holes and fillets in the Mesh tab", true)}
+      <h3>Mesh</h3>${sliderU("h", "Element size h", p.h, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "smaller = finer & slower; refine at holes and fillets in the Mesh tab", true)}${devSection(true)}
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSolve">Solve ▶</button></div>`, (root) => {
       root.querySelectorAll("[data-anl]").forEach((b) => b.onclick = () => setAnalysis(b.dataset.anl));
       root.querySelectorAll("[data-smod]").forEach((b) => b.onclick = () => { snapshot(); c.model = b.dataset.smod; changed(false); structPhysicsSheet(); });
@@ -2236,7 +2298,7 @@
       <h3>Reference state</h3>
       ${sliderU("tr", "Reference temperature T_ref", p.Tref || 0, "temperature", nd ? -1 : 250, nd ? 2 : 400, "properties of air, water and gases are evaluated here")}
       ${nd ? "" : sliderU("pa", "Pressure (gases)", p.pref || 101325, "pressure", 1e4, 1e7, "ideal-gas density", true)}
-      <h3>Mesh</h3>${sliderU("h", "Element size h", p.h, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "smaller = finer & slower; more control in the Mesh tab", true)}
+      <h3>Mesh</h3>${sliderU("h", "Element size h", p.h, "length", st.sk.scale() / 2000, st.sk.scale() / 5, "smaller = finer & slower; more control in the Mesh tab", true)}${devSection(true)}
       ${FS.ENGINES ? `<h3>Solver engine</h3>${chipRow("eng", [["local", "In-browser P2 (all features)"], ["server", "Server P1 (adds transient)"]], FS.engine)}<div class="sub">The server engine solves one non-dimensional fluid without solid areas.</div>` : ""}
       ${FS.CAPS.transient ? `<h3>Analysis</h3>${chipRow("an", [["0", "Steady"], ["1", "Transient (BDF2)"]], tr.on ? "1" : "0")}${tr.on ? `${local ? `${chipRow("tm", [["thermal", "Thermal (flow frozen)"], ["coupled", "Flow + heat coupled"]], tr.mode || "thermal")}<div class="sub">${(tr.mode || "thermal") === "thermal" ? "Solves the steady state first, then marches the temperature from the initial temperature with the steady flow frozen: right when the flow settles much faster than the solids heat up (heat sinks, electronics)." : "Marches velocity, pressure and temperature together from rest: for start-up flows and unsteady wakes."}</div><div class="row">${inpU("t0", "Initial temperature T₀", tr.T0 != null ? tr.T0 : p.Tref, "temperature")}</div>` : ""}<div class="row">${inpU("dt", "Time step Δt", tr.dt, "time")}${inpU("te", "End time", tr.tEnd, "time")}${inp("ev", "Save every (steps)", tr.every)}</div>` : ""}` : ""}
       ${mats.length ? `<h3>Materials in this model</h3><table class="kv">${mats.map(mrow).join("")}</table>` : ""}
@@ -2893,6 +2955,7 @@
       <div class="list">
         <button id="sUnits"><span>Units</span><span class="meta">${({ mm: "Engineering (mm, °C)", si: "SI (m, K)", imp: "Imperial", nd: "Non-dimensional" })[(st.sk.units || {}).system] || ""}</span></button>
         <button id="sLook"><span>Appearance: colours, dark menus, text size</span><span class="meta">›</span></button>
+        <button id="sPhone"><span>Phone & mesh size limit</span><span class="meta">${devState().on ? devCurrent().name + " · " + devCurrent().cells.toLocaleString() + " elements" : "Off"} ›</span></button>
         <button id="sBg"><span>Background solving and the progress bubble</span><span class="meta">›</span></button>
         <button id="sKeys"><span>Keyboard, mouse and pen shortcuts</span><span class="meta">›</span></button>
       </div>
@@ -2900,7 +2963,7 @@
       root.querySelectorAll("[data-smode]").forEach((b) => b.onclick = () => { setMode(b.dataset.smode); settingsSheet(); });
       root.querySelectorAll("[data-srail]").forEach((b) => b.onclick = () => { LS.set("fsm.rail", b.dataset.srail); if (window.__rail) window.__rail.update(); settingsSheet(); });
       root.querySelector("#sUnits").onclick = unitsSheet; root.querySelector("#sLook").onclick = appearanceSheet;
-      root.querySelector("#sBg").onclick = backgroundSheet; root.querySelector("#sKeys").onclick = shortcutsSheet;
+      root.querySelector("#sPhone").onclick = phoneSheet; root.querySelector("#sBg").onclick = backgroundSheet; root.querySelector("#sKeys").onclick = shortcutsSheet;
       root.querySelector("#sOk").onclick = closeSheet;
     });
   }
@@ -3141,14 +3204,44 @@
     toast("The server engine handles one non-dimensional fluid only: switch Physics → Solver engine to In-browser", true, 6000);
     return false;
   }
+  /* scale every element-size rule by f (phone-limit coarsening); boundary-layer first cells keep their height */
+  function coarsenSizes(sk, f) {
+    sk.physics.h = Math.min(sk.physics.h * f, sk.scale() / 5);
+    const mc = sk.mesh || {};
+    // boundary layers: fewer, faster-growing layers over the same total thickness (first cell kept, at least 10 layers)
+    (mc.layers || []).forEach((L) => {
+      const y1 = +L.first, r = +L.ratio || 1.2, n = Math.round(+L.n || 20); if (!(y1 > 0) || n <= 10) return;
+      const T = y1 * (Math.pow(r, n) - 1) / (r - 1), nn = Math.max(10, Math.round(n / f)); if (nn >= n) return;
+      let lo = r, hi = 10; for (let k = 0; k < 60; k++) { const m = 0.5 * (lo + hi); if (y1 * (Math.pow(m, nn) - 1) / (m - 1) < T) lo = m; else hi = m; }
+      L.n = nn; L.ratio = 0.5 * (lo + hi);
+    });
+    (mc.zones || []).forEach((z) => { if (+z.h > 0) z.h *= f; });
+    (mc.points || []).forEach((q) => { if (+q.h0 > 0) q.h0 *= f; });
+    sk.entities.forEach((e) => { if (+e.h > 0) e.h *= f; });
+  }
   async function doMesh(show) {
     if (!st.sk.entities.length) { toast("Draw a closed shape first", true); return false; }
     if (!engineOK()) return false;
     busy(true, "Meshing…"); await sleep(30);
     try {
       const t0 = performance.now();
-      const msh = await FS.meshSketch(st.sk, st.sk.physics.h);   // sync on the phone, async with a server
+      let msh = await FS.meshSketch(st.sk, st.sk.physics.h);   // sync on the phone, async with a server
       st.mesh = FS.buildFEMesh(st.sk, msh);
+      // phone limit: too many elements -> scale every element size up and mesh again (undo restores the sizes)
+      const DL = devLimit();
+      if (DL && st.mesh.nt > DL.max) {
+        const n0 = st.mesh.nt; snapshot(); let tries = 0, fAll = 1;
+        while (st.mesh.nt > DL.max && tries++ < 6) {
+          const f = Math.sqrt(st.mesh.nt / DL.max) * 1.04, before = st.mesh.nt; fAll *= f; coarsenSizes(st.sk, f);
+          busy(true, `Fitting the mesh to ${DL.d.name} (${DL.max.toLocaleString()} elements)…`); await sleep(20);
+          msh = await FS.meshSketch(st.sk, st.sk.physics.h); st.mesh = FS.buildFEMesh(st.sk, msh);
+          if (st.mesh.nt > 0.97 * before) break;            // the geometry itself sets the floor (fixed boundary points, boundary-layer columns)
+        }
+        if (st.mesh.nt > DL.max) setTimeout(() => toast(`This model cannot be coarsened below ${st.mesh.nt.toLocaleString()} elements (its geometry fixes the boundary points). It will solve, but slowly on ${DL.d.name}.`, true, 7000), 5600);
+        changed(false);
+        blog(`phone limit (${DL.d.name}, ${DL.max} elements): ${n0} -> ${st.mesh.nt} elements, sizes x${fAll.toFixed(2)}`);
+        setTimeout(() => toast(`Mesh coarsened to fit ${DL.d.name}: ${n0.toLocaleString()} → ${st.mesh.nt.toLocaleString()} elements (sizes ×${fAll.toFixed(2)}; Undo restores them)`, false, 5000), 300);
+      }
       blog(`${st.mesh.nt} elements, min angle ${fU(msh.minAngle, "angle", 3)}, ${fU((performance.now() - t0) / 1000, "cputime", 3)}`);
       if (msh.warnings && msh.warnings.length) setTimeout(() => toast(msh.warnings[0], true, 4500), 2400);
       st.solver = null;
