@@ -213,6 +213,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (!this.flow && !this.heat) throw new Error("Nothing to solve: enable flow and/or heat");
       this.props();
       if (this.flow && !this.nFluid) { this.flow = false; if (!this.heat) throw new Error("No fluid area: there is nothing to flow; enable heat for conduction"); }
+      /* flow with heat switched on but nothing that heats or cools (all edges insulated, no source): the
+         temperature is uniform at Tref, so the energy equation is skipped (solving it only adds a singular,
+         slowly converging block) */
+      let heatSkipped = false;
+      if (this.flow && this.heat && !(this.ph.transient && this.ph.transient.on) && !this.E.q.some((v) => v !== 0) &&
+        !sk.entities.some((e) => !e.construction && e.bc && (["temperature", "convection", "radiation", "convrad"].includes(e.bc.heat) || (e.bc.heat === "flux" && (+e.bc.heatVal[0] !== 0 || e.bc.texpr))))) { this.heat = false; heatSkipped = true; }
       const { n2 } = mesh;
       let off = 0;
       this.ou = this.ov = this.oT = this.op = -1;
@@ -223,6 +229,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.nf = (this.flow ? 2 : 0) + (this.heat ? 1 : 0);
       this.nde = 6 * this.nf + (this.flow ? 3 : 0);
       this.bcs(); this.pattern();
+      if (heatSkipped) { this.heatSkipped = true; this.warnings.push(`Nothing heats or cools the model: the temperature is uniform (${FS.U && FS.U.fmt ? FS.U.fmt(+this.ph.Tref || 0, "temperature") : (+this.ph.Tref || 0) + " K"}), so only the flow was solved.`); }
       this.U = new Float64Array(this.ndof);
       if (this.heat) { const T0 = this.legacy ? 0 : +this.ph.Tref || 0; for (let i = 0; i < n2; i++) this.U[this.oT + i] = T0; }
       for (let k = 0; k < this.dirIdx.length; k++) this.U[this.dirIdx[k]] = this.dirVal[k];
