@@ -270,26 +270,55 @@
   /* airfoil analysis (airfoil.js): section, Reynolds number and angle of attack; lift, drag (pressure and friction),
      pitching moment about c/4, Cp on both surfaces, Cl and Cd at every iteration, and an angle-of-attack sweep with
      the lift curve and the drag polar */
-  function xyPlot(cv, series, o) {
+  /* One axis system for every line chart. Ranges and data are SI; ticks fall on round numbers in the units the
+     user sees (FS.ticksQ), every axis is titled with its unit, and points are placed by the same linear map the
+     ticks use, so a value can be read off the grid exactly.
+     o: { xq, yq: unit quantities (null = plain number), xl, yl: axis titles, invert: y grows downward (Cp),
+          y0: a value the y range must include, xr / yr: fixed [lo, hi], hlines: [{ y, col, dash, label }] } */
+  function chart(cv, series, o) {
+    o = o || {};
     const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 320, H = cv.clientHeight || 200; cv.width = W * dpr; cv.height = H * dpr;
-    const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const S of series) for (const [x, y] of S.pts) if (isFinite(x) && isFinite(y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    if (!isFinite(x0)) return; if (o.y0 != null) y0 = Math.min(y0, o.y0); if (!(x1 > x0)) x1 = x0 + 1; if (!(y1 > y0)) { y1 = y0 + 1e-3 + Math.abs(y0) * 0.1; y0 -= 1e-3; }
-    const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
-    const ml = 50, mr = 10, mt = 10, mb = 30, X = (x) => ml + (x - x0) / (x1 - x0) * (W - ml - mr), Y = (y) => o.invert ? mt + (y - y0) / (y1 - y0) * (H - mt - mb) : H - mb - (y - y0) / (y1 - y0) * (H - mt - mb);
-    g.strokeStyle = "#e3e8ee"; g.fillStyle = "#5d6b7a"; g.font = "11px system-ui"; g.lineWidth = 1;
-    for (let k = 0; k <= 4; k++) { const v = y0 + (y1 - y0) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(+v.toPrecision(3) + "", 2, y + 4); }
-    for (let k = 0; k <= 4; k++) { const v = x0 + (x1 - x0) * k / 4; g.fillText(+v.toPrecision(3) + "", X(v) - 8, H - mb + 13); }
-    g.fillText(o.xl || "", W / 2 - 20, H - 3); g.save(); g.translate(10, mt + 2); g.restore();
-    let lx = ml + 6;
+    for (const h of o.hlines || []) if (isFinite(h.y)) { y0 = Math.min(y0, h.y); y1 = Math.max(y1, h.y); }
+    g.font = "11px system-ui"; g.fillStyle = "#5d6b7a";
+    if (!isFinite(x0)) { g.fillText("No data to plot", 10, H / 2); return null; }
+    if (o.y0 != null) { y0 = Math.min(y0, o.y0); y1 = Math.max(y1, o.y0); }
+    if (o.xr) [x0, x1] = o.xr; if (o.yr) [y0, y1] = o.yr;
+    if (!(x1 > x0)) { const d = Math.abs(x0) * 0.05 || 1; x0 -= d; x1 += d; }
+    if (!(y1 > y0)) { const d = Math.abs(y0) * 0.05 || 1; y0 -= d; y1 += d; }
+    if (!o.yr) { const pad = (y1 - y0) * 0.05; y0 -= pad; y1 += pad; }
+    const xt = FS.ticksQ(x0, x1, 5, o.xq || null), yt = FS.ticksQ(y0, y1, 5, o.yq || null);
+    const lab = (v, q) => U.num(q ? U.toDisp(v, q) : v, 4);
+    const ylabs = yt.map((v) => lab(v, o.yq)), ml = Math.max(...ylabs.map((t) => g.measureText(t).width), 10) + (o.yl ? 24 : 10), mr = 12, mt = series.some((S) => S.label) ? 22 : 10, mb = o.xl ? 38 : 22;
+    const PW = W - ml - mr, PH = H - mt - mb;
+    const X = (x) => ml + (x - x0) / (x1 - x0) * PW, Y = (y) => o.invert ? mt + (y - y0) / (y1 - y0) * PH : mt + PH - (y - y0) / (y1 - y0) * PH;
+    g.strokeStyle = "#e3e8ee"; g.lineWidth = 1;
+    yt.forEach((v, k) => { const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(ml, y); g.lineTo(ml + PW, y); g.stroke(); g.textAlign = "right"; g.fillText(ylabs[k], ml - 5, y + 4); });
+    g.textAlign = "center";
+    for (const v of xt) { const x = Math.round(X(v)) + 0.5; g.beginPath(); g.moveTo(x, mt); g.lineTo(x, mt + PH); g.stroke(); g.fillText(lab(v, o.xq), x, mt + PH + 14); }
+    g.strokeStyle = "#9aa7b4"; g.strokeRect(ml + 0.5, mt + 0.5, PW, PH);
+    if (x0 < 0 && x1 > 0) { g.strokeStyle = "#b0bcc8"; g.beginPath(); g.moveTo(Math.round(X(0)) + 0.5, mt); g.lineTo(Math.round(X(0)) + 0.5, mt + PH); g.stroke(); }
+    if (y0 < 0 && y1 > 0) { g.strokeStyle = "#b0bcc8"; g.beginPath(); g.moveTo(ml, Math.round(Y(0)) + 0.5); g.lineTo(ml + PW, Math.round(Y(0)) + 0.5); g.stroke(); }
+    const unitOf = (q) => q && U.label(q) ? " " + U.label(q) : "";
+    g.fillStyle = "#37474f"; g.font = "600 11px system-ui";
+    if (o.xl) g.fillText(o.xl + unitOf(o.xq), ml + PW / 2, H - 6);
+    if (o.yl) { g.save(); g.translate(11, mt + PH / 2); g.rotate(-Math.PI / 2); g.fillText(o.yl + unitOf(o.yq) + (o.invert ? " (axis reversed)" : ""), 0, 0); g.restore(); }
+    g.save(); g.beginPath(); g.rect(ml, mt, PW, PH); g.clip();
+    for (const h of o.hlines || []) if (isFinite(h.y)) { g.strokeStyle = h.col || "#78909c"; g.lineWidth = 1; g.setLineDash(h.dash || [5, 4]); g.beginPath(); g.moveTo(ml, Y(h.y)); g.lineTo(ml + PW, Y(h.y)); g.stroke(); g.setLineDash([]); }
     for (const S of series) {
-      g.strokeStyle = S.col; g.fillStyle = S.col; g.lineWidth = 2; g.beginPath(); let pen = false;
-      for (const [x, y] of S.pts) { if (!isFinite(y)) { pen = false; continue; } if (pen) g.lineTo(X(x), Y(y)); else { g.moveTo(X(x), Y(y)); pen = true; } }
-      g.stroke(); if (S.dots) for (const [x, y] of S.pts) { g.beginPath(); g.arc(X(x), Y(y), 3, 0, 7); g.fill(); }
-      if (S.label) { g.font = "600 11px system-ui"; g.fillText(S.label, lx, mt + 12); lx += g.measureText(S.label).width + 14; g.font = "11px system-ui"; }
+      g.strokeStyle = S.col; g.fillStyle = S.col; g.lineWidth = S.width || 2; g.setLineDash(S.dash || []); g.beginPath(); let pen = false;
+      for (const [x, y] of S.pts) { if (!isFinite(x) || !isFinite(y)) { pen = false; continue; } if (pen) g.lineTo(X(x), Y(y)); else { g.moveTo(X(x), Y(y)); pen = true; } }
+      if (S.line !== false) g.stroke(); g.setLineDash([]);
+      if (S.dots) for (const [x, y] of S.pts) if (isFinite(x) && isFinite(y)) { g.beginPath(); g.arc(X(x), Y(y), 3, 0, 7); g.fill(); }
     }
+    g.restore();
+    let lx = ml + 2; g.font = "600 11px system-ui"; g.textAlign = "left";
+    for (const S of series) if (S.label) { g.fillStyle = S.col; g.fillRect(lx, 7, 14, 3); g.fillText(S.label, lx + 18, 13); lx += g.measureText(S.label).width + 30; }
+    return { X, Y, x0, x1, y0, y1, xt, yt, ml, mt, PW, PH };
   }
+  function xyPlot(cv, series, o) { return chart(cv, series, o); }
   function airfoilSheet() {
     const A = st.sk.airfoil; if (!A) return toast("Load the airfoil example first", true);
     const s = st.solver && st.solver.sk === st.sk && st.solver.flow ? st.solver : null;
@@ -312,12 +341,12 @@
       <div class="btnrow"><button class="btn primary" id="afOk">Close</button></div>`, (root) => {
       root.querySelector("#afOk").onclick = closeSheet;
       if (L) {
-        xyPlot(root.querySelector("#afCp"), [{ pts: cp.up.map(([x, c]) => [x, c]), col: "#1e88e5", label: "upper" }, { pts: cp.lo.map(([x, c]) => [x, c]), col: "#e53935", label: "lower" }], { xl: "x / c", invert: true });
-        const it = root.querySelector("#afIt"); if (it) xyPlot(it, [{ pts: s.afHist.map((h, k) => [k, h[0]]), col: "#1e88e5", label: "Cl", dots: true }, { pts: s.afHist.map((h, k) => [k, h[1]]), col: "#e53935", label: "Cd", dots: true }], { xl: "iteration" });
+        xyPlot(root.querySelector("#afCp"), [{ pts: cp.up.map(([x, c]) => [x, c]), col: "#1e88e5", label: "upper" }, { pts: cp.lo.map(([x, c]) => [x, c]), col: "#e53935", label: "lower" }], { xl: "x / c", yl: "Cp", invert: true });
+        const it = root.querySelector("#afIt"); if (it) xyPlot(it, [{ pts: s.afHist.map((h, k) => [k, h[0]]), col: "#1e88e5", label: "Cl", dots: true }, { pts: s.afHist.map((h, k) => [k, h[1]]), col: "#e53935", label: "Cd", dots: true }], { xl: "iteration", yl: "coefficient" });
       }
       if (sw.length) {
-        xyPlot(root.querySelector("#afLc"), [{ pts: sw.map((r) => [r.alpha, r.Cl]), col: "#1e88e5", dots: true, label: "Cl" }, { pts: sw.map((r) => [r.alpha, 2 * Math.PI * r.alpha * Math.PI / 180]), col: "#b0bec5", label: "thin airfoil 2πα" }], { xl: "α (°)" });
-        xyPlot(root.querySelector("#afPo"), [{ pts: sw.map((r) => [r.Cd, r.Cl]), col: "#43a047", dots: true, label: "Cl vs Cd" }], { xl: "Cd" });
+        xyPlot(root.querySelector("#afLc"), [{ pts: sw.map((r) => [r.alpha, r.Cl]), col: "#1e88e5", dots: true, label: "Cl" }, { pts: sw.map((r) => [r.alpha, 2 * Math.PI * r.alpha * Math.PI / 180]), col: "#b0bec5", label: "thin airfoil 2πα" }], { xl: "angle of attack α (°)", yl: "lift coefficient Cl" });
+        xyPlot(root.querySelector("#afPo"), [{ pts: sw.map((r) => [r.Cd, r.Cl]), col: "#43a047", dots: true, label: "Cl vs Cd" }], { xl: "drag coefficient Cd", yl: "Cl" });
       }
       const rd = () => ({ code: (root.querySelector("#afC").value || "0012").replace(/\D/g, "").padStart(4, "0").slice(0, 4), Re: num(root.querySelector("#afR").value), alpha: num(root.querySelector("#afA").value) || 0 });
       root.querySelector("#afNew").onclick = async () => {
@@ -367,7 +396,7 @@
   function drawEffMap(cv, M) {
     const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 600, H = cv.clientHeight || 320; cv.width = W * dpr; cv.height = H * dpr;
     const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#0e141c"; g.fillRect(0, 0, W, H);
-    const ml = 52, mr = 14, mt = 12, mb = 36, PW = W - ml - mr, PH = H - mt - mb, lut = FS.lut("turbo"), lo = 0.6, hi = 0.98;
+    const ml = 52, mr = 64, mt = 12, mb = 36, PW = W - ml - mr, PH = H - mt - mb, lut = FS.lut("turbo"), lo = 0.6, hi = 0.98;
     const X = (n) => ml + n / M.nmax * PW, Y = (t) => mt + PH - t / M.Tmax * PH;
     for (let a = 0; a < M.NT; a++) for (let b = 0; b < M.NN; b++) {
       const v = (M.map[a][b] + M.map[a + 1][b] + M.map[a][b + 1] + M.map[a + 1][b + 1]) / 4; if (!isFinite(v)) continue;
@@ -376,23 +405,36 @@
     }
     // contour lines (marching squares on the grid)
     g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 1; g.font = "10px system-ui"; g.fillStyle = "#fff";
+    const placed = [];                 // label boxes already drawn: a label never sits on another one
     for (const lev of [0.8, 0.85, 0.9, 0.93, 0.95]) {
-      let lab = null; g.beginPath();
+      const cand = []; g.beginPath();
       for (let a = 0; a < M.NT; a++) for (let b = 0; b < M.NN; b++) {
         const v = [M.map[a][b], M.map[a][b + 1], M.map[a + 1][b + 1], M.map[a + 1][b]]; if (v.some((x) => !isFinite(x))) continue;
         const P = [[b, a], [b + 1, a], [b + 1, a + 1], [b, a + 1]], pts = [];
         for (let i = 0; i < 4; i++) { const j = (i + 1) % 4, fa = v[i] - lev, fb = v[j] - lev; if ((fa < 0) !== (fb < 0)) { const t = fa / (fa - fb); pts.push([P[i][0] + t * (P[j][0] - P[i][0]), P[i][1] + t * (P[j][1] - P[i][1])]); } }
-        if (pts.length >= 2) { const q = pts.map(([bb, aa]) => [X(M.nmax * bb / M.NN), Y(M.Tmax * aa / M.NT)]); g.moveTo(q[0][0], q[0][1]); g.lineTo(q[1][0], q[1][1]); if (!lab || q[0][0] > lab[0]) lab = q[0]; }
+        if (pts.length >= 2) { const q = pts.map(([bb, aa]) => [X(M.nmax * bb / M.NN), Y(M.Tmax * aa / M.NT)]); g.moveTo(q[0][0], q[0][1]); g.lineTo(q[1][0], q[1][1]); cand.push(q[0]); }
       }
-      g.stroke(); if (lab) g.fillText(Math.round(lev * 100) + " %", lab[0] - 26, lab[1] - 3);
+      g.stroke();
+      // label at the right-most point of the line whose box (30 x 12 px) is clear of the other labels
+      cand.sort((p, q) => q[0] - p[0]);
+      const lab = cand.find(([x, y]) => x - 26 >= ml && placed.every(([px, py]) => Math.abs(px - x) > 32 || Math.abs(py - y) > 13));
+      if (lab) { placed.push(lab); g.fillText(Math.round(lev * 100) + " %", lab[0] - 26, lab[1] - 3); }
     }
     // maximum-torque envelope
     g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); M.env.forEach((t, b) => { const x = X(M.nmax * b / M.NN), y = Y(t); if (b) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke();
     // axes
     g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 1; g.strokeRect(ml, mt, PW, PH); g.fillStyle = "#cfd8e3"; g.font = "11px system-ui"; g.textAlign = "center";
-    for (let k = 0; k <= 5; k++) { const n = M.nmax * k / 5; g.fillText(Math.round(n), X(n), H - mb + 14); }
+    // ticks on round values (the old ticks sat at fifths of the range: 0, 1234, 2468 … rpm)
+    const tk = (hiV, n) => { const st = FS.niceStep(hiV / n), out = []; for (let v = 0; v <= hiV * (1 + 1e-9); v += st) out.push(+v.toPrecision(10)); return out; };
+    g.strokeStyle = "rgba(255,255,255,.12)";
+    for (const n of tk(M.nmax, 5)) { g.beginPath(); g.moveTo(X(n), mt); g.lineTo(X(n), mt + PH); g.stroke(); g.fillText(String(n), X(n), H - mb + 14); }
     g.fillText("speed [rpm]", ml + PW / 2, H - 6); g.textAlign = "right";
-    for (let k = 0; k <= 4; k++) { const t = M.Tmax * k / 4; g.fillText(fmtN(+t.toPrecision(3)), ml - 5, Y(t) + 4); }
+    for (const t of tk(M.Tmax, 4)) { g.beginPath(); g.moveTo(ml, Y(t)); g.lineTo(ml + PW, Y(t)); g.stroke(); g.fillText(fmtN(t), ml - 5, Y(t) + 4); }
+    // colour scale: the colours are efficiencies from 60 % to 98 % (below 60 % shown as the 60 % colour)
+    const bx = ml + PW + 14, bw = 12;
+    for (let i = 0; i < PH; i++) { const k = Math.round(255 * (1 - i / PH)); g.fillStyle = `rgb(${lut[3 * k]},${lut[3 * k + 1]},${lut[3 * k + 2]})`; g.fillRect(bx, mt + i, bw, 1.5); }
+    g.strokeStyle = "rgba(255,255,255,.5)"; g.strokeRect(bx, mt, bw, PH); g.textAlign = "left"; g.fillStyle = "#cfd8e3";
+    for (const e of [0.6, 0.7, 0.8, 0.9, 0.98]) { const y = mt + PH - (e - lo) / (hi - lo) * PH; g.fillRect(bx + bw, y, 4, 1); g.fillText((e === 0.6 ? "≤" : "") + Math.round(e * 100) + "%", bx + bw + 6, y + 4); }
     g.save(); g.translate(12, mt + PH / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText("torque [N·m]", 0, 0); g.restore();
   }
   /* magnetic flux lines = contour lines of A_z (equal flux between neighbouring lines) */
@@ -2218,36 +2260,14 @@
       plotSeries(root.querySelector("#hplot"), H.t, A.map((a, k) => ({ v: a.T, steady: a.steady, col: SERIES_COL[k % 12] })), "temperature");
     });
   }
-  function plotSeries(c, t, S, q) {
-    const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
-    c.width = W * dpr; c.height = H * dpr; const g = c.getContext("2d"); g.scale(dpr, dpr);
-    let lo = Infinity, hi = -Infinity; for (const x of S) { for (const v of x.v) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } if (isFinite(x.steady)) hi = Math.max(hi, x.steady); }
-    if (!(hi > lo)) hi = lo + 1;
-    const ml = 52, mr = 10, mt = 10, mb = 26, t1 = t[t.length - 1] || 1;
-    const X = (v) => ml + v / t1 * (W - ml - mr), Y = (v) => H - mb - (v - lo) / (hi - lo) * (H - mt - mb);
-    g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
-    g.strokeStyle = "#e3e8ee"; g.lineWidth = 1; g.fillStyle = "#5d6b7a"; g.font = "11px system-ui";
-    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(U.num(U.toDisp(v, q), 3), 2, y + 4); }
-    g.fillText(`t = 0 · T ${U.label(q)}`, ml, H - 8); g.textAlign = "right"; g.fillText("t = " + fU(t1, "time"), W - mr, H - 8); g.textAlign = "left";
-    for (const x of S) {
-      g.strokeStyle = x.col; g.lineWidth = 2; g.setLineDash([]); g.beginPath();
-      x.v.forEach((v, k) => { const px = X(t[k]), py = Y(v); if (k) g.lineTo(px, py); else g.moveTo(px, py); }); g.stroke();
-      if (isFinite(x.steady)) { g.lineWidth = 1; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(ml, Y(x.steady)); g.lineTo(W - mr, Y(x.steady)); g.stroke(); g.setLineDash([]); }
-    }
+  function plotSeries(c, t, S, q) {      // temperature (or any quantity q) against time, one line per area; dashed = steady state
+    const ser = S.map((x) => ({ pts: x.v.map((v, k) => [t[k], v]), col: x.col }));
+    chart(c, ser, { xq: "time", yq: q, xl: "time t", yl: q === "temperature" ? "T" : (U.QNAME[q] || ""), xr: [Math.min(0, t[0] || 0), t[t.length - 1] || 1],
+      hlines: S.filter((x) => isFinite(x.steady)).map((x) => ({ y: x.steady, col: x.col })) });
   }
-  function plotLine(c, res) {
-    const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
-    c.width = W * dpr; c.height = H * dpr; const g = c.getContext("2d"); g.scale(dpr, dpr);
-    const ok = res.rows.filter((r) => isFinite(r[3])); if (!ok.length) return;
-    const ml = 52, mr = 10, mt = 10, mb = 26, s0 = 0, s1 = res.len, lo = res.min, hi = res.max === res.min ? res.min + 1 : res.max;
-    const X = (v) => ml + (v - s0) / (s1 - s0) * (W - ml - mr), Y = (v) => H - mb - (v - lo) / (hi - lo) * (H - mt - mb);
-    g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
-    g.strokeStyle = "#e3e8ee"; g.lineWidth = 1; g.fillStyle = "#5d6b7a"; g.font = "11px system-ui";
-    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(U.num(U.toDisp(v, FIELD_Q[res.f] || "ratio"), 3), 2, y + 4); }
-    g.fillText(`s = 0 · ${FS.FIELD_INFO[res.f] ? FS.FIELD_INFO[res.f].label : res.f} ${U.label(FIELD_Q[res.f] || "ratio")}`, ml, H - 8); g.textAlign = "right"; g.fillText("s = " + fU(s1, "length"), W - mr, H - 8); g.textAlign = "left";
-    g.strokeStyle = "#1e88e5"; g.lineWidth = 2; g.beginPath(); let pen = false;
-    for (const r of res.rows) { if (!isFinite(r[3])) { pen = false; continue; } const x = X(r[0]), y = Y(r[3]); if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; } }
-    g.stroke();
+  function plotLine(c, res) {           // a field along a probe line against the distance s from its start
+    const q = FIELD_Q[res.f] || "ratio", info = FS.FIELD_INFO[res.f];
+    chart(c, [{ pts: res.rows.map((r) => [r[0], r[3]]), col: "#1e88e5" }], { xq: "length", yq: q, xl: "distance along the line s", yl: info ? info.label : ({ qn: "wall heat flux q″", tau: "wall shear stress τ" })[res.f] || res.f, xr: [0, res.len] });
   }
 
   // round grid steps in the current length unit, scaled to the drawing
@@ -3053,6 +3073,15 @@
     });
   }
 
+  /* Legal notice (Settings → Legal): proprietary, not for distribution; the third-party notice stays as its licence requires */
+  function legalSheet() {
+    openSheet(`<h2>Legal notice</h2>
+      <p><b>Proprietary and confidential.</b> FluidSim 2D, including its software, examples, documentation and images, is © ${new Date().getFullYear()} its owner. All rights reserved.</p>
+      <p><b>Do not distribute.</b> This copy is provided for the authorised user's own evaluation and use only. Do not copy, share, upload, sell, sublicense, publish or otherwise distribute the app or its installation file (APK), in whole or in part, and do not modify, decompile or reverse-engineer it, without the owner's prior written permission.</p>
+      <p><b>No warranty.</b> The app is provided “as is”, without warranty of any kind. Simulation results are approximations: check them independently before relying on them for design, safety or financial decisions. The owner is not liable for any loss or damage arising from its use.</p>
+      <p class="sub"><b>Third-party software.</b> Includes Delaunator (ISC License, © Mapbox) and robust-predicates (Unlicense); their notices are in ☰ Menu → About and remain under their own licences.</p>
+      <div class="btnrow"><button class="btn primary" id="lgOk">Close</button></div>`, (root) => { root.querySelector("#lgOk").onclick = closeSheet; });
+  }
   /* Settings (gear in the top bar): everything that changes how the app looks and behaves */
   function settingsSheet() {
     openSheet(`<h2>Settings</h2>
@@ -3067,13 +3096,14 @@
         <button id="sPhone"><span>Phone & mesh size limit</span><span class="meta">${devState().on ? devCurrent().name + " · " + devCurrent().cells.toLocaleString() + " elements" : "Off"} ›</span></button>
         <button id="sBg"><span>Background solving and the progress bubble</span><span class="meta">›</span></button>
         <button id="sKeys"><span>Keyboard, mouse and pen shortcuts</span><span class="meta">›</span></button>
+        <button id="sLegal"><span>Legal</span><span class="meta">›</span></button>
       </div>
       <div class="btnrow"><button class="btn primary" id="sOk">Done</button></div>`, (root) => {
       root.querySelectorAll("[data-smode]").forEach((b) => b.onclick = () => { setMode(b.dataset.smode); settingsSheet(); });
       root.querySelectorAll("[data-sbca]").forEach((b) => b.onclick = () => { LS.set("fsm.bcArrows", b.dataset.sbca); render(); settingsSheet(); });
       root.querySelectorAll("[data-srail]").forEach((b) => b.onclick = () => { LS.set("fsm.rail", b.dataset.srail); if (window.__rail) window.__rail.update(); settingsSheet(); });
       root.querySelector("#sUnits").onclick = unitsSheet; root.querySelector("#sLook").onclick = appearanceSheet;
-      root.querySelector("#sPhone").onclick = phoneSheet; root.querySelector("#sBg").onclick = backgroundSheet; root.querySelector("#sKeys").onclick = shortcutsSheet;
+      root.querySelector("#sPhone").onclick = phoneSheet; root.querySelector("#sBg").onclick = backgroundSheet; root.querySelector("#sKeys").onclick = shortcutsSheet; root.querySelector("#sLegal").onclick = legalSheet;
       root.querySelector("#sOk").onclick = closeSheet;
     });
   }
@@ -3431,15 +3461,7 @@
   function plotSweep(c, res, key) {
     const def = SWEEP_OUT.find(([k]) => k === key); if (!def) return;
     const pts = res.rows.filter((r) => !r.err && isFinite(r.o[key])).map((r) => [r.v, r.o[key]]);
-    const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
-    const g = c.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); if (pts.length < 1) return;
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys) === y0 ? y0 + 1 : Math.max(...ys);
-    const ml = 64, mr = 12, mt = 10, mb = 26, X = (v) => ml + (v - x0) / ((x1 - x0) || 1) * (W - ml - mr), Y = (v) => H - mb - (v - y0) / (y1 - y0) * (H - mt - mb);
-    g.font = "11px system-ui"; g.fillStyle = "#5d6b7a"; g.strokeStyle = "#e3e8ee";
-    for (let k = 0; k <= 4; k++) { const v = y0 + (y1 - y0) * k / 4, y = Y(v); g.beginPath(); g.moveTo(ml, y); g.lineTo(W - mr, y); g.stroke(); g.fillText(fU(v, def[2], 3), 2, y + 4); }
-    g.fillText(fU(x0, res.q, 3), ml, H - 8); g.textAlign = "right"; g.fillText(fU(x1, res.q, 3), W - mr, H - 8); g.textAlign = "left";
-    g.strokeStyle = "#1e88e5"; g.lineWidth = 2; g.beginPath(); pts.forEach((p, i) => { if (i) g.lineTo(X(p[0]), Y(p[1])); else g.moveTo(X(p[0]), Y(p[1])); }); g.stroke();
-    g.fillStyle = "#1e88e5"; for (const p of pts) { g.beginPath(); g.arc(X(p[0]), Y(p[1]), 3.5, 0, 7); g.fill(); }
+    chart(c, [{ pts, col: "#1e88e5", dots: true }], { xq: res.q || null, yq: def[2], xl: (res.label || "swept value").replace(/\s*\[[^\]]*\]$/, ""), yl: def[1] });
   }
   async function runSweep(par, S) {
     if (unsetInterfaces().length) return toast("Choose thin wall / open for the fluid interfaces first (Solve once)", true);
@@ -3886,6 +3908,6 @@
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { airfoilSheet, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { airfoilSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 
