@@ -70,7 +70,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
   FS.ticksQ = function (lo, hi, n, q) {
     const a = toD(lo, q), b = toD(hi, q), l = Math.min(a, b), h = Math.max(a, b), st = FS.niceRange(l, h, n)[2], out = [];
-    if (st > 0) for (let v = Math.ceil(l / st - 1e-9) * st; v <= h + 1e-9 * Math.max(Math.abs(h), st); v += st) out.push(fromD(+v.toPrecision(12), q));
+    // a step below the numbers' resolution would never advance or would give thousands of ticks: give none instead
+    if (st > 0 && (h - l) / st < 1000 && st > 1e-12 * Math.max(Math.abs(l), Math.abs(h)))
+      for (let v = Math.ceil(l / st - 1e-9) * st; v <= h + 1e-9 * Math.max(Math.abs(h), st) && out.length < 1000; v += st) out.push(fromD(+v.toPrecision(12), q));
     return out;
   };
   FS.lut = function (name) {

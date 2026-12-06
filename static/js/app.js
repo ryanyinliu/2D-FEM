@@ -286,8 +286,9 @@
     if (!isFinite(x0)) { g.fillText("No data to plot", 10, H / 2); return null; }
     if (o.y0 != null) { y0 = Math.min(y0, o.y0); y1 = Math.max(y1, o.y0); }
     if (o.xr) [x0, x1] = o.xr; if (o.yr) [y0, y1] = o.yr;
-    if (!(x1 > x0)) { const d = Math.abs(x0) * 0.05 || 1; x0 -= d; x1 += d; }
-    if (!(y1 > y0)) { const d = Math.abs(y0) * 0.05 || 1; y0 -= d; y1 += d; }
+    if (!(x1 - x0 > 1e-6 * Math.max(Math.abs(x0), Math.abs(x1)))) { const m = (x0 + x1) / 2, d = Math.abs(m) * 0.05 || 1; x0 = m - d; x1 = m + d; }
+    // (near-)constant data: a range below 1e-6 of the values would give ticks finer than the numbers can resolve
+    if (!(y1 - y0 > 1e-6 * Math.max(Math.abs(y0), Math.abs(y1)))) { const m = (y0 + y1) / 2, d = Math.abs(m) * 0.05 || 1; y0 = m - d; y1 = m + d; }
     if (!o.yr) { const pad = (y1 - y0) * 0.05; y0 -= pad; y1 += pad; }
     const xt = FS.ticksQ(x0, x1, 5, o.xq || null), yt = FS.ticksQ(y0, y1, 5, o.yq || null);
     const lab = (v, q) => U.num(q ? U.toDisp(v, q) : v, 4);
