@@ -267,7 +267,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const n = it.few ? Math.max(1, Math.min(5, Math.round(Ls / 70))) : Math.max(3, Math.min(14, Math.round(Ls / 34)));
       const fluidOnly = it.grp === "vel" || it.grp === "pres" || it.grp === "out";
       for (let k = 0; k < n; k++) {
-        const t = e.kind === "circle" ? (k + 0.5) / n : n === 1 ? 0.5 : 0.1 + 0.8 * k / (n - 1);
+        const t = !e.endpoints() ? (k + 0.5) / n : n === 1 ? 0.5 : 0.1 + 0.8 * k / (n - 1);
         const P = e.point(t), dt = 1e-4, A = e.point(Math.max(0, t - dt)), B = e.point(Math.min(1, t + dt));
         let tx = B[0] - A[0], ty = B[1] - A[1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
         let nx = -ty, ny = tx;                               // world normal; flip to point into the material
@@ -335,7 +335,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const deg = new Map(); for (const p of R.pieces.concat(R.dangling)) for (const q of [p.a, p.b]) deg.set(q, (deg.get(q) || 0) + 1);
       for (const p of R.dangling) for (const q of [p.a, p.b]) if (deg.get(q) === 1) { const P = R.verts[q], X = v.sx(P[0]), Y = v.sy(P[1]); ctx.strokeStyle = "#e53935"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(X, Y, 10, 0, 7); ctx.stroke(); }
     }
-    for (const e of sk.entities) if (e.kind !== "line") { const X = v.sx(e.c[0]), Y = v.sy(e.c[1]); ctx.strokeStyle = "#8696a5"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X - 5, Y); ctx.lineTo(X + 5, Y); ctx.moveTo(X, Y - 5); ctx.lineTo(X, Y + 5); ctx.stroke(); }
+    for (const e of sk.entities) if (e.kind === "arc" || e.kind === "circle") { const X = v.sx(e.c[0]), Y = v.sy(e.c[1]); ctx.strokeStyle = "#8696a5"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X - 5, Y); ctx.lineTo(X + 5, Y); ctx.moveTo(X, Y - 5); ctx.lineTo(X, Y + 5); ctx.stroke(); }
     drawLabels(ctx, v, sk, opt);
     drawHighlights(ctx, v, opt, true);    // "#id" tags on top, dodging the labels
   };

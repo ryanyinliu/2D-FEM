@@ -57,7 +57,8 @@
     scale: '<rect x="3" y="11" width="10" height="10"/><path d="M13 11l8-8M15 3h6v6"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     construct: '<path d="M3 20 20 3" stroke-dasharray="3 3"/><circle cx="3" cy="20" r="1.5"/><circle cx="20" cy="3" r="1.5"/>',
-    spline: '<path d="M3 18c4-14 9 10 18-12"/>',
+    spline: '<path d="M3 19L6.5 4.5M13.5 21.5L21 5" stroke-dasharray="2 2" stroke-width="1.1"/><path d="M3 19C6.5 4.5 13.5 21.5 21 5"/><circle cx="3" cy="19" r="1.7" fill="currentColor"/><circle cx="21" cy="5" r="1.7" fill="currentColor"/><rect x="5.4" y="3.4" width="2.2" height="2.2" stroke-width="1.2"/><rect x="12.4" y="20.4" width="2.2" height="2.2" stroke-width="1.2"/>',
+    fx: '<text x="12" y="16.6" text-anchor="middle" font-size="12.5" font-weight="600" font-style="italic" font-family="Georgia, serif" fill="currentColor" stroke="none">f(x)</text>',
     ellipse: '<ellipse cx="12" cy="12" rx="9" ry="5.5"/>',
     parabola: '<path d="M4 4c2 16 14 16 16 0"/>',
     conic: '<path d="M4 20C6 8 14 4 20 4"/><path d="M4 20h16" stroke-dasharray="2 2"/>',
@@ -67,11 +68,11 @@
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
-  const DRAW_TOOLS = ["line", "rect", "circle", "carc", "arc3", "poly", "slot"];
+  const DRAW_TOOLS = ["line", "rect", "circle", "carc", "arc3", "poly", "slot", "spline"];
   // keyboard shortcuts shown in tooltips and in the shortcuts sheet
-  const KEYHINT = { "tool:select": "S", "tool:line": "L", "tool:rect": "R", "tool:circle": "C", "tool:carc": "A", "tool:arc3": "T", "tool:poly": "P", "tool:slot": "O", "tool:trim": "K", cut: "U", "tool:relate": "J", "tool:dim": "D", modify: "M", xy: "X", snap: "G", clear: "Shift+Del",
+  const KEYHINT = { "tool:select": "S", "tool:line": "L", "tool:rect": "R", "tool:circle": "C", "tool:carc": "A", "tool:arc3": "T", "tool:poly": "P", "tool:slot": "O", "tool:spline": "B", "tool:eqcurve": "Shift+F", "tool:trim": "K", cut: "U", "tool:relate": "J", "tool:dim": "D", modify: "M", xy: "X", snap: "G", clear: "Shift+Del",
     edges: "E", multi: "Shift+click", phys: "P", refine: "S", mesh: "Shift+M / Enter", solve: "Enter", "madd:circle": "C", "madd:rect": "B", "madd:poly": "O", "madd:point": "T", marcs: "R", mcorners: "K", msize: "Z", mquality: "Q", probexy: "X", lineprobe: "N", arrows: "W", display: "D", photo: "I", summary: "U", rmesh: "Shift+M" };
-  const TOOL_NAMES = { select: "Select", line: "Line", rect: "Rectangle", circle: "Circle", carc: "Center arc", arc3: "3-pt arc", poly: "Polygon", slot: "Slot", trim: "Trim", relate: "Relations", dim: "Dimension" };
+  const TOOL_NAMES = { select: "Select", line: "Line", rect: "Rectangle", circle: "Circle", carc: "Center arc", arc3: "3-pt arc", poly: "Polygon", slot: "Slot", spline: "Spline", eqcurve: "f(x) curve", trim: "Trim", relate: "Relations", dim: "Dimension" };
   // simple mode (primitives) or advanced mode (full sketch tools); remembered on the device
   let MODE = (() => { try { return JSON.parse(localStorage.getItem("fsm.mode")) || "advanced"; } catch (e) { return "advanced"; } })();
 
@@ -229,6 +230,8 @@
     if (Rg && st.selFace != null && Rg.faces[st.selFace]) FS.drawFaceHighlight(ctx, V, Rg.faces[st.selFace], "Area " + (st.selFace + 1), placed);   // tag on top, dodging labels
     if (!res) FS.drawOrigin(ctx, V);                    // origin: red x / y arrows and a point
     drawPreview();
+    if (st.tab === "sketch" && MODE !== "simple") drawSplineEdit();
+    if (st.eqPreview) { ctx.save(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#8e24aa"; ctx.setLineDash([7, 5]); ctx.beginPath(); FS.entPath(ctx, V, st.eqPreview); ctx.stroke(); ctx.restore(); }
     if (st.tab === "sketch" && MODE !== "simple") drawRelations();
     if (st.tab === "mesh") drawMeshControls();
     if (res && st.line) drawLineProbe();
@@ -602,6 +605,7 @@
   const pt2 = (p) => `(${fU(p[0], "length")}, ${fU(p[1], "length")})`;
   function describeEnt(e) {
     if (e.kind === "line") return `Line ${pt2(e.p0)} → ${pt2(e.p1)}, L = ${fU(e.length(), "length")}`;
+    if (e.kind === "spline") return e.eq ? `f(x) curve ${e.eq.type === "parametric" ? `x(t) = ${e.eq.fx}, y(t) = ${e.eq.fy}` : `y = ${e.eq.fy}`}, L = ${fU(e.length(), "length")}` : `Spline, ${e.pts.length} points${e.closed ? ", closed" : ""}, L = ${fU(e.length(), "length")}`;
     if (e.kind === "arc") return `Arc centre ${pt2(e.c)}, r = ${fU(e.r, "length")}, sweep ${fU(e.sweep * R2D, "angle")}`;
     return `Circle centre ${pt2(e.c)}, r = ${fU(e.r, "length")}`;
   }
@@ -628,6 +632,10 @@
 
   function drawPreview() {
     const P = st.pts, p = st.placing ? st.placing.p : null;
+    if (st.tool === "spline" && st.tab === "sketch" && P.length) {
+      const Q = P.slice(); if (p && !(Math.hypot(p[0] - Q[Q.length - 1][0], p[1] - Q[Q.length - 1][1]) < 1e-12)) Q.push(p);
+      if (Q.length >= 2) { const sp = new FS.Spline(Q); drawCtrlPoly(sp, "rgba(251,140,0,.55)"); ctx.lineWidth = 2; ctx.strokeStyle = "#fb8c00"; ctx.setLineDash([6, 5]); ctx.beginPath(); FS.entPath(ctx, V, sp); ctx.stroke(); ctx.setLineDash([]); }
+    }
     ctx.lineWidth = 2; ctx.strokeStyle = "#fb8c00"; ctx.setLineDash([6, 5]);
     const t = st.tool;
     if (p && P.length) {
@@ -704,7 +712,8 @@
       c.classList.add("hidden"); h.classList.remove("hidden"); loupe.style.display = "none"; $("btnFit").style.visibility = "";
       h.textContent = hintText();
     }
-    $("chainbar").classList.toggle("hidden", !(st.tab === "sketch" && st.tool === "line" && st.pts.length > 0));
+    $("chainbar").classList.toggle("hidden", !(st.tab === "sketch" && ((st.tool === "line" && st.pts.length > 0) || (st.tool === "spline" && st.pts.length > 1))));
+    $("btnChainClose").textContent = st.tool === "spline" ? "Close loop" : "Close shape";
     const nsel = (st.tab === "sketch" || st.tab === "bc") ? st.sel.length : 0, pill = $("selPill");
     pill.classList.toggle("hidden", !nsel || !!st.placing || !$("sheet").classList.contains("hidden"));
     if (nsel) pill.textContent = `${nsel} edge${nsel > 1 ? "s" : ""} selected ▸`;
@@ -725,7 +734,7 @@
       if (st.tool === "line" && st.constr) return "Centerline: tap points; construction lines guide and mirror, but bound no area.";
       if (st.tool === "relate") return relHint();
       if (st.tool === "dim") return "Tap a line (length), a circle/arc (radius), or two items (distance / angle).";
-      const step = { line: ["Tap the start point", "Tap the next point · tap the first point to close"], rect: ["Tap the first corner", "Tap the opposite corner"], circle: ["Tap the centre", "Tap a point on the circle"], carc: ["Tap the centre", "Tap the start point", "Tap the end point"], arc3: ["Tap the start point", "Tap the end point", "Tap a point on the arc"], poly: ["Tap the centre", `Tap a corner (${st.polyN || 6} sides)`], slot: ["Tap the first end centre", "Tap the second end centre", "Tap to set the width"] }[st.tool];
+      const step = { line: ["Tap the start point", "Tap the next point · tap the first point to close"], rect: ["Tap the first corner", "Tap the opposite corner"], circle: ["Tap the centre", "Tap a point on the circle"], carc: ["Tap the centre", "Tap the start point", "Tap the end point"], arc3: ["Tap the start point", "Tap the end point", "Tap a point on the arc"], poly: ["Tap the centre", `Tap a corner (${st.polyN || 6} sides)`], slot: ["Tap the first end centre", "Tap the second end centre", "Tap to set the width"], spline: ["Tap the first point (snaps to ends)", "Tap the next point the curve passes through", "Tap more points · tap the last point again or ✓ Done to finish · tap the first point to close"] }[st.tool];
       return (st.cutting ? "CUT: " : "") + step[Math.min(st.pts.length, step.length - 1)] + ". Hold & drag to aim with the magnifier.";
     }
     if (st.tab === "bc") return st.multi ? "Multi-select: tap edges to add/remove, then edit." : "Tap an edge for its boundary conditions, or inside an area for its material.";
@@ -748,7 +757,8 @@
       h += btn("tool:select", "select", "Select", st.tool === "select") + btn("prim:rect", "rect", "Rectangle") + btn("prim:circle", "circle", "Circle") + btn("prim:poly", "poly", "Polygon") +
         btn("prim:slot", "slot", "Slot") + btn("prim:ring", "ring", "Ring") + '<div class="sep"></div>' + btn("clear", "trash", "Clear all");
     } else if (st.tab === "sketch") {
-      for (const t of ["select", "line", "rect", "circle", "carc", "arc3", "poly", "slot"]) h += btn("tool:" + t, t === "carc" ? "carc" : t, TOOL_NAMES[t], st.tool === t);
+      for (const t of ["select", "line", "rect", "circle", "carc", "arc3", "poly", "slot", "spline"]) h += btn("tool:" + t, t === "carc" ? "carc" : t, TOOL_NAMES[t], st.tool === t);
+      h += btn("tool:eqcurve", "fx", TOOL_NAMES.eqcurve);
       if (st.tool === "select") h += btn("multi", "multi", "Multi-select", st.multi) + btn("selmenu", "list", st.sel.length ? `Selection (${st.sel.length})` : "Selection");
       h += '<div class="sep"></div>' + btn("tool:trim", "trim", "Trim", st.tool === "trim") + btn("cut", "cut", "Cut", !!st.cutting) + btn("modify", "modify", "Modify") +
         btn("tool:relate", "relate", "Relations", st.tool === "relate") + btn("tool:dim", "dim", "Dimension", st.tool === "dim") +
@@ -794,6 +804,7 @@
   $("toolbar").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-act]"); if (!b) return;
     const a = b.dataset.act;
+    if (a === "tool:eqcurve") { eqCurveSheet(null); return; }
     if (a.startsWith("tool:")) {
       st.tool = a.slice(5); st.constr = st.tool === "cline"; if (st.constr) st.tool = "line";      // Centerline = line tool drawing construction lines
       st.railAct = a; st.pts = []; st.chainStart = null; st.sel = []; st.relSel = []; if (!DRAW_TOOLS.includes(st.tool)) st.cutting = false;
@@ -857,7 +868,8 @@
       let best = null, bd = 26;
       const cands = [];
       for (const e of st.sk.entities) cands.push(...e.snapPoints());
-      if (st.tool === "line" && st.chainStart) cands.push(st.chainStart);   // never snap back onto the point just placed (zero radius / size)
+      if (st.tool === "line" && st.chainStart) cands.push(st.chainStart);
+      if (st.tool === "spline") cands.push(...st.pts);          // tap the last point again to finish, the first to close   // never snap back onto the point just placed (zero radius / size)
       for (const q of cands) { const d = Math.hypot(V.sx(q[0]) - px, V.sy(q[1]) - py); if (d < bd) { bd = d; best = q; } }
       if (best) return { p: [best[0], best[1]], kind: "point" };
     }
@@ -925,6 +937,10 @@
     } else if (t === "poly") {
       P.push(p);
       if (P.length === 2) { const R = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]); if (R > 1e-12) { snapshot(); const rot = Math.atan2(P[1][1] - P[0][1], P[1][0] - P[0][0]) - Math.PI / 2; afterShape(FS.polygonShape(st.sk, P[0], R, st.polyN || 6, rot)); } st.pts = []; }
+    } else if (t === "spline") {
+      if (P.length && same(p, P[P.length - 1])) { finishSpline(false); return; }       // the last point again (double tap): done
+      if (P.length >= 2 && same(p, P[0])) { finishSpline(true); return; }              // the first point again: a closed loop
+      P.push(p);
     } else if (t === "slot") {
       P.push(p);
       if (P.length === 3) {
@@ -937,6 +953,86 @@
     render();
   }
 
+  /* Equation driven curve (SolidWorks style): explicit y = f(x) between x1 and x2, or parametric x(t), y(t) between
+     t1 and t2. x and y are in the display length unit. The curve stays editable: tap it, Edit equation; edges
+     attached to its ends follow. */
+  function eqCurveSheet(e, draft) {
+    const old = e && e.eq ? e.eq : null;
+    const D = draft || (old ? Object.assign({}, old, { a: old.as != null ? old.as : old.a, b: old.bs != null ? old.bs : old.b, fix: (st.sk.rel || []).some((r) => r.type === "fix" && r.a === e.id && !r.pa) })
+      : Object.assign({ type: "explicit", fy: "x^2", fx: "t", a: -3, b: 3, fix: false }, st.eqLast || {}));
+    const par = D.type === "parametric", ul = U.label("length");
+    const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    const txt = (id, label, v, ph) => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="text" value="${esc(v)}" placeholder="${ph}" spellcheck="false" autocapitalize="off" autocomplete="off" inputmode="text"></div>`;
+    openSheet(`<h2>Equation driven curve <span style="font:italic 600 0.9em Georgia, serif;color:var(--accent, #1e88e5)">f(x)</span></h2>
+      <div class="sub">${par ? "x and y as functions of the parameter t" : "y as a function of x"}, in ${ul.replace(/[\[\]]/g, "") || "display units"}. Use + − * / ^, ( ), pi, e, sin cos tan asin acos atan sinh cosh tanh exp ln log10 sqrt abs. E.g. 2*sin(pi*x/10), x^2/4.</div>
+      ${chipRow("eqt", [["explicit", "Explicit  y = f(x)"], ["parametric", "Parametric  x(t), y(t)"]], D.type)}
+      ${par ? txt("eqx", "x(t) =", D.fx, "e.g. 10*cos(t)") + txt("eqy", "y(t) =", D.fy, "e.g. 5*sin(t)") : txt("eqy", "y(x) =", D.fy, "e.g. x^2")}
+      <div class="row">${txt("eqa", par ? "t₁" : `x₁ ${ul}`, D.a, "start")}${txt("eqb", par ? "t₂" : `x₂ ${ul}`, D.b, "end")}</div>
+      <label class="switch">Add relation: Fix (the curve cannot move)<input type="checkbox" id="eqfix" ${D.fix ? "checked" : ""}></label>
+      <div class="sub" id="eqmsg" style="min-height:1.3em"></div>
+      <div class="btnrow"><button class="btn" id="eqCancel">Cancel</button><button class="btn primary" id="eqOk">${old ? "Apply" : "Add curve"}</button></div>`, (root) => {
+      const msg = root.querySelector("#eqmsg");
+      const read = () => {
+        const g = (id) => { const el = root.querySelector("#" + id); return el ? el.value.trim() : null; };
+        D.fy = g("eqy"); if (par) D.fx = g("eqx");
+        const num = (v) => { const t = String(v).trim(); if (!t) return NaN; try { return FS.curveExpr(t, [])(); } catch (err) { return NaN; } };   // limits may be expressions: 2*pi
+        D.a = g("eqa"); D.b = g("eqb"); D.fix = root.querySelector("#eqfix").checked;
+        const q = { type: D.type, fy: D.fy, fx: par ? D.fx : undefined, a: num(D.a), b: num(D.b), k: U.fromDisp(1, "length"), ox: old ? old.ox || 0 : 0, oy: old ? old.oy || 0 : 0 };
+        if (!isFinite(q.a) || !isFinite(q.b)) throw new Error(`Enter numbers for ${par ? "t₁ and t₂" : "x₁ and x₂"}`);
+        return q;
+      };
+      const preview = () => {
+        try { const q = read(), sp = new FS.Spline([[0, 0], [1, 0]], { eq: q }).rebuild(); st.eqPreview = sp; msg.style.color = ""; msg.textContent = `${sp.closed ? "Closed curve" : "Open curve"} · length ${fU(sp.length(), "length")} · ${sp.pts.length} sample points`; return sp; }
+        catch (err) { st.eqPreview = null; msg.style.color = "var(--bad, #c62828)"; msg.textContent = err.message; return null; }
+        finally { render(); }
+      };
+      root.querySelectorAll("[data-eqt]").forEach((b) => b.onclick = () => { try { read(); } catch (err) { } D.type = b.dataset.eqt; if (D.type === "parametric" && !/t/.test(D.fy || "")) { D.fx = "10*cos(t)"; D.fy = "5*sin(t)"; D.a = 0; D.b = "2*pi"; } else if (D.type === "explicit" && !/x/.test(D.fy || "")) { D.fy = "x^2"; D.a = -3; D.b = 3; } eqCurveSheet(e, D); });
+      root.querySelectorAll("#eqx, #eqy, #eqa, #eqb").forEach((el) => { el.oninput = preview; });
+      root.querySelector("#eqCancel").onclick = () => { st.eqPreview = null; closeSheet(); render(); };
+      root.querySelector("#eqOk").onclick = () => {
+        const sp = preview(); if (!sp) return;
+        const q = sp.eq; st.eqPreview = null;
+        st.eqLast = { type: D.type, fy: D.fy, fx: D.fx, a: D.a, b: D.b, fix: D.fix };
+        q.as = String(D.a); q.bs = String(D.b);           // the limits as typed (2*pi stays 2*pi)
+        snapshot();
+        let tgt = e;
+        if (e) {
+          const before = e.endpoints() ? e.endpoints().map((p) => p.slice()) : null;
+          e.eq = q; e.rebuild(); const after = e.endpoints();
+          if (before && after) moveAttached(e, before, after);
+        } else { tgt = st.sk.add(sp); if (st.constr) tgt.construction = true; }
+        st.sk.rel = (st.sk.rel || []).filter((r) => !(r.type === "fix" && r.a === tgt.id && !r.pa));
+        let res = D.fix ? FS.addRelation(st.sk, { type: "fix", a: tgt.id }) : FS.solveRelations(st.sk);
+        if (res && res.ok === false) toast("The new curve conflicts with relations on attached edges", true, 4000);
+        st.sel = [tgt]; closeSheet(); changed(true); buildToolbar();
+        toast(e ? "Curve updated · attached edges followed" : `f(x) curve added · ${fU(tgt.length(), "length")} long`);
+      };
+      preview();
+    });
+  }
+  // ends of other edges that sat on the moved ends of e follow them (lines, splines and arc end points)
+  function moveAttached(e, before, after) {
+    const tol = 1e-6 * st.sk.scale();
+    for (let k = 0; k < 2; k++) {
+      const o = before[k], n = after[k];
+      for (const x of st.sk.entities) {
+        if (x === e) continue;
+        const near = (p) => Math.hypot(p[0] - o[0], p[1] - o[1]) < tol;
+        if (x.kind === "line") { if (near(x.p0)) x.p0 = n.slice(); if (near(x.p1)) x.p1 = n.slice(); }
+        else if (x.kind === "spline" && !x.eq && !x.closed) { const L = x.pts.length - 1; if (near(x.pts[0])) x.pts[0] = n.slice(); if (near(x.pts[L])) x.pts[L] = n.slice(); }
+        else if (x.kind === "arc") { const ep = x.endpoints(); if (near(ep[0]) || near(ep[1])) { const s = near(ep[0]) ? n : ep[0], t = near(ep[1]) ? n : ep[1], m = x.point(0.5), a = FS.Arc.from3(s, t, m); if (a) { x.c = a.c; x.r = a.r; x.a0 = a.a0; x.sweep = a.sweep; } } }
+      }
+    }
+    st.sk._reg = null;
+  }
+  // finish the spline being drawn (closed: the loop joins its first point)
+  function finishSpline(closed) {
+    const P = st.pts; st.pts = []; st.placing = null;
+    if (P.length < 2) { render(); return toast("A spline needs at least two points", true); }
+    snapshot(); const sp = st.sk.add(new FS.Spline(P, { closed: closed && P.length >= 3 })); if (st.constr) sp.construction = true;
+    if (st.cutting && sp.closed) afterShape([sp]); else { FS.solveRelations(st.sk); changed(); }
+    toast(sp.closed ? "Closed spline ✓" : "Spline ✓ · select it to drag its points and handles"); render();
+  }
   // a closed shape was just drawn: in cut mode it removes the material inside it
   function afterShape(ents) {
     if (st.cutting) {
@@ -985,7 +1081,11 @@
       st.placing = null; render();
     } else if (ptrs.size === 1) {
       G = { type: "single", x0: x, y0: y, moved: false, cx0: V.cx, cy0: V.cy, mouse, shift: e.shiftKey };
-      if (st.tab === "sketch" && st.tool === "select" && !st.multi && MODE !== "simple") { const pp = pickPoint(x, y, mouse ? 9 : 16); if (pp) { G = { type: "dragpt", pt: pp, x0: x, y0: y, moved: false }; } }
+      if (st.tab === "sketch" && st.tool === "select" && !st.multi && MODE !== "simple") {
+        const hh = pickHandle(x, y, mouse ? 9 : 16), pp = pickPoint(x, y, mouse ? 9 : 16);
+        if (hh && (!pp || hh.d < pp.d)) G = { type: "draghandle", h: hh, x0: x, y0: y, moved: false };
+        else if (pp) { G = { type: "dragpt", pt: { e: pp.e, k: pp.k }, x0: x, y0: y, moved: false }; }
+      }
       if (isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y }; dismissToast(); render(); }
     }
   });
@@ -1009,6 +1109,13 @@
       if (!G.moved && Math.hypot(x - G.x0, y - G.y0) < 5) return;
       if (!G.moved) { snapshot(); G.moved = true; st.dimActive = G.h.r; }
       dragDim(G.h, x, y); render(); return;
+    }
+    if (G.type === "draghandle") {
+      if (!G.moved && Math.hypot(x - G.x0, y - G.y0) < 4) return;
+      if (!G.moved) { snapshot(); G.moved = true; }
+      const h = G.h, e = h.e, p = e.pts[h.i], w = [V.wx(x), V.wy(y)];
+      e.tans[h.i] = [h.side * (w[0] - p[0]) * 3 / h.L, h.side * (w[1] - p[1]) * 3 / h.L];
+      st.sk._reg = null; st.mesh = null; render(); return;
     }
     if (G.type === "dragpt") {
       if (!G.moved && Math.hypot(x - G.x0, y - G.y0) < 4) return;
@@ -1075,6 +1182,12 @@
       if (mv) { st.dimActive = null; autosave(); render(); } else dimEditSheet(h.r);
       return;
     }
+    if (G && G.type === "draghandle") {
+      ptrs.clear();
+      if (G.moved) { FS.solveRelations(st.sk); changed(); toast("Handle moved · Reset handles in the spline's sheet"); }
+      else { st.sel = [G.h.e]; render(); bcSheet(); }
+      G = null; return;
+    }
     if (G && G.type === "dragpt") {
       ptrs.clear();
       if (G.moved) { changed(); toast(G.dof === 0 ? "Fully defined" : G.dof != null ? `${G.dof} degree(s) of freedom left` : "Moved"); }
@@ -1098,7 +1211,7 @@
   }
   cv.addEventListener("pointerup", (e) => up(e, false));
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
-  cv.addEventListener("dblclick", () => { if (st.tab === "sketch" && st.tool === "line" && st.pts.length) { st.pts = []; st.chainStart = null; render(); toast("Line finished"); } });
+  cv.addEventListener("dblclick", () => { if (st.tab === "sketch" && st.tool === "spline" && st.pts.length) { finishSpline(false); return; } if (st.tab === "sketch" && st.tool === "line" && st.pts.length) { st.pts = []; st.chainStart = null; render(); toast("Line finished"); } });
   // stop the browser's synthesized "ghost" click from landing on a sheet that a tap just opened
   cv.addEventListener("touchend", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   cv.addEventListener("touchstart", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
@@ -1120,8 +1233,45 @@
   // nearest sketch point (end, centre) within r pixels
   function pickPoint(x, y, r) {
     let best = null, bd = r || 12;
-    for (const e of st.sk.entities) for (const k of FS.pointKeys(e)) { const q = FS.pointOf(e, k), d = Math.hypot(V.sx(q[0]) - x, V.sy(q[1]) - y); if (d < bd) { bd = d; best = { e: e.id, k }; } }
+    for (const e of st.sk.entities) for (const k of FS.pointKeys(e)) { const q = FS.pointOf(e, k), d = Math.hypot(V.sx(q[0]) - x, V.sy(q[1]) - y); if (d < bd) { bd = d; best = { e: e.id, k, d }; } }
     return best;
+  }
+  /* tangent handles of the selected splines: at P_i ± m_i L/3 (the Bézier control points) */
+  function splineHandles(e) {
+    const out = [], n = e.pts.length;
+    if (e.eq) return out;
+    for (let i = 0; i < n; i++) {
+      const p = e.pts[i], m = e.tangent(i);
+      if (e.closed || i < n - 1) { const L = e.chord(i); out.push({ e, i, side: 1, L, q: [p[0] + m[0] * L / 3, p[1] + m[1] * L / 3] }); }
+      if (e.closed || i > 0) { const L = e.chord((i - 1 + n) % n); out.push({ e, i, side: -1, L, q: [p[0] - m[0] * L / 3, p[1] - m[1] * L / 3] }); }
+    }
+    return out;
+  }
+  function pickHandle(x, y, r) {
+    let best = null, bd = r || 12;
+    for (const e of st.sel) if (e.kind === "spline") for (const h of splineHandles(e)) { const d = Math.hypot(V.sx(h.q[0]) - x, V.sy(h.q[1]) - y); if (d < bd) { bd = d; best = Object.assign(h, { d }); } }
+    return best;
+  }
+  // the dashed control polygon of a spline (through-point, handle, handle, through-point …)
+  function drawCtrlPoly(e, col) {
+    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.setLineDash([4, 4]); ctx.beginPath();
+    for (let j = 0; j < e.nseg(); j++) { const C = e.ctrl(j); ctx.moveTo(V.sx(C[0][0]), V.sy(C[0][1])); for (let k = 1; k < 4; k++) ctx.lineTo(V.sx(C[k][0]), V.sy(C[k][1])); }
+    ctx.stroke(); ctx.restore();
+  }
+  function drawSplineEdit() {
+    for (const e of st.sel) {
+      if (e.kind !== "spline") continue;
+      if (!e.eq) drawCtrlPoly(e, "rgba(30,136,229,.6)");
+      ctx.save();
+      for (const h of splineHandles(e)) {
+        const p = e.pts[h.i], X = V.sx(h.q[0]), Y = V.sy(h.q[1]);
+        ctx.strokeStyle = "#1e88e5"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(V.sx(p[0]), V.sy(p[1])); ctx.lineTo(X, Y); ctx.stroke();
+        ctx.fillStyle = e.tans[h.i] ? "#1e88e5" : "#fff"; ctx.fillRect(X - 4.5, Y - 4.5, 9, 9); ctx.strokeRect(X - 4.5, Y - 4.5, 9, 9);
+      }
+      const shown = e.eq ? (e.closed ? [] : [e.pts[0], e.pts[e.pts.length - 1]]) : e.pts;
+      for (const p of shown) { ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0d47a1"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(V.sx(p[0]), V.sy(p[1]), 5, 0, 7); ctx.fill(); ctx.stroke(); }
+      ctx.restore();
+    }
   }
   function tap(x, y, add) {
     if (st.tab === "sketch" && (st.tool === "extend" || st.tool === "split")) {
@@ -1142,7 +1292,7 @@
     }
     if (st.tab === "sketch" && (st.tool === "relate" || st.tool === "dim")) {
       const pp = pickPoint(x, y, 12), e = pp ? null : pick(x, y);
-      const item = pp ? { pt: pp } : e ? { e: e.id } : null;
+      const item = pp ? { pt: { e: pp.e, k: pp.k } } : e ? { e: e.id } : null;
       if (!item) { st.relSel = []; closeSheet(); render(); return; }
       st.relSel = (st.relSel || []).concat([item]).slice(-2);
       render(); if (st.tool === "relate") relationSheet(); else dimensionSheet(); return;
@@ -1208,8 +1358,8 @@
 
   // while the probe box is open it replaces the hint line (they would otherwise compete for space)
   new MutationObserver(() => stage.classList.toggle("probing", !$("probe").classList.contains("hidden"))).observe($("probe"), { attributes: true, attributeFilter: ["class"] });
-  $("btnChainDone").onclick = () => { st.pts = []; st.chainStart = null; render(); };
-  $("btnChainClose").onclick = () => { if (st.chainStart && st.pts.length) addPoint(st.chainStart); };
+  $("btnChainDone").onclick = () => { if (st.tool === "spline") return finishSpline(false); st.pts = []; st.chainStart = null; render(); };
+  $("btnChainClose").onclick = () => { if (st.tool === "spline") return finishSpline(true); if (st.chainStart && st.pts.length) addPoint(st.chainStart); };
   $("btnArcDir").onclick = () => { st.arcCCW = !st.arcCCW; render(); };
   $("btnFit").onclick = fit;
   $("btnUndo").onclick = undo;
@@ -1235,6 +1385,7 @@
     if (st.selFace != null) { document.body.classList.add("hl-on"); const fi = st.selFace; requestAnimationFrame(() => revealFace(fi)); setTimeout(() => revealFace(fi), 260); }
   }
   function closeSheet() {
+    if (st.eqPreview) { st.eqPreview = null; render(); }
     $("sheet").classList.add("hidden"); $("scrim").classList.add("hidden"); document.body.classList.remove("side-open");
     const b = st.viewBeforeHL, a = st.viewAfterHL; st.viewBeforeHL = st.viewAfterHL = null;
     if (b && a && V.cx === a.cx && V.cy === a.cy && V.s === a.s) { V.cx = b.cx; V.cy = b.cy; V.s = b.s; st.raster = null; }   // back to your view, unless you moved it
@@ -1430,7 +1581,7 @@
         (hasAng ? `<div class="row">${inpU("ia", "Direction θ", ang, "angle", "from +x, counter-clockwise")}</div>` : "");
     }
     if (bc.flow === "rotating") flowIn = sliderU("fv0", "Angular velocity ω (counter-clockwise +)", bc.flowVal[0], "angvel", -1e3, 1e3) +
-      (e.kind === "line" ? `<div class="row">${inpU("fv1", "Centre x", bc.flowVal[1] || 0, "length")}${inpU("fv2", "Centre y", bc.flowVal[2] || 0, "length")}</div>` : `<div class="sub">Rotates about its centre ${pt2(e.c)}.</div>`);
+      (e.kind === "line" || e.kind === "spline" ? `<div class="row">${inpU("fv1", "Centre x", bc.flowVal[1] || 0, "length")}${inpU("fv2", "Centre y", bc.flowVal[2] || 0, "length")}</div>` : `<div class="sub">Rotates about its centre ${pt2(e.c)}.</div>`);
     if (bc.flow === "flowrate") flowIn = sliderU("fv0", "Flow rate Q (per unit depth)", bc.flowVal[0], "flowline", 0, U.nd() ? 10 : 0.01) + `<div class="chips"><button class="chip ${+bc.flowVal[1] !== 1 ? "on" : ""}" data-prof="0">Uniform</button><button class="chip ${+bc.flowVal[1] === 1 ? "on" : ""}" data-prof="1">Parabolic</button></div>`;
     if (bc.flow === "pressure") flowIn = sliderU("fv0", "Pressure p₀ (gauge)", bc.flowVal[0], "pressure", U.nd() ? -10 : -1e4, U.nd() ? 10 : 1e4, "flow goes from high to low pressure");
     if (bc.flow === "periodic") {
@@ -1447,7 +1598,9 @@
     if (bc.heat === "radiation") heatIn = `<div class="row">${inpU("hv0", "Emissivity ε", bc.heatVal[0], "ratio", "0…1, grey surface")}${inpU("hv1", "Surroundings T_sur", bc.heatVal[1], "temperature")}</div><div class="sub">q″ = εσ(T⁴ − T_sur⁴) leaves the surface (absolute temperatures).</div>`;
     if (bc.heat === "convrad") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞ = T_sur", bc.heatVal[1], "temperature")}${inpU("hv2", "Emissivity ε", bc.heatVal[2] == null ? 0.9 : bc.heatVal[2], "ratio")}</div>`;
     const pq = (i) => /°$/.test(e.paramNames()[i]) ? "angle" : "length";
-    const geom = es.length === 1 ? `<h3>Geometry (exact values)</h3><div class="row" style="flex-wrap:wrap">${e.params().map((v, i) => `<div style="flex:1 1 30%">${inpU("g" + i, e.paramNames()[i].replace("°", ""), v, pq(i))}</div>`).join("")}</div><button class="btn block" id="bGeom">Apply geometry</button>` : "";
+    const spBtns = es.length === 1 && e.kind === "spline" ? (e.eq ? `<div class="btnrow"><button class="btn primary" id="bEq"><i style="font-family:Georgia, serif">f(x)</i> · Edit equation…</button></div>`
+      : `<div class="sub">Drag the round points and the square handles (filled = set by you). Points can be dimensioned or fixed (Define).</div><div class="btnrow"><button class="btn" id="bSpClose">${e.closed ? "Open the loop" : "Close the loop"}</button><button class="btn" id="bSpReset">Reset handles</button></div>`) : "";
+    const geom = es.length === 1 && e.kind === "spline" && !e.eq && e.pts.length > 24 ? `<h3>Spline</h3>${spBtns}` : es.length === 1 ? `<h3>Geometry (exact values)</h3>${spBtns}<div class="row" style="flex-wrap:wrap">${e.params().map((v, i) => `<div style="flex:1 1 30%">${inpU("g" + i, e.paramNames()[i].replace("°", ""), v, pq(i))}</div>`).join("")}</div><button class="btn block" id="bGeom">Apply geometry</button>` : "";
     // pieces of this edge that lie between two areas (interfaces) instead of on the outer boundary
     let R = null; try { R = FS.regions(st.sk); } catch (err) { }
     const pcs = R ? R.pieces.filter((q) => es.includes(q.e)) : [];
@@ -1520,6 +1673,9 @@
       bind("hv0", hq, (x, v) => { x.bc.heatVal[0] = v; }); bind("hv1", "temperature", (x, v) => { x.bc.heatVal[1] = v; }); bind("hv2", "ratio", (x, v) => { x.bc.heatVal[2] = v; });
       const eh = root.querySelector("#eh");
       eh.onchange = () => { const v = numU(eh.value, "length"); snapshot(); for (const x of st.sel) x.h = v != null && v > 0 ? v : null; changed(true); };
+      const bEq = root.querySelector("#bEq"); if (bEq) bEq.onclick = () => eqCurveSheet(e);
+      const bSc = root.querySelector("#bSpClose"); if (bSc) bSc.onclick = () => { if (!e.closed && e.pts.length < 3) return toast("A closed spline needs at least three points", true); snapshot(); e.closed = !e.closed; FS.solveRelations(st.sk); changed(true); bcSheet(); };
+      const bSr = root.querySelector("#bSpReset"); if (bSr) bSr.onclick = () => { snapshot(); e.tans = e.pts.map(() => null); FS.solveRelations(st.sk); changed(true); bcSheet(); toast("Handles back to automatic (smooth)"); };
       const bg = root.querySelector("#bGeom");
       if (bg) bg.onclick = () => {
         const vals = e.params().map((_, i) => numU(root.querySelector("#g" + i).value, pq(i)));
@@ -2004,9 +2160,9 @@
   }
   /* refine by radius: arcs and circles with r <= limit get an edge size h = r x factor */
   function radiiSheet() {
-    const curved = st.sk.entities.filter((e) => e.curved());
+    const curved = st.sk.entities.filter((e) => e.kind === "arc" || e.kind === "circle");
     const fac = st.radFac || 0.125, lim = st.radLim == null ? Infinity : st.radLim;
-    st.nextHL = { a: st.sk.entities.filter((e) => e.kind !== "line") };
+    st.nextHL = { a: curved };
     openSheet(`<h2>Refine by radius</h2><div class="sub">Arcs and circles get an edge size proportional to their radius, h = r × factor, so small radii (fillets, holes, wires) are resolved. The mesh grows away from them at the growth rate.</div>
       <h3>Factor</h3>${chipRow("rf", [["0.25", "r/4"], ["0.125", "r/8"], ["0.0625", "r/16"], ["0.03125", "r/32"]], String(fac))}
       <div class="row">${inpU("rl", "Only radii up to (blank = all)", isFinite(lim) ? lim : "", "length")}</div>
@@ -2961,7 +3117,7 @@
     { id: "draw", icon: "pencil", label: "Draw", items: [
       ["tool:line", "line", "Line"], ["tool:cline", "cline", "Centerline", "construction line"], ["tool:rect", "rect", "Rectangle"], ["tool:slot", "slot", "Slot"],
       ["tool:circle", "circle", "Circle"], ["tool:carc", "carc", "Centre-point arc"], ["tool:arc3", "arc3", "3-point arc"], ["tool:poly", "poly", "Polygon"],
-      [null, "spline", "Spline", NA], [null, "ellipse", "Ellipse", NA], [null, "parabola", "Parabola", NA], [null, "conic", "Conic", NA], [null, "point", "Point", NA], [null, "text", "Text", NA]] },
+      ["tool:spline", "spline", "Spline", "tap points · handles shape it"], ["tool:eqcurve", "fx", "Equation driven curve", "y = f(x) or x(t), y(t)"], [null, "ellipse", "Ellipse", NA], [null, "parabola", "Parabola", NA], [null, "conic", "Conic", NA], [null, "point", "Point", NA], [null, "text", "Text", NA]] },
     { id: "modify", icon: "trim", label: "Modify", items: [
       ["tool:trim", "trim", "Trim", "power trim: tap a piece"], ["tool:extend", "extend", "Extend", "to the next edge"], ["tool:split", "split", "Split", "at a tapped point"],
       ["mod:msFil", "fillet", "Sketch fillet", "two selected lines"], ["mod:msFil", "chamfer", "Sketch chamfer", "two selected lines"], ["mod:msOff", "offset", "Offset entities", "one selected edge"],
@@ -3225,13 +3381,14 @@
     if (k === "Enter") {
       ev.preventDefault();
       if (sheetOpen) { const b = $("sheetBody").querySelector(".btn.primary"); if (b) b.click(); return; }
+      if (st.tab === "sketch" && st.tool === "spline" && st.pts.length) { finishSpline(false); return; }
       if (st.tab === "sketch" && st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
       if (st.tab === "solve") { doSolve(); return; }
       if (st.tab === "mesh") { if (st.meshPlace && st.meshPlace.kind === "poly") finishPoly(); else doMesh(true); return; }
       return;
     }
     if (["1", "2", "3", "4", "5"].includes(k)) { setTab(["sketch", "bc", "mesh", "solve", "results"][+k - 1]); return; }
-    if (k === "f" || k === "F") { fit(); return; }
+    if (k === "f" || (k === "F" && st.tab !== "sketch")) { fit(); return; }
     if (k === "+" || k === "=") { zoomBy(1.25); return; }
     if (k === "-" || k === "_") { zoomBy(0.8); return; }
     const pan = ev.shiftKey ? 0.4 : 0.1;
@@ -3241,7 +3398,8 @@
     if (k === "ArrowDown") { panBy(0, -pan); ev.preventDefault(); return; }
     const kl = k.toLowerCase(), run = (a) => { const b = $("toolbar").querySelector(`[data-act="${a}"]`); if (b) b.click(); };
     if (st.tab === "sketch") {
-      const tools = { s: "select", l: "line", r: "rect", c: "circle", a: "carc", t: "arc3", p: "poly", o: "slot", k: "trim", j: "relate", d: "dim" };
+      const tools = { s: "select", l: "line", r: "rect", c: "circle", a: "carc", t: "arc3", p: "poly", o: "slot", b: "spline", k: "trim", j: "relate", d: "dim" };
+      if (k === "F") { eqCurveSheet(null); return; }
       if (kl === "u" && !ev.shiftKey) { run("cut"); return; }
       if (kl === "m" && !ev.shiftKey) { run("modify"); return; }
       if (tools[kl] && !ev.shiftKey) { run("tool:" + tools[kl]); return; }

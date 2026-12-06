@@ -87,6 +87,232 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     toJSON() { return { kind: "circle", c: this.c, r: this.r, bc: this.bc, h: this.h }; }
   }
 
+
+  /* ---- safe expression compiler for equation-driven curves (no eval): numbers, one variable, + - * / ^,
+     unary minus, parentheses, implicit multiplication (2x, 3(x+1), x sin(x)), pi, e and the usual functions */
+  const FUNCS = { sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
+    exp: Math.exp, ln: Math.log, log: Math.log, log10: Math.log10, sqrt: Math.sqrt, abs: Math.abs, sign: Math.sign, floor: Math.floor, ceil: Math.ceil, round: Math.round, cbrt: Math.cbrt };
+  FS.curveExpr = function (src, vars) {
+    vars = vars || ["x"];
+    const s = String(src == null ? "" : src).replace(/\s+/g, "").replace(/\*\*/g, "^").replace(/[·×]/g, "*").replace(/π/g, "pi");
+    if (!s) throw new Error("Empty equation");
+    if (s.length > 400) throw new Error("Equation too long");
+    let i = 0;
+    const err = (m) => { throw new Error(m + (i < s.length ? ` near “${s.slice(i, i + 6)}”` : "")); };
+    const peek = () => s[i];
+    // grammar: expr = term {(+|-) term}; term = unary {(*|/|implicit) unary}; unary = -unary | power; power = atom [^ unary]
+    function expr() { let a = term(); while (peek() === "+" || peek() === "-") { const op = s[i++], b = term(), A = a; a = op === "+" ? (v) => A(v) + b(v) : (v) => A(v) - b(v); } return a; }
+    function startsAtom() { const c = peek(); return c !== undefined && (/[0-9.a-zA-Z_(]/.test(c)); }
+    function term() {
+      let a = unary();
+      for (;;) {
+        if (peek() === "*" || peek() === "/") { const op = s[i++], b = unary(), A = a; a = op === "*" ? (v) => A(v) * b(v) : (v) => A(v) / b(v); }
+        else if (startsAtom()) { const b = power(), A = a; a = (v) => A(v) * b(v); }      // implicit multiplication
+        else return a;
+      }
+    }
+    function unary() { if (peek() === "-") { i++; const a = unary(); return (v) => -a(v); } if (peek() === "+") { i++; return unary(); } return power(); }
+    function power() { const a = atom(); if (peek() === "^") { i++; const b = unary(); return (v) => Math.pow(a(v), b(v)); } return a; }
+    function atom() {
+      const c = peek();
+      if (c === "(") { i++; const a = expr(); if (peek() !== ")") err("Missing )"); i++; return a; }
+      if (/[0-9.]/.test(c || "")) {
+        const m = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i.exec(s.slice(i)); if (!m) err("Bad number");
+        i += m[0].length; const k = +m[0]; return () => k;
+      }
+      const m = /^[a-zA-Z_][a-zA-Z_0-9]*/.exec(s.slice(i)); if (!m) err(c === undefined ? "Unexpected end" : "Unexpected “" + c + "”");
+      let name = m[0];
+      // a run like "xsin" or "2pix": take the longest known name at the front
+      const known = Object.keys(FUNCS).concat(vars, ["pi", "e"]).sort((a, b) => b.length - a.length);
+      if (!(name in FUNCS) && !vars.includes(name) && name !== "pi" && name !== "e") { const k = known.find((n) => name.startsWith(n)); if (!k) err("Unknown name “" + name + "”"); name = k; }
+      i += name.length;
+      if (name in FUNCS) {
+        const fn = FUNCS[name]; let arg;
+        if (peek() === "(") { i++; arg = expr(); if (peek() !== ")") err("Missing )"); i++; } else arg = power();
+        return (v) => fn(arg(v));
+      }
+      if (name === "pi") return () => Math.PI;
+      if (name === "e") return () => Math.E;
+      const vi = vars.indexOf(name); return (v) => v[vi];
+    }
+    const f = expr(); if (i < s.length) err("Unexpected “" + s[i] + "”");
+    return (...v) => f(v);
+  };
+
+  /* ---- Spline: a smooth curve through points (SolidWorks style). Piecewise cubic Bézier: segment j runs from
+     P_j to P_j+1 with control points P_j + m_j L_j/3 and P_j+1 - m_j+1 L_j/3 (L_j = chord length), so the
+     handles drawn at P ± m L/3 are the control polygon. m_i is the tangent: the user's handle (tans[i]) or the
+     automatic Bessel tangent (a parabola through the neighbours). Parameter t in [0,1] is arc length.
+     An equation-driven curve is a spline whose points and tangents are sampled from y = f(x) or x(t), y(t)
+     (eq: {type, fy, fx, a, b, k (model units per display unit), ox, oy}); it moves as a rigid body. */
+  const SUB = 24;
+  class Spline {
+    constructor(pts, opt) {
+      opt = opt || {};
+      this.kind = "spline"; this.pts = pts.map((p) => [p[0], p[1]]);
+      this.tans = (opt.tans || []).slice(0, this.pts.length).map((t) => t ? [t[0], t[1]] : null);
+      while (this.tans.length < this.pts.length) this.tans.push(null);
+      this.closed = !!opt.closed && this.pts.length >= 3; this.eq = opt.eq ? Object.assign({}, opt.eq) : null;
+      this.bc = defaultBC(); this.h = null; this.id = -1; this._key = NaN; this._c = null;
+    }
+    nseg() { return this.closed ? this.pts.length : this.pts.length - 1; }
+    chord(j) { const n = this.pts.length, a = this.pts[j % n], b = this.pts[(j + 1) % n]; return hyp(b[0] - a[0], b[1] - a[1]); }
+    /* tangent (per unit length) at point i */
+    tangent(i) {
+      const n = this.pts.length, P = this.pts, T = this.tans[i];
+      if (T) return T;
+      const unit = (a, b) => { const L = hyp(b[0] - a[0], b[1] - a[1]) || 1e-300; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L, L]; };
+      if (n === 2) { const u = unit(P[0], P[1]); return [u[0], u[1]]; }
+      const bessel = (a, b, c) => { const u = unit(a, b), w = unit(b, c), s = u[2] + w[2]; const m = [(u[0] * w[2] + w[0] * u[2]) / s, (u[1] * w[2] + w[1] * u[2]) / s], L = hyp(m[0], m[1]) || 1; return [m[0] / L, m[1] / L]; };
+      if (this.closed || (i > 0 && i < n - 1)) return bessel(P[(i - 1 + n) % n], P[i], P[(i + 1) % n]);
+      // free end: mirror the neighbour's tangent about the chord (natural end)
+      const j = i === 0 ? 1 : n - 2, mj = this.tangent(j), c = i === 0 ? unit(P[0], P[1]) : unit(P[n - 2], P[n - 1]);
+      const d = 2 * (mj[0] * c[0] + mj[1] * c[1]); return [d * c[0] - mj[0], d * c[1] - mj[1]];
+    }
+    ctrl(j) {             // Bézier control points of segment j
+      const n = this.pts.length, a = this.pts[j % n], b = this.pts[(j + 1) % n], L = this.chord(j) / 3, ma = this.tangent(j % n), mb = this.tangent((j + 1) % n);
+      return [a, [a[0] + ma[0] * L, a[1] + ma[1] * L], [b[0] - mb[0] * L, b[1] - mb[1] * L], b];
+    }
+    bez(j, s) {
+      const [a, b, c, d] = this.ctrl(j), u = 1 - s, A = u * u * u, B = 3 * u * u * s, C = 3 * u * s * s, D = s * s * s;
+      return [A * a[0] + B * b[0] + C * c[0] + D * d[0], A * a[1] + B * b[1] + C * c[1] + D * d[1]];
+    }
+    key() { let h = this.closed ? 7.13 : 3.71, g = 1.3; const P = this.pts, T = this.tans; for (let i = 0; i < P.length; i++) { h += P[i][0] * (1.17 + i * 0.731) + P[i][1] * (2.03 + i * 0.317); g += P[i][0] * P[i][1] * (i + 1); if (T[i]) h += 5.1 * T[i][0] + 7.3 * T[i][1] * (i + 2); } return h * 1e3 + g + P.length; }
+    cache() {
+      const k = this.key(); if (this._c && k === this._key) return this._c;
+      const ns = Math.max(1, this.nseg()), N = ns * SUB, xs = new Float64Array(N + 1), ys = new Float64Array(N + 1), cum = new Float64Array(N + 1);
+      for (let j = 0; j < ns; j++) { const C = this.ctrl(j); for (let q = j ? 1 : 0; q <= SUB; q++) { const s = q / SUB, u = 1 - s, A = u * u * u, B = 3 * u * u * s, Cc = 3 * u * s * s, D = s * s * s, idx = j * SUB + q; xs[idx] = A * C[0][0] + B * C[1][0] + Cc * C[2][0] + D * C[3][0]; ys[idx] = A * C[0][1] + B * C[1][1] + Cc * C[2][1] + D * C[3][1]; } }
+      let turn = 0, pa = null;
+      for (let q = 1; q <= N; q++) {
+        cum[q] = cum[q - 1] + hyp(xs[q] - xs[q - 1], ys[q] - ys[q - 1]);
+        const a = Math.atan2(ys[q] - ys[q - 1], xs[q] - xs[q - 1]); if (pa != null) { let d = a - pa; d -= TAU * Math.round(d / TAU); turn += Math.abs(d); } pa = a;
+      }
+      this._key = k; this._c = { xs, ys, cum, N, L: cum[N] || 1e-300, turn };
+      return this._c;
+    }
+    /* sample index (fractional) <-> t */
+    _at(t) {
+      const c = this.cache(); let target;
+      if (this.closed) { t = t - Math.floor(t); } else t = Math.min(1, Math.max(0, t));
+      target = t * c.L;
+      let lo = 0, hi = c.N; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c.cum[m] <= target) lo = m; else hi = m; }
+      const seg = c.cum[hi] - c.cum[lo], f = seg > 0 ? (target - c.cum[lo]) / seg : 0, g = lo + f;
+      const j = Math.min(Math.floor(g / SUB), Math.max(0, this.nseg() - 1));
+      return [j, Math.min(1, g / SUB - j)];
+    }
+    point(t) { const [j, s] = this._at(t); return this.bez(j, s); }
+    get sweep() { return this.cache().turn; }        // total turning angle: how strongly it bends (sampling density)
+    turning() { return this.cache().turn; }
+    length() { return this.cache().L; }
+    endpoints() { return this.closed ? null : [this.pts[0], this.pts[this.pts.length - 1]]; }
+    curved() { return true; }
+    nseg(h) { if (h === undefined) return this.closed ? this.pts.length : this.pts.length - 1; return Math.max(this.closed ? 12 : 1, Math.ceil(this.length() / h - 1e-9), Math.ceil(this.turning() / (Math.PI / 12))); }
+    project(p) {
+      const c = this.cache(); let bi = 0, bd = Infinity;
+      for (let q = 0; q <= c.N; q++) { const d = (c.xs[q] - p[0]) ** 2 + (c.ys[q] - p[1]) ** 2; if (d < bd) { bd = d; bi = q; } }
+      const tq = (q) => c.cum[Math.max(0, Math.min(c.N, q))] / c.L;
+      let a = bi > 0 ? tq(bi - 1) : (this.closed ? tq(c.N - 1) - 1 : 0), b = bi < c.N ? tq(bi + 1) : (this.closed ? 1 + tq(1) : 1);
+      const D = (t) => { const q = this.point(t); return (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; };
+      const gr = 0.6180339887498949; let x1 = b - gr * (b - a), x2 = a + gr * (b - a), f1 = D(x1), f2 = D(x2);
+      for (let it = 0; it < 48; it++) { if (f1 < f2) { b = x2; x2 = x1; f2 = f1; x1 = b - gr * (b - a); f1 = D(x1); } else { a = x1; x1 = x2; f1 = f2; x2 = a + gr * (b - a); f2 = D(x2); } }
+      let t = (a + b) / 2;
+      if (this.closed) t = t - Math.floor(t); else t = Math.min(1, Math.max(0, t));
+      if (!this.closed) { for (const te of [0, 1]) if (D(te) < D(t)) t = te; }
+      return { pt: this.point(t), t };
+    }
+    /* polyline of the curve (dense samples) for intersections and drawing */
+    poly() { const c = this.cache(), out = []; for (let q = 0; q <= c.N; q++) out.push([c.xs[q], c.ys[q], c.cum[q] / c.L]); return out; }
+    snapPoints() { const s = this.pts.map((p) => p); if (!this.closed) s.push(this.point(0.5)); return s; }
+    params() { return this.eq ? [this.eq.ox || 0, this.eq.oy || 0] : [].concat(...this.pts); }
+    paramNames() { return this.eq ? ["Δx", "Δy"] : this.pts.flatMap((p, i) => ["x" + (i + 1), "y" + (i + 1)]); }
+    setParams(v) {
+      if (this.eq) { const dx = v[0] - (this.eq.ox || 0), dy = v[1] - (this.eq.oy || 0); this.pts = this.pts.map((p) => [p[0] + dx, p[1] + dy]); this.eq.ox = v[0]; this.eq.oy = v[1]; return; }
+      for (let i = 0; i < this.pts.length; i++) this.pts[i] = [v[2 * i], v[2 * i + 1]];
+    }
+    /* constraint-solver interface: the free parameters, the named points (s start, t end, k<i> through-point) */
+    pointKeys() { if (this.eq) return this.closed ? ["k0"] : ["s", "t"]; const n = this.pts.length; return this.closed ? this.pts.map((_, i) => "k" + i) : ["s"].concat(this.pts.slice(1, -1).map((_, i) => "k" + (i + 1)), ["t"]); }
+    pointIndex(k) { return k === "s" ? 0 : k === "t" ? this.pts.length - 1 : +String(k).slice(1) || 0; }
+    pointFrom(v, k) {
+      const i = this.pointIndex(k);
+      if (this.eq) { const p = this.pts[i]; return [p[0] + v[0] - (this.eq.ox || 0), p[1] + v[1] - (this.eq.oy || 0)]; }
+      return [v[2 * i], v[2 * i + 1]];
+    }
+    /* t of through-point i, unit tangent at t */
+    knotT(i) { const c = this.cache(); return c.cum[Math.min(c.N, i * SUB)] / c.L; }
+    tangentAt(t) {
+      const h = 1e-6, a = this.point(this.closed ? t - h : Math.max(0, t - h)), b = this.point(this.closed ? t + h : Math.min(1, t + h)), L = hyp(b[0] - a[0], b[1] - a[1]) || 1e-300;
+      return [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+    }
+    /* the part between t0 < t1 (closed: t may run past 1), keeping the shape (exact end tangents) */
+    sub(t0, t1) {
+      const ts = [t0];
+      const n = this.pts.length, kn = this.pts.map((_, i) => this.knotT(i));
+      for (let w = this.closed ? -1 : 0; w <= (this.closed ? 1 : 0); w++) for (const k of kn) { const t = k + w; if (t > t0 + 1e-6 && t < t1 - 1e-6) ts.push(t); }
+      ts.push(t1); ts.sort((a, b) => a - b);
+      // the end intervals are partial segments: extra points there keep the shape (error ~ h^4)
+      const isKnot = (t) => kn.some((k) => Math.abs(((t - k) % 1 + 1.5) % 1 - 0.5) < 1e-6), parts = [];
+      if (!isKnot(ts[0]) || ts.length === 2) parts.push([ts[0], ts[1]]);
+      if (ts.length > 2 && !isKnot(ts[ts.length - 1])) parts.push([ts[ts.length - 2], ts[ts.length - 1]]);
+      for (const [lo, hi] of parts) for (const f of [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]) ts.push(lo + f * (hi - lo));
+      ts.sort((a, b) => a - b);
+      const sp = new Spline(ts.map((t) => this.point(t)), { tans: ts.map((t) => this.tangentAt(t)) });
+      void n; return sp;
+    }
+    /* image under a point map f (move, rotate, scale, mirror); an equation curve stays one only when moved */
+    mapped(f) {
+      const P = this.pts.map(f), T = this.pts.map((p, i) => { const m = this.tangent(i), e = 1e-6 * (this.length() || 1), q = f([p[0] + e * m[0], p[1] + e * m[1]]), pp = P[i], L = hyp(q[0] - pp[0], q[1] - pp[1]) || 1e-300, M = hyp(m[0], m[1]); return [(q[0] - pp[0]) / L * M, (q[1] - pp[1]) / L * M]; });
+      let eq = null;
+      if (this.eq) { const d0 = [P[0][0] - this.pts[0][0], P[0][1] - this.pts[0][1]], ok = this.pts.every((p, i) => Math.abs(P[i][0] - p[0] - d0[0]) + Math.abs(P[i][1] - p[1] - d0[1]) < 1e-9 * (this.length() || 1)); if (ok) eq = Object.assign({}, this.eq, { ox: (this.eq.ox || 0) + d0[0], oy: (this.eq.oy || 0) + d0[1] }); }
+      return new Spline(P, { tans: T.map((t, i) => this.eq || this.tans[i] ? t : null), closed: this.closed, eq });
+    }
+    /* offset copy: each through-point moves d along the left normal, same tangents (an approximation for tight bends) */
+    offsetBy(d) {
+      const tans = this.pts.map((_, i) => this.tangent(i));
+      return new Spline(this.pts.map((p, i) => { const m = tans[i], L = hyp(m[0], m[1]) || 1; return [p[0] - m[1] / L * d, p[1] + m[0] / L * d]; }), { tans: this.tans.map((t, i) => t ? tans[i] : null), closed: this.closed });
+    }
+    withParams(v) { const c = new Spline(this.pts, { tans: this.tans, closed: this.closed, eq: this.eq }); c.setParams(v); return c; }
+    /* resample an equation curve (after editing the equation or the limits) */
+    rebuild() {
+      const q = this.eq; if (!q) return this;
+      const S = FS.sampleEquation(q); this.pts = S.pts; this.tans = S.tans; this.closed = S.closed; this._c = null; this._key = NaN;
+      return this;
+    }
+    describe() { return this.eq ? `Equation curve ${this.eq.type === "parametric" ? `x = ${this.eq.fx}, y = ${this.eq.fy}` : `y = ${this.eq.fy}`}` : `Spline, ${this.pts.length} points${this.closed ? " (closed)" : ""}, L = ${f(this.length())}`; }
+    toJSON() { return { kind: "spline", pts: this.pts, tans: this.tans, closed: this.closed, eq: this.eq || undefined, bc: this.bc, h: this.h }; }
+  }
+  FS.Spline = Spline;
+
+  /* sample an equation definition: explicit y = f(x), x in [a, b]; parametric x(t), y(t), t in [a, b].
+     Values are in display length units, multiplied by k (model units per display unit), then offset by (ox, oy).
+     The points are spread by arc length and curvature; the tangents are the curve's own (finite differences). */
+  FS.sampleEquation = function (q) {
+    const a = +q.a, b = +q.b;
+    if (!isFinite(a) || !isFinite(b) || !(b > a)) throw new Error("The end value must be larger than the start value");
+    const par = q.type === "parametric", k = +q.k || 1, ox = +q.ox || 0, oy = +q.oy || 0;
+    const FX = par ? FS.curveExpr(q.fx, ["t"]) : null, FY = FS.curveExpr(q.fy, par ? ["t"] : ["x"]);
+    const at = (t) => par ? [k * FX(t) + ox, k * FY(t) + oy] : [k * t + ox, k * FY(t) + oy];
+    // dense pre-sampling to place points evenly in "arc length + turning"
+    const M = 2000, P = [];
+    for (let i = 0; i <= M; i++) { const t = a + (b - a) * i / M, p = at(t); if (!isFinite(p[0]) || !isFinite(p[1])) throw new Error(`The curve is undefined at ${par ? "t" : "x"} = ${+t.toPrecision(6)}`); P.push(p); }
+    let Ltot = 0; for (let i = 1; i <= M; i++) Ltot += hyp(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+    if (!(Ltot > 0)) throw new Error("The curve has zero length");
+    const w = [0]; let pa = null;
+    for (let i = 1; i <= M; i++) {
+      const ds = hyp(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]), an = Math.atan2(P[i][1] - P[i - 1][1], P[i][0] - P[i - 1][0]);
+      let dt = 0; if (pa != null && ds > 0) { dt = an - pa; dt -= TAU * Math.round(dt / TAU); } if (ds > 0) pa = an;
+      w.push(w[i - 1] + ds / Ltot + Math.abs(dt) / (Math.PI / 8) / 16);
+    }
+    const W = w[M], nPts = Math.max(8, Math.min(160, Math.ceil(W * 24)));
+    const ts = []; let j = 0;
+    for (let s = 0; s <= nPts; s++) { const target = W * s / nPts; while (j < M && w[j + 1] < target) j++; const f2 = w[j + 1] > w[j] ? (target - w[j]) / (w[j + 1] - w[j]) : 0; ts.push(a + (b - a) * Math.min(1, (j + f2) / M)); }
+    ts[0] = a; ts[nPts] = b;
+    const closed = hyp(P[M][0] - P[0][0], P[M][1] - P[0][1]) < 1e-9 * Ltot;
+    if (closed) ts.pop();
+    const h = (b - a) * 1e-6;
+    const pts = ts.map(at), tans = ts.map((t) => { const p1 = at(Math.min(b, t + h)), p0 = at(Math.max(a, t - h)); let dx = p1[0] - p0[0], dy = p1[1] - p0[1], L = hyp(dx, dy); if (!(L > 0)) return null; return [dx / L, dy / L]; });
+    return { pts, tans, closed };
+  };
+
   function f(x) { return (+x).toPrecision(4).replace(/\.?0+$/, "").replace(/\.?0+e/, "e"); }
   FS.fmt = f;
   FS.Line = Line; FS.Arc = Arc; FS.Circle = Circle;
@@ -104,6 +330,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     let e;
     if (d.kind === "line") e = new Line(d.p0, d.p1);
     else if (d.kind === "arc") e = new Arc(d.c, d.r, d.a0, d.sweep);
+    else if (d.kind === "spline") e = new Spline(d.pts, { tans: d.tans, closed: d.closed, eq: d.eq });
     else e = new Circle(d.c, d.r);
     e.bc = Object.assign(defaultBC(), d.bc || {});
     e.h = d.h == null ? null : d.h;

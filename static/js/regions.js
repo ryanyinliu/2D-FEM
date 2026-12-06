@@ -34,6 +34,42 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const mx = c1[0] + a * dx / d, my = c1[1] + a * dy / d;
     return [[mx + h * dy / d, my - h * dx / d], [mx - h * dy / d, my + h * dx / d]];
   }
+  /* intersections involving a spline: cross the two curves' polylines, then polish each crossing with Newton
+     on (ta, tb): A(ta) = B(tb) */
+  function samplePoly(e) {
+    if (e.kind === "spline") return e.poly();
+    const n = e.kind === "line" ? 1 : Math.max(16, Math.ceil(128 * (e.kind === "circle" ? 1 : Math.abs(e.sweep) / TAU)));
+    const out = []; for (let k = 0; k <= n; k++) { const p = e.point(k / n); out.push([p[0], p[1], k / n]); } return out;
+  }
+  function interCurves(A, B, tol) {
+    const PA = samplePoly(A), PB = samplePoly(B), out = [];
+    const bb = (P) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); } return [x0 - tol, y0 - tol, x1 + tol, y1 + tol]; };
+    const ba = bb(PA), bB = bb(PB); if (ba[0] > bB[2] || bB[0] > ba[2] || ba[1] > bB[3] || bB[1] > ba[3]) return out;
+    const open = (e) => !!e.endpoints(), clampT = (e, t) => open(e) ? Math.min(1, Math.max(0, t)) : t;
+    for (let i = 0; i + 1 < PA.length; i++) {
+      const a = PA[i], b = PA[i + 1], sx0 = Math.min(a[0], b[0]) - tol, sx1 = Math.max(a[0], b[0]) + tol, sy0 = Math.min(a[1], b[1]) - tol, sy1 = Math.max(a[1], b[1]) + tol;
+      for (let j = 0; j + 1 < PB.length; j++) {
+        const c = PB[j], d = PB[j + 1];
+        if (Math.max(c[0], d[0]) < sx0 || Math.min(c[0], d[0]) > sx1 || Math.max(c[1], d[1]) < sy0 || Math.min(c[1], d[1]) > sy1) continue;
+        const r = [b[0] - a[0], b[1] - a[1]], q = [d[0] - c[0], d[1] - c[1]], den = r[0] * q[1] - r[1] * q[0];
+        if (Math.abs(den) < 1e-300) continue;
+        const u = ((c[0] - a[0]) * q[1] - (c[1] - a[1]) * q[0]) / den, v = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+        if (u < -1e-9 || u > 1 + 1e-9 || v < -1e-9 || v > 1 + 1e-9) continue;
+        let ta = a[2] + u * (b[2] - a[2]), tb = c[2] + v * (d[2] - c[2]);
+        for (let it = 0; it < 30; it++) {           // Newton with a numerical Jacobian
+          const pa = A.point(ta), pb = B.point(tb), F0 = pa[0] - pb[0], F1 = pa[1] - pb[1];
+          if (Math.hypot(F0, F1) < tol * 1e-4) break;
+          const h = 1e-7, qa = A.point(ta + (open(A) && ta + h > 1 ? -h : h)), qb = B.point(tb + (open(B) && tb + h > 1 ? -h : h)), sa = open(A) && ta + h > 1 ? -h : h, sb = open(B) && tb + h > 1 ? -h : h;
+          const J00 = (qa[0] - pa[0]) / sa, J10 = (qa[1] - pa[1]) / sa, J01 = -(qb[0] - pb[0]) / sb, J11 = -(qb[1] - pb[1]) / sb, D = J00 * J11 - J01 * J10;
+          if (Math.abs(D) < 1e-300) break;
+          ta = clampT(A, ta - (F0 * J11 - J01 * F1) / D); tb = clampT(B, tb - (J00 * F1 - J10 * F0) / D);
+        }
+        const p = A.point(ta); out.push(p);
+      }
+    }
+    return out;
+  }
+  FS.curveCrossings = (A, B, tol) => interCurves(A, B, tol);
   function polyArea(P) { let s = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
   function inPoly(P, x, y) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])) c = !c; } return c; }
 
@@ -42,12 +78,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const splits = ents.map(() => []);
     const addSplit = (i, p) => { const pr = ents[i].project(p); if (Math.hypot(pr.pt[0] - p[0], pr.pt[1] - p[1]) <= tolOn) splits[i].push(pr.t); };
     for (let i = 0; i < ents.length; i++) for (let j = i + 1; j < ents.length; j++) {
-      const A = geo(ents[i]), B = geo(ents[j]);
       let P;
+      if (ents[i].kind === "spline" || ents[j].kind === "spline") P = interCurves(ents[i], ents[j], tolOn);
+      else { const A = geo(ents[i]), B = geo(ents[j]);
       if (A.L && B.L) P = interLL(A.L[0], A.L[1], B.L[0], B.L[1]);
       else if (A.L) P = interLC(A.L[0], A.L[1], B.C[0], B.C[1]);
       else if (B.L) P = interLC(B.L[0], B.L[1], A.C[0], A.C[1]);
-      else P = interCC(A.C[0], A.C[1], B.C[0], B.C[1]);
+      else P = interCC(A.C[0], A.C[1], B.C[0], B.C[1]); }
       for (const p of P) {
         const pa = ents[i].project(p), pb = ents[j].project(p);
         if (Math.hypot(pa.pt[0] - p[0], pa.pt[1] - p[1]) <= tolOn && Math.hypot(pb.pt[0] - p[0], pb.pt[1] - p[1]) <= tolOn) { splits[i].push(pa.t); splits[j].push(pb.t); }
@@ -66,7 +103,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     };
     let pieces = [];
     ents.forEach((e, i) => {
-      const closed = e.kind === "circle";
+      const closed = !e.endpoints();
       let ts = splits[i].map((t) => closed ? ((t % 1) + 1) % 1 : Math.min(1, Math.max(0, t)));
       if (!closed) ts.push(0, 1);
       ts.sort((a, b) => a - b);

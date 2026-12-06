@@ -12,6 +12,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.subEntity = function (e, t0, t1) {
     let n;
     if (e.kind === "line") n = new FS.Line(e.point(t0), e.point(t1));
+    else if (e.kind === "spline") n = t1 - t0 >= 1 - 1e-12 && e.closed ? new FS.Spline(e.pts, { tans: e.tans, closed: true, eq: e.eq }) : e.sub(t0, t1);
     else if (e.kind === "arc") n = new FS.Arc(e.c, e.r, e.a0 + t0 * e.sweep, (t1 - t0) * e.sweep);
     else if (t1 - t0 >= 1 - 1e-12) n = new FS.Circle(e.c, e.r);
     else n = new FS.Arc(e.c, e.r, TAU * t0, TAU * (t1 - t0));
@@ -25,7 +26,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   function rebuild(sk, e, keep) {
     const ranges = [];
     for (const p of keep) { const r = ranges[ranges.length - 1]; if (r && Math.abs(r[1] - p.t0) < 1e-9) r[1] = p.t1; else ranges.push([p.t0, p.t1]); }
-    if (e.kind === "circle" && ranges.length > 1) {                 // join the range that wraps through t = 0
+    if (!e.endpoints() && ranges.length > 1) {                 // join the range that wraps through t = 0
       const a = ranges[0], b = ranges[ranges.length - 1];
       if (Math.abs(a[0]) < 1e-9 && Math.abs(b[1] - 1) < 1e-9) { ranges.pop(); a[0] = b[0] - 1; }
     }
@@ -120,6 +121,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   function transformed(e, f, reflect) {    // f maps a point; reflect flips arc orientation
     let n;
     if (e.kind === "line") n = new FS.Line(f(e.p0), f(e.p1));
+    else if (e.kind === "spline") n = e.mapped(f);
     else if (e.kind === "circle") n = new FS.Circle(f(e.c), e.r);
     else {
       const s = f(e.point(0)), t = f(e.point(1)), m = f(e.point(0.5));
@@ -154,6 +156,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.offset = function (sk, e, d) {
     let n;
     if (e.kind === "line") { const dx = e.p1[0] - e.p0[0], dy = e.p1[1] - e.p0[1], L = Math.hypot(dx, dy), nx = -dy / L * d, ny = dx / L * d; n = new FS.Line([e.p0[0] + nx, e.p0[1] + ny], [e.p1[0] + nx, e.p1[1] + ny]); }
+    else if (e.kind === "spline") n = e.offsetBy(d);
     else { const r = e.r + d; if (!(r > 0)) throw new Error("Offset makes the radius negative"); n = e.kind === "circle" ? new FS.Circle(e.c, r) : new FS.Arc(e.c, r, e.a0, e.sweep); }
     copyProps(e, n); sk.add(n); sk._reg = null; return n;
   };
@@ -180,6 +183,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (Math.abs(den) < 1e-15) continue;
         const w = [e.p0[0] - p[0], e.p0[1] - p[1]], t = (w[0] * d[1] - w[1] * d[0]) / den, s = (w[0] * u[1] - w[1] * u[0]) / den;
         if (t > eps && s >= -1e-9 && s <= 1 + 1e-9) best = Math.min(best, t);
+      } else if (e.kind === "spline") {
+        const far = 4 * sk.scale(), ray = new FS.Line(p, [p[0] + far * u[0], p[1] + far * u[1]]);
+        for (const q of FS.curveCrossings(ray, e, eps)) { const t = (q[0] - p[0]) * u[0] + (q[1] - p[1]) * u[1]; if (t > eps) best = Math.min(best, t); }
       } else {
         const w = [p[0] - e.c[0], p[1] - e.c[1]], b = w[0] * u[0] + w[1] * u[1], c = w[0] * w[0] + w[1] * w[1] - e.r * e.r, D = b * b - c;
         if (D < 0) continue;
@@ -207,8 +213,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.splitAt = function (sk, x, y, maxDist) {
     const e = nearestEntity(sk, x, y, maxDist); if (!e) return null;
     const t = e.project([x, y]).t, idx = sk.entities.indexOf(e);
-    if (e.kind !== "circle" && (t < 1e-6 || t > 1 - 1e-6)) throw new Error("Tap away from the ends of the edge");
-    const parts = e.kind === "circle" ? [FS.subEntity(e, t, t + 0.5), FS.subEntity(e, t + 0.5, t + 1)] : [FS.subEntity(e, 0, t), FS.subEntity(e, t, 1)];
+    if (!!e.endpoints() && (t < 1e-6 || t > 1 - 1e-6)) throw new Error("Tap away from the ends of the edge");
+    const parts = !e.endpoints() ? [FS.subEntity(e, t, t + 0.5), FS.subEntity(e, t + 0.5, t + 1)] : [FS.subEntity(e, 0, t), FS.subEntity(e, t, 1)];
     sk.remove(e); for (const n of parts) sk.add(n);
     sk.entities = sk.entities.filter((z) => !parts.includes(z)); sk.entities.splice(Math.max(0, idx), 0, ...parts); sk._reg = null;
     return parts;
@@ -223,6 +229,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const f = fOf(1);
     for (const e of ents) {
       if (e.kind === "line") { e.p0 = f(e.p0); e.p1 = f(e.p1); }
+      else if (e.kind === "spline") { const m = e.mapped(f); e.pts = m.pts; e.tans = m.tans; e.eq = m.eq; }
       else { e.c = f(e.c); if (kind === "scale") e.r *= k; if (e.kind === "arc" && kind === "rotate") e.a0 += a; }
     }
     sk._reg = null; return ents;

@@ -13,15 +13,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
   const NP = { line: 4, circle: 3, arc: 5 };
-  const getP = (e) => e.kind === "line" ? [e.p0[0], e.p0[1], e.p1[0], e.p1[1]] : e.kind === "circle" ? [e.c[0], e.c[1], e.r] : [e.c[0], e.c[1], e.r, e.a0, e.sweep];
-  const setP = (e, v) => { if (e.kind === "line") { e.p0 = [v[0], v[1]]; e.p1 = [v[2], v[3]]; } else if (e.kind === "circle") { e.c = [v[0], v[1]]; e.r = Math.abs(v[2]); } else { e.c = [v[0], v[1]]; e.r = Math.abs(v[2]); e.a0 = v[3]; e.sweep = v[4]; } };
+  const getP = (e) => e.kind === "spline" ? e.params() : e.kind === "line" ? [e.p0[0], e.p0[1], e.p1[0], e.p1[1]] : e.kind === "circle" ? [e.c[0], e.c[1], e.r] : [e.c[0], e.c[1], e.r, e.a0, e.sweep];
+  const setP = (e, v) => { if (e.kind === "spline") { e.setParams(v); return; } if (e.kind === "line") { e.p0 = [v[0], v[1]]; e.p1 = [v[2], v[3]]; } else if (e.kind === "circle") { e.c = [v[0], v[1]]; e.r = Math.abs(v[2]); } else { e.c = [v[0], v[1]]; e.r = Math.abs(v[2]); e.a0 = v[3]; e.sweep = v[4]; } };
+  const npOf = (e) => e.kind === "spline" ? e.params().length : NP[e.kind];
+  // kind is a kind name, or the entity itself for a spline (its points depend on more than the parameters)
   function ptOf(kind, v, k) {
+    if (kind && kind.kind === "spline") return kind.pointFrom(v, k);
     if (kind === "line") return k === "p1" ? [v[2], v[3]] : [v[0], v[1]];
     if (k === "c" || kind === "circle") return [v[0], v[1]];
     const a = k === "t" ? v[3] + v[4] : v[3]; return [v[0] + v[2] * Math.cos(a), v[1] + v[2] * Math.sin(a)];
   }
-  FS.pointKeys = (e) => e.kind === "line" ? ["p0", "p1"] : e.kind === "arc" ? ["s", "t", "c"] : ["c"];
-  FS.pointOf = (e, k) => ptOf(e.kind, getP(e), k);
+  FS.pointKeys = (e) => e.kind === "spline" ? e.pointKeys() : e.kind === "line" ? ["p0", "p1"] : e.kind === "arc" ? ["s", "t", "c"] : ["c"];
+  FS.pointOf = (e, k) => ptOf(e.kind === "spline" ? e : e.kind, getP(e), k);
   FS.REL_NAMES = { horizontal: "Horizontal", vertical: "Vertical", parallel: "Parallel", perpendicular: "Perpendicular", collinear: "Collinear", coincident: "Coincident", onEntity: "On edge", midpoint: "Midpoint", tangent: "Tangent", concentric: "Concentric", equal: "Equal", fix: "Fixed", length: "Length", radius: "Radius", diameter: "Diameter", distance: "Distance", hdist: "Horizontal distance", vdist: "Vertical distance", angle: "Angle" };
   FS.REL_GLYPH = { horizontal: "H", vertical: "V", parallel: "∥", perpendicular: "⊥", collinear: "⁄⁄", coincident: "•", onEntity: "◦", midpoint: "M", tangent: "T", concentric: "◎", equal: "=", fix: "⚓" };
   FS.isDimension = (r) => ["length", "radius", "diameter", "distance", "hdist", "vdist", "angle"].includes(r.type);
@@ -37,7 +40,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     for (const q of pts) for (const e of sk.entities) {
       if (e.id === q.e) continue;
-      const pr = e.project(q.p); if (pr.t <= 1e-6 || pr.t >= 1 - 1e-6 && e.kind !== "circle") continue;
+      const pr = e.project(q.p); if (pr.t <= 1e-6 || pr.t >= 1 - 1e-6 && !!e.endpoints()) continue;
       if (Math.hypot(pr.pt[0] - q.p[0], pr.pt[1] - q.p[1]) <= tol && !pts.some((o) => o.e === e.id && Math.hypot(o.p[0] - q.p[0], o.p[1] - q.p[1]) <= tol)) out.push({ type: "onEntity", pa: q, b: e.id, implicit: true });
     }
     return out;
@@ -46,6 +49,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* residuals of one relation; P(id) -> parameter array, K(id) -> kind */
   function resid(r, P, K, scale) {
     const pt = (q) => ptOf(K(q.e), P(q.e), q.k);
+    const isS = (id) => { const k = K(id); return k && k.kind === "spline"; };
     const dir = (id) => { const v = P(id); return [v[2] - v[0], v[3] - v[1]]; };
     const unit = (d) => { const L = Math.hypot(d[0], d[1]) || 1e-300; return [d[0] / L, d[1] / L]; };
     const R = (id) => Math.abs(P(id)[2]), C = (id) => [P(id)[0], P(id)[1]];
@@ -57,7 +61,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       case "perpendicular": { const a = unit(dir(r.a)), b = unit(dir(r.b)); return [scale * (a[0] * b[0] + a[1] * b[1])]; }
       case "collinear": { const a = unit(dir(r.a)), b = unit(dir(r.b)), q = P(r.b); return [scale * (a[0] * b[1] - a[1] * b[0]), lineDist([q[0], q[1]], r.a)]; }
       case "coincident": { const a = pt(r.pa), b = pt(r.pb); return [a[0] - b[0], a[1] - b[1]]; }
-      case "onEntity": { const p = pt(r.pa); return K(r.b) === "line" ? [lineDist(p, r.b)] : [Math.hypot(p[0] - C(r.b)[0], p[1] - C(r.b)[1]) - R(r.b)]; }
+      case "onEntity": { const p = pt(r.pa);
+        if (isS(r.b)) { const c = K(r.b).withParams(P(r.b)), pr = c.project(p), q = pr.pt, a = c.point(Math.max(0, pr.t - 1e-4)), b = c.point(Math.min(1, pr.t + 1e-4)), tl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-300;
+          return [((p[0] - q[0]) * (b[1] - a[1]) - (p[1] - q[1]) * (b[0] - a[0])) / tl]; }
+        return K(r.b) === "line" ? [lineDist(p, r.b)] : [Math.hypot(p[0] - C(r.b)[0], p[1] - C(r.b)[1]) - R(r.b)]; }
       case "midpoint": { const p = pt(r.pa), v = P(r.b); return [p[0] - (v[0] + v[2]) / 2, p[1] - (v[1] + v[3]) / 2]; }
       case "tangent": {
         if (K(r.a) === "line") return [Math.abs(lineDist(C(r.b), r.a)) - R(r.b)];
@@ -66,7 +73,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       case "concentric": return [C(r.a)[0] - C(r.b)[0], C(r.a)[1] - C(r.b)[1]];
       case "equal": if (K(r.a) === "line") { const a = dir(r.a), b = dir(r.b); return [Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1])]; } return [R(r.a) - R(r.b)];
-      case "fix": if (r.pa) { const p = pt(r.pa); return [p[0] - r.at[0], p[1] - r.at[1]]; } return P(r.a).map((x, i) => (x - r.at[i]) * (i >= 3 && K(r.a) === "arc" ? scale : 1));
+      case "fix": if (r.pa) { const p = pt(r.pa); return [p[0] - r.at[0], p[1] - r.at[1]]; } return P(r.a).map((x, i) => (x - (r.at[i] == null ? x : r.at[i])) * (i >= 3 && K(r.a) === "arc" ? scale : 1));
       case "length": { const d = dir(r.a); return [Math.hypot(d[0], d[1]) - r.v]; }
       case "radius": return [R(r.a) - r.v];
       case "diameter": return [2 * R(r.a) - r.v];
@@ -89,11 +96,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const all = implicit(sk, tol).concat(rel);
     if (!all.length && !opt.drag) return { ok: true, maxRes: 0, dof: null };
     const ents = sk.entities, idx = new Map(); let n = 0;
-    for (const e of ents) { idx.set(e.id, n); n += NP[e.kind]; }
+    for (const e of ents) { idx.set(e.id, n); n += npOf(e); }
     const x0 = new Float64Array(n); for (const e of ents) getP(e).forEach((v, i) => { x0[idx.get(e.id) + i] = v; });
-    const kindOf = new Map(ents.map((e) => [e.id, e.kind]));
+    const kindOf = new Map(ents.map((e) => [e.id, e.kind === "spline" ? e : e.kind])), npId = new Map(ents.map((e) => [e.id, npOf(e)]));
     const F = (x) => {
-      const P = (id) => Array.from(x.subarray(idx.get(id), idx.get(id) + NP[kindOf.get(id)])), K = (id) => kindOf.get(id), r = [];
+      const P = (id) => Array.from(x.subarray(idx.get(id), idx.get(id) + npId.get(id))), K = (id) => kindOf.get(id), r = [];
       for (const c of all) { if ((c.a != null && !idx.has(c.a)) || (c.b != null && !idx.has(c.b)) || (c.pa && !idx.has(c.pa.e)) || (c.pb && !idx.has(c.pb.e))) continue; for (const v of resid(c, P, K, scale)) r.push(v); }
       const nh = r.length;
       if (opt.drag) { const q = ptOf(kindOf.get(opt.drag.pt.e), P(opt.drag.pt.e), opt.drag.pt.k); r.push(1e-3 * (q[0] - opt.drag.to[0]), 1e-3 * (q[1] - opt.drag.to[1])); }
@@ -101,9 +108,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     };
     let x = x0.slice(), cur = F(x), lam = 1e-3;
     const norm = (r) => Math.sqrt(r.reduce((a, v) => a + v * v, 0));
-    const steps = (i) => (i % 5 === 3 || i % 5 === 4) && kindOf.get(ents.find((e) => idx.get(e.id) <= i && i < idx.get(e.id) + NP[e.kind]).id) === "arc" ? 1e-7 : 1e-7 * scale;
-    const hstep = new Float64Array(n); for (const e of ents) for (let i = 0; i < NP[e.kind]; i++) hstep[idx.get(e.id) + i] = e.kind === "arc" && i >= 3 ? 1e-7 : 1e-7 * scale;
-    void steps;
+    const hstep = new Float64Array(n); for (const e of ents) for (let i = 0; i < npOf(e); i++) hstep[idx.get(e.id) + i] = e.kind === "arc" && i >= 3 ? 1e-7 : 1e-7 * scale;
     let reg = 1e-8;          // keeps the change small while far from a solution; switched off near it (no bias)
     for (let it = 0; it < 80; it++) {
       const m = cur.r.length, mr = cur.nh ? Math.max(...cur.r.slice(0, cur.nh).map(Math.abs)) : 0;
@@ -126,7 +131,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     if (opt.drag) {        // phase 2: from the dragged state, satisfy the relations exactly (or undo)
       const save = ents.map((e) => getP(e));
-      for (const e of ents) setP(e, Array.from(x.subarray(idx.get(e.id), idx.get(e.id) + NP[e.kind])));
+      for (const e of ents) setP(e, Array.from(x.subarray(idx.get(e.id), idx.get(e.id) + npOf(e))));
       const res = FS.solveRelations(sk);
       if (!res.ok) ents.forEach((e, i) => setP(e, save[i]));
       sk._reg = null;
@@ -134,7 +139,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     const maxRes = cur.nh ? Math.max(...cur.r.slice(0, cur.nh).map(Math.abs)) : 0;
     const ok = maxRes < 1e-9 * scale;
-    if (ok) for (const e of ents) { const v = Array.from(x.subarray(idx.get(e.id), idx.get(e.id) + NP[e.kind])); setP(e, v); }
+    if (ok) for (const e of ents) { const v = Array.from(x.subarray(idx.get(e.id), idx.get(e.id) + npOf(e))); setP(e, v); }
     sk._reg = null;
     // degrees of freedom: parameters minus the rank of the relation Jacobian
     let dof = null;
@@ -153,7 +158,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const r = FS.solveRelations(sk);
     if (!r.ok) return { state: "conflict", dof: null };
     let dof = r.dof;
-    if (dof == null && r.n == null) dof = sk.entities.reduce((a, e) => a + NP[e.kind], 0);   // no relations at all: every parameter is free
+    if (dof == null && r.n == null) dof = sk.entities.reduce((a, e) => a + npOf(e), 0);   // no relations at all: every parameter is free
     if (dof == null) return { state: "unknown", dof: null };
     return { state: dof === 0 ? "full" : "under", dof };
   };
@@ -185,7 +190,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.addRelation = function (sk, r) {
     sk.rel = sk.rel || [];
     if (r.type === "fix") r.at = r.pa ? FS.pointOf(sk.byId(r.pa.e), r.pa.k) : getP(sk.byId(r.a));
-    if (r.type === "tangent" && r.a != null && r.b != null && sk.byId(r.a).kind !== "line") {      // internal or external tangency from the current state
+    if (r.type === "tangent" && r.a != null && r.b != null && sk.byId(r.a).kind !== "line" && sk.byId(r.a).kind !== "spline" && sk.byId(r.b).kind !== "spline") {      // internal or external tangency from the current state
       const A = sk.byId(r.a), B = sk.byId(r.b), d = Math.hypot(A.c[0] - B.c[0], A.c[1] - B.c[1]);
       r.inner = Math.abs(d - Math.abs(A.r - B.r)) < Math.abs(d - (A.r + B.r));
     }
