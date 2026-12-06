@@ -78,14 +78,14 @@
   const st = {
     sk: null, tab: "sketch", tool: "line", pts: [], chainStart: null, arcCCW: true,
     sel: [], multi: false, mesh: null, solver: null, field: "speed", showLines: true, showMesh: false,
-    undo: [], redo: [], snapGrid: "auto", snapPts: true, hv: true, placing: null, probe: null,
+    undo: [], redo: [], snapGrid: "auto", snapPts: true, hv: true, placing: null, probe: null,   // snap settings: restored from fsm.snap below
     raster: null, lines: null, rasterTimer: null, diag: null,
   };
 
   // ------------------------------------------------------------ storage
   const LS = {
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },   // false: storage full or blocked
   };
   // results display settings, kept between sessions
   const DISP0 = { autoLabels: false, picLabels: "none", overlay: "arrows", arrowKind: "vel", spacing: 30, scale: 1, mode: "length", arrowColor: "auto", cmap: {}, bands: 0, iso: 0, range: {},
@@ -93,10 +93,41 @@
   const BG = { dark: "#0b1220", light: "#ffffff" };
   const QUALITY = { draft: 0.5, standard: 1, high: 0, max: -1 };   // 0 = device pixels, -1 = 1.5 x device (supersampled)
   const qualityDpr = () => { const q = QUALITY[st.disp.quality]; const d = window.devicePixelRatio || 1; return q > 0 ? q : q === 0 ? d : Math.min(4, d * 1.5); };
-  st.disp = Object.assign({}, DISP0, LS.get("fsm.disp", {}));
+  st.disp = (() => {     // damaged settings never stop the app: anything of the wrong type falls back to the default
+    const v = LS.get("fsm.disp", {}), d = Object.assign({}, DISP0);
+    if (v && typeof v === "object") for (const k of Object.keys(DISP0)) if (k in v && typeof v[k] === typeof DISP0[k] && (typeof v[k] !== "object" || (v[k] && !Array.isArray(v[k])))) d[k] = v[k];
+    if (v && typeof v === "object") for (const k of ["lastOverlay", "machCone", "deform", "fluxLines"]) if (k in v) d[k] = v[k];
+    return d;
+  })();
+  { const v = LS.get("fsm.snap", null);
+    if (v && typeof v === "object") { if (v.grid === "off" || v.grid === "auto" || +v.grid > 0) st.snapGrid = String(v.grid); if (typeof v.pts === "boolean") st.snapPts = v.pts; if (typeof v.hv === "boolean") st.hv = v.hv; } }
   const saveDisp = () => LS.set("fsm.disp", st.disp);
-  function autosave() { LS.set("fsm.current", st.sk.toJSON()); }
-  function snapshot() { st.undo.push(JSON.stringify(st.sk.toJSON())); if (st.undo.length > 60) st.undo.shift(); st.redo = []; }
+  /* the open document: its name (null = never saved), and the JSON it was last saved / opened as.
+     Every change autosaves to fsm.current; Save (top bar) writes it into the named sketches. */
+  const SES = (() => { const v = LS.get("fsm.session", {}); return v && typeof v === "object" ? v : {}; })();
+  st.docName = typeof SES.name === "string" && SES.name ? SES.name : null;
+  let cleanJSON = null, lastJSON = null;
+  function autosave() {
+    lastJSON = JSON.stringify(st.sk.toJSON());
+    try { localStorage.setItem("fsm.current", lastJSON); } catch (e) { if (!autosave.warned) { autosave.warned = true; toast("Storage is full: autosave failed. Delete old sketches in the ☰ menu.", true, 6000); } }
+    docUpdate();
+  }
+  const isDirty = () => cleanJSON !== null && lastJSON !== null && lastJSON !== cleanJSON;
+  function markClean() { lastJSON = JSON.stringify(st.sk.toJSON()); cleanJSON = lastJSON; docUpdate(); sessionSave(); }
+  function docUpdate() {
+    const b = $("btnSave"); if (!b) return;
+    const d = isDirty(); b.classList.toggle("dirty", d);
+    const say = st.docName ? (d ? `Save “${st.docName}” (unsaved changes)` : `“${st.docName}” is saved`) : "Save this sketch";
+    b.title = say + " · hold for Save as…"; b.setAttribute("aria-label", say);
+    const n = $("docName"); if (n) { n.textContent = st.docName ? st.docName + (d ? " •" : "") : ""; n.classList.toggle("hidden", !st.docName); }
+  }
+  /* session: which sketch, tab and view were open, so the app reopens where it was left */
+  function sessionSave() {
+    const v = { name: st.docName, tab: st.tab, dirty: isDirty(), view: V && isFinite(V.s) ? { cx: V.cx, cy: V.cy, s: V.s } : null };
+    LS.set("fsm.session", v);
+  }
+  function snapshot() { st.undo.push(JSON.stringify(Object.assign(st.sk.toJSON(), { _doc: st.docName }))); if (st.undo.length > 60) st.undo.shift(); st.redo = []; }
+  function restoreDoc(j) { const d = JSON.parse(j); if ("_doc" in d) { st.docName = d._doc || null; delete d._doc; } return FS.Sketch.fromJSON(d); }
   function changed(geom) {
     if (geom !== false) { st.mesh = null; }
     st.solver = null; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = null;
@@ -116,14 +147,14 @@
   }
   function redo() {
     if (!st.redo.length) return toast("Nothing to redo");
-    st.undo.push(JSON.stringify(st.sk.toJSON()));
-    st.sk = FS.Sketch.fromJSON(JSON.parse(st.redo.pop()));
+    st.undo.push(JSON.stringify(Object.assign(st.sk.toJSON(), { _doc: st.docName })));
+    st.sk = restoreDoc(st.redo.pop());
     st.sel = []; st.pts = []; st.chainStart = null; closeSheet(); changed(); toast("Redone");
   }
   function undo() {
     if (!st.undo.length) return toast("Nothing to undo");
-    st.redo.push(JSON.stringify(st.sk.toJSON()));
-    st.sk = FS.Sketch.fromJSON(JSON.parse(st.undo.pop()));
+    st.redo.push(JSON.stringify(Object.assign(st.sk.toJSON(), { _doc: st.docName })));
+    st.sk = restoreDoc(st.undo.pop());
     st.sel = []; st.pts = []; st.chainStart = null; closeSheet(); changed(); toast("Undone");
   }
 
@@ -771,7 +802,7 @@
     if (t !== "bc" && t !== "sketch") st.sel = [];
     closeSheet();
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-    buildToolbar(); render();
+    buildToolbar(); render(); sessionSave();
     if (t === "results" && !st.solver) toast("Solve first (tab 4)");
   }
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
@@ -2224,6 +2255,7 @@
     const sc = U.toDisp(st.sk.entities.length ? st.sk.scale() : 1 / V.s * 300, "length"), base = FS.niceStep(sc / 200);
     return [1, 2, 5, 10, 20, 50].map((k) => +U.fromDisp(+(base * k).toPrecision(6), "length").toPrecision(12));
   }
+  function snapSave() { LS.set("fsm.snap", { grid: st.snapGrid, pts: st.snapPts, hv: st.hv }); }
   function snapSheet() {
     const g = st.snapGrid;
     openSheet(`<h2>Snapping</h2>
@@ -2232,10 +2264,10 @@
       <h3>Grid snap</h3><div class="chips">${["off", "auto"].concat(gridChoices()).map((k) => `<button class="chip ${String(g) === String(k) ? "on" : ""}" data-g="${k}">${k === "auto" ? "Auto (zoom)" : k === "off" ? "Off" : fU(+k, "length")}</button>`).join("")}</div>
       <div class="row">${inpU("gc", "Custom grid step", "", "length")}</div>
       <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
-      root.querySelector("#sp").onchange = (e) => (st.snapPts = e.target.checked);
-      root.querySelector("#hv").onchange = (e) => (st.hv = e.target.checked);
-      root.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => { st.snapGrid = b.dataset.g; render(); snapSheet(); });
-      root.querySelector("#gc").onchange = (e) => { const v = numU(e.target.value, "length"); if (v > 0) { st.snapGrid = String(v); render(); snapSheet(); } };
+      root.querySelector("#sp").onchange = (e) => { st.snapPts = e.target.checked; snapSave(); };
+      root.querySelector("#hv").onchange = (e) => { st.hv = e.target.checked; snapSave(); };
+      root.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => { st.snapGrid = b.dataset.g; snapSave(); render(); snapSheet(); });
+      root.querySelector("#gc").onchange = (e) => { const v = numU(e.target.value, "length"); if (v > 0) { st.snapGrid = String(v); snapSave(); render(); snapSheet(); } };
       root.querySelector("#bOk").onclick = closeSheet;
     });
   }
@@ -2840,7 +2872,7 @@
   // ---------------------------------------------------------- units
   function unitsSheet() {
     const u = st.sk.units, nd = u.system === "nd";
-    const QS = ["length", "velocity", "pressure", "temperature", "density", "dynvisc", "kinvisc", "conductivity", "cp", "heatflux", "htc", "volheat", "heatline", "forceline", "flowline", "accel", "time"];
+    const QS = ["length", "area", "velocity", "pressure", "stress", "temperature", "dtemp", "density", "dynvisc", "kinvisc", "diffusivity", "conductivity", "cp", "heatflux", "htc", "volheat", "heatline", "forceline", "flowline", "expansion", "accel", "angvel", "flux", "curdens", "time"];
     openSheet(`<h2>Units</h2><div class="sub">Values are stored in SI; units only change how numbers are shown and typed. Every number is shown with its unit.</div>
       ${nd ? `<p class="sub"><b>This sketch is a non-dimensional benchmark</b>: all values are [–]. Start a new sketch (☰ → New blank) for real units.</p>` :
       `<h3>System</h3>${chipRow("us", [["mm", "Engineering (mm, °C)"], ["si", "SI (m, K)"], ["imp", "Imperial (in, °F)"]], u.system)}
@@ -3046,19 +3078,19 @@
     });
   }
   function menuSheet() {
-    const saved = LS.get("fsm.saved", {});
+    const saved = savedAll();
     const names = Object.keys(saved).sort();
     openSheet(`<h2>Menu</h2>
+      <h3>Your sketches</h3>
+      <div class="row">${'<div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" maxlength="80" placeholder="name" value="${(st.docName || "").replace(/"/g, "&quot;")}"></div>'}</div>
+      <button class="btn primary block" id="bSave">Save</button>
+      <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n.replace(/&/g, "&amp;").replace(/</g, "&lt;")}${n === st.docName ? " (open)" : ""}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
       <h3>Examples</h3><div class="list">${FS.EXAMPLES.map((x, i) => `<button data-ex="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
       ${FS.MOTORS ? `<h3>Electric motors (magnetic)</h3><div class="list">${FS.MOTORS.map((x, i) => `<button data-mot="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.STRUCTURAL ? `<h3>Structural (stress)</h3><div class="list">${FS.STRUCTURAL.map((x, i) => `<button data-st="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.SUPERSONIC && FS.COMP_READY ? Array.from(new Set(FS.SUPERSONIC.map((x) => x.cat))).map((cat) => `<h3>Supersonic: ${cat}</h3><div class="list">${FS.SUPERSONIC.map((x, i) => x.cat === cat ? `<button data-ss="${i}">${x.name}<span class="meta">open</span></button>` : "").join("")}</div>`).join("") : ""}
       ${FS.MECHANISMS ? `<h3>Engineering mechanisms</h3><div class="list">${FS.MECHANISMS.map((x, i) => `<button data-mech="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
-      <h3>Your sketches</h3>
-      <div class="row">${'<div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" placeholder="name"></div>'}</div>
-      <button class="btn primary block" id="bSave">Save</button>
-      <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
-      <h3>Sketch</h3><div class="btnrow"><button class="btn" id="bNew">New blank</button><button class="btn" id="bJson">Import / export</button></div>
+      <h3>Sketch</h3><div class="btnrow"><button class="btn" id="bNew">New blank</button><button class="btn" id="bJson">Import / export</button>${LS.get("fsm.current.bak", null) ? '<button class="btn" id="bRecover">Recover last sketch</button>' : ""}</div>
       <h3>Settings</h3>${chipRow("mode", [["simple", "Simple mode (shapes)"], ["advanced", "Advanced mode (sketch tools)"]], MODE)}<div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bLook">Appearance</button><button class="btn" id="bKeys2">Keys</button><button class="btn" id="bBg">Background solving</button></div>
       <h3>About</h3>
       <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
@@ -3069,13 +3101,21 @@
       root.querySelectorAll("[data-ss]").forEach((b) => b.onclick = () => { const X = FS.SUPERSONIC[+b.dataset.ss]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(FS.EXAMPLES[+b.dataset.ex].make()); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
-      root.querySelector("#bSave").onclick = () => { const n = root.querySelector("#sname").value.trim(); if (!n) return toast("Enter a name", true); saved[n] = st.sk.toJSON(); LS.set("fsm.saved", saved); toast("Saved “" + n + "”"); menuSheet(); };
+      root.querySelector("#bSave").onclick = () => { if (saveDoc(root.querySelector("#sname").value)) menuSheet(); };
       root.querySelectorAll("[data-open]").forEach((b) => b.onclick = (ev) => {
         const n = decodeURIComponent(b.dataset.open);
-        if (ev.target.dataset.del) { delete saved[n]; LS.set("fsm.saved", saved); menuSheet(); return; }
-        snapshot(); loadSketch(FS.Sketch.fromJSON(saved[n])); closeSheet(); toast("Opened “" + n + "”");
+        if (ev.target.dataset.del) {      // two taps: the first asks, the second deletes
+          const el = ev.target;
+          if (el.dataset.armed !== "1") { el.dataset.armed = "1"; el.textContent = "tap again to delete"; setTimeout(() => { if (el.isConnected) { el.dataset.armed = ""; el.textContent = "delete"; } }, 3000); return; }
+          delete saved[n]; LS.set("fsm.saved", saved); if (st.docName === n) { cleanJSON = ""; docUpdate(); } menuSheet(); return;
+        }
+        let sk; try { sk = FS.Sketch.fromJSON(saved[n]); } catch (err) { return toast(`“${n}” could not be opened: ${err.message}`, true, 5000); }
+        snapshot(); loadSketch(sk, n); closeSheet(); toast("Opened “" + n + "”");
       });
       root.querySelector("#bNew").onclick = () => { snapshot(); loadSketch(FS.newSketch(LS.get("fsm.units", null))); closeSheet(); setTab("sketch"); };
+      const rb = root.querySelector("#bRecover");
+      if (rb) rb.onclick = () => { const d = LS.get("fsm.current.bak", null); let sk; try { sk = FS.Sketch.fromJSON(d); } catch (err) { return toast("The set-aside sketch is damaged and cannot be opened: " + err.message, true, 5000); }
+        snapshot(); try { loadSketch(sk); } catch (err) { return toast("It still cannot be opened: " + err.message, true, 5000); } try { localStorage.removeItem("fsm.current.bak"); } catch (e) { } closeSheet(); toast("Recovered the last sketch"); };
       root.querySelector("#bUnits").onclick = unitsSheet;
       root.querySelector("#bBg").onclick = backgroundSheet;
       root.querySelector("#bLook").onclick = appearanceSheet;
@@ -3751,20 +3791,81 @@
   }
 
   // ---------------------------------------------------------- start up
-  function loadSketch(sk) {
+  /* open a sketch as the current document: name = its saved name, or none for an example / new / import */
+  function loadSketch(sk, name) {
     st.sk = sk; st.sel = []; st.pts = []; st.chainStart = null; st.mesh = null; st.solver = null; st.raster = null; st.lines = null; st.line = null; st.probe = null; st.edgeSel = null; st.edgePick = false;
-    autosave(); fit(); buildToolbar(); render(); lampSoon();
+    st.docName = name || null;
+    autosave(); markClean(); fit(); buildToolbar(); render(); lampSoon();
+  }
+  /* Save: into the named sketches (fsm.saved). Returns false (with a message) if storage is full. */
+  function savedAll() { const v = LS.get("fsm.saved", {}); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; }
+  function saveDoc(name) {
+    name = String(name || "").trim().slice(0, 80); if (!name) { toast("Enter a name", true); return false; }
+    const saved = savedAll(); saved[name] = st.sk.toJSON();
+    if (!LS.set("fsm.saved", saved)) { toast("Could not save: the phone's app storage is full. Delete old sketches in the ☰ menu.", true, 6000); return false; }
+    st.docName = name; markClean(); toast(`Saved “${name}”`); return true;
+  }
+  function saveSheet() {
+    const saved = savedAll(), names = Object.keys(saved).sort();
+    openSheet(`<h2>Save sketch</h2><div class="sub">${st.docName ? `Currently “${st.docName}”. Type a new name to keep a separate copy.` : "Give this sketch a name. It is kept on this phone and opened from the ☰ menu."}</div>
+      <div class="row"><div class="field"><label for="svName">Name</label><input id="svName" type="text" maxlength="80" placeholder="e.g. Heat sink v2" value="${(st.docName || "").replace(/"/g, "&quot;")}"></div></div>
+      <div class="sub" id="svWarn"></div>
+      ${names.length ? `<h3>Saved sketches</h3><div class="list">${names.map((n) => `<button data-svn="${encodeURIComponent(n)}">${n.replace(/</g, "&lt;")}<span class="meta">use name</span></button>`).join("")}</div>` : ""}
+      <div class="btnrow"><button class="btn" id="svCancel">Cancel</button><button class="btn primary" id="svOk">Save</button></div>`, (root) => {
+      const inp = root.querySelector("#svName"), warn = root.querySelector("#svWarn"), ok = root.querySelector("#svOk");
+      const upd = () => { const n = inp.value.trim(), clash = n && n !== st.docName && saved[n]; warn.textContent = clash ? `A sketch called “${n}” exists: saving replaces it.` : ""; ok.textContent = clash ? "Replace" : "Save"; };
+      inp.oninput = upd; upd();
+      inp.onkeydown = (e) => { if (e.key === "Enter") ok.click(); };
+      root.querySelectorAll("[data-svn]").forEach((b) => b.onclick = () => { inp.value = decodeURIComponent(b.dataset.svn); upd(); });
+      ok.onclick = () => { if (saveDoc(inp.value)) closeSheet(); };
+      root.querySelector("#svCancel").onclick = closeSheet;
+      setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) { } }, 60);
+    });
+  }
+  { // top-bar Save: tap saves (asks for a name the first time); hold for Save as…
+    const b = $("btnSave"); let holdT = 0, held = false;
+    b.addEventListener("pointerdown", () => { held = false; clearTimeout(holdT); holdT = setTimeout(() => { held = true; saveSheet(); }, 550); });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => clearTimeout(holdT));
+    b.addEventListener("contextmenu", (e) => { e.preventDefault(); });
+    b.addEventListener("click", () => { if (held) { held = false; return; } if (st.docName) saveDoc(st.docName); else saveSheet(); });
   }
   window.addEventListener("resize", () => { const flip = (innerWidth > innerHeight) !== (V.W > V.H); resize(); if (flip) { fit(); drawColorbarIfAny(); } toolbarCues(); });
   function drawColorbarIfAny() { if (st.raster) drawColorbar(); }
+  /* Start-up. The last sketch, tab and view come back (resume where the app was left). Two start-ups in a
+     row that did not finish (fsm.boot), or a sketch that throws while opening, set the sketch aside
+     (fsm.current.bak) and start on a blank one, so the app can always be opened. */
+  const boots = +LS.get("fsm.boot", 0) || 0; LS.set("fsm.boot", boots + 1);
   const saved = LS.get("fsm.current", null);
-  let sk0 = null;
-  try { if (saved && saved.entities) sk0 = FS.Sketch.fromJSON(saved); } catch (e) { sk0 = null; }
-  st.sk = sk0 || FS.EXAMPLES[0].make(); setTimeout(lampSoon, 0);
+  let sk0 = null, setAside = false;
+  if (saved && boots >= 2) { LS.set("fsm.current.bak", saved); setAside = true; }
+  else try { if (saved && saved.entities) sk0 = FS.Sketch.fromJSON(saved); } catch (e) { sk0 = null; LS.set("fsm.current.bak", saved); setAside = true; }
   const firstRun = !LS.get("fsm.seenHelp", false);
+  st.sk = sk0 || (firstRun ? FS.EXAMPLES[0].make() : FS.newSketch(LS.get("fsm.units", null))); setTimeout(lampSoon, 0);
   if (firstRun) st.tab = "solve";            // open on the showcase, one tap from a result
+  else if (sk0 && ["sketch", "bc", "mesh", "solve", "results"].includes(SES.tab)) st.tab = SES.tab === "results" ? "solve" : SES.tab;   // results are not kept: re-solve
+  if (!sk0) st.docName = null;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === st.tab));
-  buildToolbar(); resize(); fit(); render();  // toolbar first: it sets the stage height
+  try { buildToolbar(); resize(); fit(); render(); }  // toolbar first: it sets the stage height
+  catch (e) {     // the restored sketch cannot be drawn: set it aside, start blank
+    console.error(e); if (saved) LS.set("fsm.current.bak", saved); setAside = true;
+    st.sk = FS.newSketch(LS.get("fsm.units", null)); st.docName = null; st.tab = "sketch"; st.mesh = null; st.solver = null;
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === st.tab));
+    buildToolbar(); resize(); fit(); render();
+  }
+  // the document's saved state: compare with its saved copy, else trust the session's flag
+  { const sv = savedAll(); lastJSON = JSON.stringify(st.sk.toJSON());
+    if (st.docName && sv[st.docName]) { try { cleanJSON = JSON.stringify(FS.Sketch.fromJSON(sv[st.docName]).toJSON()); } catch (e) { cleanJSON = ""; } }
+    else cleanJSON = sk0 && SES.dirty ? "" : lastJSON;
+    docUpdate(); }
+  if (!firstRun && sk0 && SES.view && [SES.view.cx, SES.view.cy, SES.view.s].every((x) => typeof x === "number" && isFinite(x)) && SES.view.s > 0) { V.cx = SES.view.cx; V.cy = SES.view.cy; V.s = SES.view.s; render(); }
+  if (sk0 && SES.tab === "results") setTimeout(() => toast("Results are not kept after the app closes: tap Solve ▶ to compute them again", false, 4500), 600);
+  if (setAside) setTimeout(() => toast("The last sketch could not be opened, so a blank one was started. It is kept: ☰ → Recover last sketch", true, 7000), 700);
+  setTimeout(() => LS.set("fsm.boot", 0), 2500);     // start-up finished
+  // remember everything when the app goes to the background or closes (Android may stop it there)
+  const persistNow = () => { try { autosave(); sessionSave(); } catch (e) { } };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") persistNow(); });
+  window.addEventListener("pagehide", persistNow);
+  try { const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A) A.addListener("pause", persistNow); } catch (e) { }
   // keep the canvas buffer equal to the stage whenever the layout changes (toolbar, rotation, insets)
   if (window.ResizeObserver) new ResizeObserver(() => {
     const r = stage.getBoundingClientRect();
@@ -3785,6 +3886,6 @@
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { airfoilSheet, timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { airfoilSheet, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 

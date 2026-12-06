@@ -54,6 +54,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (q === "count") return "";
       if (q === "angle") return "°";
       if (q === "cputime") return "s";            // wall-clock time of a computation: always seconds
+      if (!C[q]) (this.unknown = this.unknown || new Set()).add(q);   // a quantity without units (tests report these)
       if (this.nd()) return q === "ratio" ? "–" : ND;
       const o = this.state.over[q];
       if (o && C[q] && C[q][o]) return o;

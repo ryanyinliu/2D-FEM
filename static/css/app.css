@@ -10,7 +10,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 button { font: inherit; color: inherit; }
 #app { display: flex; flex-direction: column; height: 100%; }
 #topbar { display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 6px; background: var(--bar); color: #fff; flex: none; }
-#title { flex: 1; font-weight: 700; font-size: 18px; letter-spacing: .3px; padding-left: 4px; }
+#title { flex: 1; min-width: 0; font-weight: 700; font-size: 18px; letter-spacing: .3px; padding-left: 4px; line-height: 1.1; }
+#title .brandline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#docName { font-size: 12px; font-weight: 500; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.savebtn { position: relative; }
+.savebtn .dot { position: absolute; top: 8px; right: 7px; width: 10px; height: 10px; border-radius: 50%; background: #ffb300; box-shadow: 0 0 0 2px var(--bar); display: none; }
+.savebtn.dirty .dot { display: block; }
+@media (max-width: 420px) { #title { font-size: 16px; } .iconbtn { width: 40px; } }
 #title span { font-weight: 400; opacity: .7; }
 .iconbtn { width: 44px; height: 44px; border: 0; background: transparent; border-radius: 12px; display: grid; place-items: center; }
 .iconbtn:active { background: rgba(255,255,255,.15); }
