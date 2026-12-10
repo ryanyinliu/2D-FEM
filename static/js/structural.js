@@ -264,16 +264,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     sk.mesh.zones.push({ type: "circle", c: [0, 0], r: 4 * a * mm, h: a * mm / 6 });
     return setS(sk, { thickness: 0.005 }, 6 * mm);
   };
-  /* 3. closed-end pressure vessel (axisymmetric, half by symmetry): bore 200 mm, wall 20 mm, flat end cap 30 mm, 10 MPa */
+  /* 3. closed pressure vessel, full section (plane strain: a long vessel of rectangular section): 500 x 200 mm cavity
+     with 8 mm fillets in every inner corner, 40 mm walls, 1 MPa on every inner face. The pressure is the only load:
+     two small lugs at mid-height hold the vessel with the minimum restraint (left lug fixed, right lug held only
+     vertically), so the supports carry no force and the vessel expands freely. */
   FS.stVessel = function () {
-    const sk = sbase("ss304"), a = 100, b = 120, L = 250, tc = 30;
-    const rf = 8;                                                         // inner fillet between the wall and the cap (a sharp corner is a stress singularity)
+    const sk = sbase("ss304"), a = 250, h = 100, t = 40, rf = 8, X = a + t, Y = h + t, pw = 10, pl = 15;
     const L_ = (p0, p1) => sk.add(new FS.Line(p0.map((v) => v * mm), p1.map((v) => v * mm)));
-    const w = L_([0, a], [L - rf, a]), fil = sk.add(new FS.Arc([(L - rf) * mm, (a - rf) * mm], rf * mm, Math.PI / 2, -Math.PI / 2)), cap = L_([L, a - rf], [L, 0]);
-    L_([L, 0], [L + tc, 0]); L_([L + tc, 0], [L + tc, b]); L_([L + tc, b], [0, b]); const mid = L_([0, b], [0, a]);
-    sup(mid, "roller"); for (const e of [w, fil, cap]) sup(e, "pressure", [10e6, 0]); fil.h = 1 * mm;
-    sk.mesh.zones.push({ type: "circle", c: [(L - rf) * mm, (a - rf) * mm], r: 20 * mm, h: 2 * mm });
-    return setS(sk, { model: "axisym" }, 5 * mm);
+    const out = [[-X, Y], [X, Y], [X, pw], [X + pl, pw], [X + pl, -pw], [X, -pw], [X, -Y], [-X, -Y], [-X, -pw], [-X - pl, -pw], [-X - pl, pw], [-X, pw]];
+    const oe = out.map((q, i) => L_(q, out[(i + 1) % out.length]));
+    const A_ = (cx, cy, s0) => { const e = sk.add(new FS.Arc([cx * mm, cy * mm], rf * mm, s0, -Math.PI / 2)); e.h = 1.5 * mm; return e; };
+    const c = a - rf, d = h - rf;
+    const inner = [L_([-c, h], [c, h]), A_(c, d, Math.PI / 2), L_([a, d], [a, -d]), A_(c, -d, 0), L_([c, -h], [-c, -h]), A_(-c, -d, -Math.PI / 2), L_([-a, -d], [-a, d]), A_(-c, d, Math.PI)];
+    for (const e of inner) sup(e, "pressure", [1e6, 0]);
+    sup(oe[9], "fixed"); sup(oe[4], "roller");                          // left lug face fixed; right lug's lower face: no vertical motion
+    for (const [cx, cy] of [[c, d], [c, -d], [-c, -d], [-c, d]]) sk.mesh.zones.push({ type: "circle", c: [cx * mm, cy * mm], r: 18 * mm, h: 2 * mm });
+    return setS(sk, { model: "strain" }, 5 * mm);
   };
   /* 4. L-bracket with an inner fillet: 6061 aluminium, 5 mm thick, wall mounted, 400 N at the tip */
   FS.stBracket = function () {
@@ -306,7 +312,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.STRUCTURAL = [
     X("Cantilever beam (steel)", "500 × 50 mm steel beam, 10 mm thick, clamped at the wall, 1.5 kN at the tip: compare with beam theory: 180 MPa at the root (higher right at the clamped corners) and 3.0 mm tip deflection.", () => FS.stCantilever()),
     X("Plate with a hole in tension", "6061 aluminium plate with a 20 mm hole under 50 MPa (quarter model with symmetry rollers): the stress triples at the edge of the hole.", () => FS.stPlateHole()),
-    X("Pressure vessel with a flat end cap (axisymmetric)", "Stainless steel vessel, 200 mm bore, 20 mm wall, 10 MPa inside: hoop stress in the wall (55.5 MPa, Lamé), bending where the flat cap meets the wall (8 mm fillet).", () => FS.stVessel()),
+    X("Closed pressure vessel (internal pressure)", "Long stainless steel vessel of rectangular section (plane strain): 500 × 200 mm cavity, 40 mm walls, 1 MPa on every inner face, held by two small lugs that carry no load. The pressure alone bends the walls: the long walls bulge out (0.37 mm each) and, through the corners, pull the end walls in slightly. The stress peaks at the 8 mm inner corner fillets: about 125 MPa, a safety factor of about 1.7.", () => FS.stVessel()),
     X("L-bracket with a fillet", "Wall-mounted 6061 aluminium bracket, 5 mm thick, 400 N at the tip: the stress concentrates at the inner fillet.", () => FS.stBracket()),
     X("Lifting lug", "Steel lug welded at its base, 15 kN pulling up through the pin hole: high stress beside the hole.", () => FS.stLug()),
     X("Stepped shaft in tension (axisymmetric)", "30 → 20 mm steel shaft with a 2 mm shoulder fillet, 100 MPa in the thin section: stress concentration at the fillet.", () => FS.stShaft()),
