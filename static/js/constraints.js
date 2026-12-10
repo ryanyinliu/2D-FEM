@@ -92,6 +92,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.solveRelations = function (sk, opt) {
     opt = opt || {};
     const rel = (sk.rel || []).filter((r) => !r.off);
+    for (const r of rel) if (r.type === "fix" && !r.at) { const e = r.pa ? sk.byId(r.pa.e) : sk.byId(r.a); if (e) r.at = r.pa ? FS.pointOf(e, r.pa.k) : getP(e); }   // a Fix without a stored position holds the current one
     const scale = sk.scale(), tol = 1e-6 * scale;
     const all = implicit(sk, tol).concat(rel);
     if (!all.length && !opt.drag) return { ok: true, maxRes: 0, dof: null };
