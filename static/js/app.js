@@ -3269,7 +3269,7 @@
     const names = Object.keys(saved).sort();
     openSheet(`<h2>Menu</h2>
       <h3>Your sketches</h3>
-      <div class="row">${'<div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" maxlength="80" placeholder="name" value="${(st.docName || "").replace(/"/g, "&quot;")}"></div>'}</div>
+      <div class="row"><div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" maxlength="80" placeholder="name" value="${(st.docName || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"></div></div>
       <button class="btn primary block" id="bSave">Save</button>
       <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n.replace(/&/g, "&amp;").replace(/</g, "&lt;")}${n === st.docName ? " (open)" : ""}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
       <h3>Examples</h3><div class="list">${FS.EXAMPLES.map((x, i) => `<button data-ex="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
