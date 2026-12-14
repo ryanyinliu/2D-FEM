@@ -98,6 +98,9 @@
     const v = LS.get("fsm.disp", {}), d = Object.assign({}, DISP0);
     if (v && typeof v === "object") for (const k of Object.keys(DISP0)) if (k in v && typeof v[k] === typeof DISP0[k] && (typeof v[k] !== "object" || (v[k] && !Array.isArray(v[k])))) d[k] = v[k];
     if (v && typeof v === "object") for (const k of ["lastOverlay", "machCone", "deform", "fluxLines"]) if (k in v) d[k] = v[k];
+    if (!(d.spacing >= 12 && d.spacing <= 90)) d.spacing = DISP0.spacing;     // (a stored 0.001 px spacing would freeze every launch)
+    if (!(d.scale >= 0.3 && d.scale <= 3)) d.scale = DISP0.scale;
+    if (d.deform != null && !(isFinite(+d.deform) && +d.deform >= -1 && +d.deform <= 1e6)) d.deform = null;
     return d;
   })();
   { const v = LS.get("fsm.snap", null);
@@ -150,13 +153,13 @@
     if (!st.redo.length) return toast("Nothing to redo");
     st.undo.push(JSON.stringify(Object.assign(st.sk.toJSON(), { _doc: st.docName })));
     st.sk = restoreDoc(st.redo.pop());
-    st.sel = []; st.pts = []; st.chainStart = null; closeSheet(); changed(); toast("Redone");
+    st.sel = []; st.relSel = []; st.pts = []; st.chainStart = null; closeSheet(); changed(); toast("Redone");
   }
   function undo() {
     if (!st.undo.length) return toast("Nothing to undo");
     st.redo.push(JSON.stringify(Object.assign(st.sk.toJSON(), { _doc: st.docName })));
     st.sk = restoreDoc(st.undo.pop());
-    st.sel = []; st.pts = []; st.chainStart = null; closeSheet(); changed(); toast("Undone");
+    st.sel = []; st.relSel = []; st.pts = []; st.chainStart = null; closeSheet(); changed(); toast("Undone");
   }
 
   // -------------------------------------------------------------- toast
@@ -1748,6 +1751,14 @@
 
   // ---------------------------------------------------------- interpolation (results)
   const PROBE_FIELDS = [["u", "u"], ["v", "v"], ["speed", "|u|"], ["p", "p"], ["T", "T"], ["vort", "ω"]];
+  /* the fields a probe / line / edge plot can sample for this solver (structural and magnetic results have no flow fields) */
+  function probeFieldList(s) {
+    if (!s) return [];
+    if (s.structural) return [["vm", "σ<sub>vM</sub> (von Mises)"], ["disp", "|u| (displacement)"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"], ["sf", "safety factor"]];
+    if (s.magnetic) return [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J<sub>z</sub>"]];
+    const f = PROBE_FIELDS.filter(([k]) => !((k === "T" && !s.heat) || (k !== "T" && !s.flow)));
+    return s.compressible ? f.concat([["mach", "Mach"], ["rho", "ρ"]]) : f;
+  }
   FIELD_Q.qn = "heatflux"; FIELD_Q.tau = "pressure";
   /* values along a sketch entity: field f at N points; for qn (heat flux into the area, -k dT/dn) and tau (wall shear,
      mu du_t/dn) a one-sided second-order normal derivative on the chosen side */
@@ -1778,7 +1789,9 @@
   function edgePlotSheet(e) {
     const s = st.solver; if (!s) return;
     const E = st.edgePlot = Object.assign({ f: s.heat ? "T" : "speed", side: "left", n: 120 }, st.edgePlot || {});
-    const fields = PROBE_FIELDS.filter(([f]) => !((f === "T" && !s.heat) || (f !== "T" && !s.flow))).concat(s.heat ? [["qn", "q″ (wall heat flux)"]] : []).concat(s.flow ? [["tau", "τ (wall shear)"]] : []);
+    const inc = !s.compressible && !s.structural && !s.magnetic;
+    const fields = probeFieldList(s).concat(inc && s.heat ? [["qn", "q″ (wall heat flux)"]] : []).concat(inc && s.flow ? [["tau", "τ (wall shear)"]] : []);
+    if (!fields.length) return toast("This result has no fields to plot along an edge", true);
     if (!fields.some(([f]) => f === E.f)) E.f = fields[0][0];
     const r = sampleEdge(e, E.f, E.side, E.n), ok = r.rows.filter((q) => isFinite(q[3]));
     st.nextHL = { a: [e] };
@@ -1804,7 +1817,7 @@
   function probeValues(x, y) {
     const s = st.solver; if (!s || !s.locate(x, y)) return null;
     const out = {};
-    for (const [f] of PROBE_FIELDS) { if ((f === "T" && !s.heat) || (f !== "T" && !s.flow)) continue; out[f] = s.evaluate(x, y, f); }
+    for (const [f] of probeFieldList(s)) out[f] = s.evaluate(x, y, f);
     return out;
   }
   function probeSheet(res) {
@@ -1820,7 +1833,7 @@
     if (res) {
       const r = res.v, vel = s.flow && isFinite(r.u) ? `<tr><td>Velocity direction</td><td>${fU(Math.atan2(r.v, r.u) * R2D, "angle")}</td></tr>` : "";
       const fi = st.sk._reg ? st.sk._reg.face(res.p[0], res.p[1]) : -1, mat = fi >= 0 ? st.sk._reg.faces[fi].mat.name : "";
-      table = `<h3>Interpolated at ${pt2(res.p)}</h3><table class="kv">${mat ? `<tr><td>Material</td><td style="font-family:inherit">${mat}</td></tr>` : ""}${PROBE_FIELDS.filter(([f]) => f in r && isFinite(r[f])).map(([f, l]) => `<tr><td>${l}</td><td>${fF(r[f], f)}</td></tr>`).join("")}${vel}</table>`;
+      table = `<h3>Interpolated at ${pt2(res.p)}</h3><table class="kv">${mat ? `<tr><td>Material</td><td style="font-family:inherit">${mat}</td></tr>` : ""}${probeFieldList(s).filter(([f]) => f in r && isFinite(r[f])).map(([f, l]) => `<tr><td>${l}</td><td>${fF(r[f], f)}</td></tr>`).join("")}${vel}</table>`;
     }
     openSheet(`<h2>Probe XY</h2><div class="sub">Values are interpolated with the element shape functions.</div>
       <h3>Point</h3>${chipRow("pm", modes, mode)}${body}<button class="btn primary block" id="bProbe" style="margin-top:10px">Interpolate</button>${table}
@@ -1842,8 +1855,9 @@
 
   function lineSheet(res) {
     const s = st.solver; if (!s) return toast("Solve first", true);
-    const L = st.line || { a: ["", ""], b: ["", ""], n: 50, mode: "end", f: s.flow ? "speed" : "T" };
-    const fields = PROBE_FIELDS.filter(([f]) => !((f === "T" && !s.heat) || (f !== "T" && !s.flow)));
+    const fields = probeFieldList(s);
+    const L = st.line || { a: ["", ""], b: ["", ""], n: 50, mode: "end", f: fields.length ? fields[0][0] : "speed" };
+    if (fields.length && !fields.some(([f]) => f === L.f)) L.f = fields[0][0];
     const dl = Math.hypot(L.b[0] - L.a[0], L.b[1] - L.a[1]) || "", da = isFinite(L.b[0] - L.a[0]) && L.b[0] !== "" ? Math.atan2(L.b[1] - L.a[1], L.b[0] - L.a[0]) * R2D : 0;
     let out = "";
     if (res) {
@@ -1932,7 +1946,7 @@
       const on = (grp, fn) => root.querySelectorAll(`[data-${grp}]`).forEach((b) => b.onclick = () => set(() => fn(b.dataset[grp])));
       on("mcn", (v) => { D.machCone = v === "on"; }); on("dfm", (v) => { D.deform = +v; }); on("fln", (v) => { D.fluxLines = v === "on"; }); on("ov", (v) => { D.overlay = v; }); on("ak", (v) => { D.arrowKind = v; }); on("sp", (v) => { D.spacing = +v; });
       on("sc", (v) => { D.scale = +v; }); on("am", (v) => { D.mode = v; }); on("ac", (v) => { D.arrowColor = v; });
-      for (const [id, key] of [["dsp", "spacing"], ["dsc", "scale"]]) { const el = root.querySelector("#" + id); el.onchange = () => { const v = num(el.value); if (v > 0) set(() => { D[key] = v; }); }; }
+      for (const [id, key] of [["dsp", "spacing"], ["dsc", "scale"]]) { const el = root.querySelector("#" + id); el.onchange = () => { const v = num(el.value), [a, b] = key === "spacing" ? [12, 90] : [0.3, 3]; if (v >= a && v <= b) set(() => { D[key] = v; }); else toast(`Enter a value from ${a} to ${b}`, true); }; }
       on("cm", (v) => { D.cmap[f] = v; }); on("vb", (v) => { D.vibrance = +v; }); on("bg", (v) => { D.background = v; }); on("q", (v) => { D.quality = v; }); on("bd", (v) => { D.bands = +v; }); on("is", (v) => { D.iso = +v; });
       on("rg", (v) => { D.range[f] = Object.assign({}, D.range[f], { mode: v, lo: lo, hi: hi }); });
       for (const id of ["rlo", "rhi"]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const a = numU(root.querySelector("#rlo").value, FIELD_Q[f]), b = numU(root.querySelector("#rhi").value, FIELD_Q[f]); if (a == null || b == null || !(b > a)) return toast("Max must be larger than min", true); set(() => { D.range[f] = { mode: "custom", lo: a, hi: b }; }); }; }
@@ -2453,7 +2467,7 @@
     openSheet(`<h2>Clear the sketch?</h2><div class="sub">All edges and boundary conditions are removed. Undo can bring them back.</div>
       <div class="btnrow"><button class="btn" id="bNo">Cancel</button><button class="btn danger" id="bYes">Clear all</button></div>`, (root) => {
       root.querySelector("#bNo").onclick = closeSheet;
-      root.querySelector("#bYes").onclick = () => { snapshot(); const ph = st.sk.physics; st.sk = new FS.Sketch(); st.sk.physics = ph; st.sel = []; st.pts = []; closeSheet(); changed(); };
+      root.querySelector("#bYes").onclick = () => { snapshot(); const ph = st.sk.physics; st.sk = new FS.Sketch(); st.sk.physics = ph; st.sel = []; st.relSel = []; st.pts = []; closeSheet(); changed(); };
     });
   }
 
@@ -2477,7 +2491,7 @@
       root.querySelectorAll("[data-anl]").forEach((b) => b.onclick = () => setAnalysis(b.dataset.anl));
       root.querySelectorAll("[data-mmode]").forEach((b) => b.onclick = () => { snapshot(); c.mode = b.dataset.mmode; if (c.mode === "zero") c.I = 0; else if (!+c.I) c.I = 10; changed(false); magPhysicsSheet(); });
       const set = (id, fn) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { snapshot(); fn(el.value); changed(false); }; };
-      set("mL", (v) => { const x = numU(v, "length"); if (x > 0) c.L = x; }); set("mP", (v) => { const x = Math.round(num(v)); if (x >= 2) c.poles = x; }); set("mQ", (v) => { const x = Math.round(num(v)); if (x >= 3) c.slots = x; });
+      set("mL", (v) => { const x = numU(v, "length"); if (x > 0) c.L = x; }); set("mP", (v) => { const x = Math.round(num(v)); if (x >= 2 && x <= 200) c.poles = x; else toast("Poles: 2 to 200", true); }); set("mQ", (v) => { const x = Math.round(num(v)); if (x >= 3 && x <= 600) c.slots = x; else toast("Slots: 3 to 600", true); });
       set("mI", (v) => { const x = num(v); if (x != null) c.I = x; }); set("mA", (v) => { const x = numU(v, "angle"); if (x != null) c.angle = x; });
       set("mg1", (v) => { const x = numU(v, "length"); if (x > 0) c.gap = [x, (c.gap || [0, 0])[1]]; }); set("mg2", (v) => { const x = numU(v, "length"); if (x > 0) c.gap = [(c.gap || [0, 0])[0], x]; });
       set("mV", (v) => { const x = num(v); if (x > 0) c.Vdc = x; }); set("mIm", (v) => { const x = num(v); if (x > 0) c.Imax = x; }); set("mN", (v) => { const x = num(v); if (x > 0) c.nmax = x; });
@@ -2743,7 +2757,7 @@
     }
     for (const it of st.relSel || []) {
       ctx.strokeStyle = "#ff9800"; ctx.lineWidth = 6; ctx.lineCap = "round";
-      if (it.pt) { const q = FS.pointOf(st.sk.byId(it.pt.e), it.pt.k); ctx.beginPath(); ctx.arc(V.sx(q[0]), V.sy(q[1]), 7, 0, 7); ctx.stroke(); }
+      if (it.pt) { const pe = st.sk.byId(it.pt.e); if (!pe) continue; const q = FS.pointOf(pe, it.pt.k); ctx.beginPath(); ctx.arc(V.sx(q[0]), V.sy(q[1]), 7, 0, 7); ctx.stroke(); }
       else { const e = st.sk.byId(it.e); if (e) { ctx.beginPath(); FS.entPath(ctx, V, e); ctx.stroke(); } }
     }
     ctx.restore();
@@ -2801,7 +2815,7 @@
         try {
           if (kind === "rect") { if (!(o.w > 0 && o.h > 0)) throw new Error("Width and height must be > 0"); ents = o.r > 0 ? FS.roundedRect(st.sk, o.x, o.y, o.x + o.w, o.y + o.h, o.r) : FS.rectangle(st.sk, o.x, o.y, o.x + o.w, o.y + o.h); if (o.r > 0) ents = st.sk.entities.slice(-8); }
           else if (kind === "circle") { if (!(o.r > 0)) throw new Error("Radius must be > 0"); ents = [st.sk.add(new FS.Circle([o.x, o.y], o.r))]; }
-          else if (kind === "poly") { if (!(o.r > 0 && o.n >= 3)) throw new Error("Radius > 0 and at least 3 sides"); ents = FS.polygonShape(st.sk, [o.x, o.y], o.r, Math.round(o.n), o.a * D2R); }
+          else if (kind === "poly") { if (!(o.r > 0 && o.n >= 3 && o.n <= FS.MAX_COUNT)) throw new Error(`Radius > 0 and 3 to ${FS.MAX_COUNT} sides`); ents = FS.polygonShape(st.sk, [o.x, o.y], o.r, Math.round(o.n), o.a * D2R); }
           else if (kind === "slot") { if (!(o.l > 0 && o.w > 0)) throw new Error("Length and width must be > 0"); ents = FS.slotShape(st.sk, [o.x, o.y], o.l, o.w, o.a * D2R); }
           else { if (!(o.r > o.ri && o.ri > 0)) throw new Error("Outer radius must exceed the inner radius"); const out = st.sk.add(new FS.Circle([o.x, o.y], o.r)), inn = st.sk.add(new FS.Circle([o.x, o.y], o.ri)); ents = [out, inn]; if (!cut) { st.sk._reg = null; FS.cutWith(st.sk, [inn]); } }
         } catch (err) { st.undo.pop(); return toast(err.message, true); }
@@ -3974,7 +3988,7 @@
   // ---------------------------------------------------------- start up
   /* open a sketch as the current document: name = its saved name, or none for an example / new / import */
   function loadSketch(sk, name) {
-    st.sk = sk; st.sel = []; st.pts = []; st.chainStart = null; st.mesh = null; st.solver = null; st.raster = null; st.lines = null; st.line = null; st.probe = null; st.edgeSel = null; st.edgePick = false;
+    st.sk = sk; st.sel = []; st.relSel = []; st.pts = []; st.chainStart = null; st.mesh = null; st.solver = null; st.raster = null; st.lines = null; st.line = null; st.probe = null; st.edgeSel = null; st.edgePick = false;
     st.docName = name || null;
     autosave(); markClean(); fit(); buildToolbar(); render(); lampSoon();
   }

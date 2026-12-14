@@ -138,14 +138,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     sk._reg = null; return out;
   };
   /* n - 1 copies, each shifted by (dx, dy) from the previous */
+  const MAXN = 500;            // copies / sides beyond this would freeze the phone (and are never meant)
+  const count = (n, lo, what) => { n = Math.round(+n); if (!(n >= lo && n <= MAXN)) throw new Error(`${what}: enter a whole number from ${lo} to ${MAXN}`); return n; };
+  FS.MAX_COUNT = MAXN;
   FS.linearPattern = function (sk, ents, n, dx, dy) {
-    const out = [];
+    n = count(n, 2, "Count"); const out = [];
     for (let i = 1; i < n; i++) for (const e of ents) out.push(sk.add(transformed(e, (p) => [p[0] + i * dx, p[1] + i * dy])));
     sk._reg = null; return out;
   };
   /* n instances spread over `total` radians about centre c (full circle: equal spacing without overlap) */
   FS.circularPattern = function (sk, ents, n, c, total) {
-    const out = [], full = Math.abs(Math.abs(total) - TAU) < 1e-9, step = total / (full ? n : Math.max(1, n - 1));
+    n = count(n, 2, "Count"); const out = [], full = Math.abs(Math.abs(total) - TAU) < 1e-9, step = total / (full ? n : Math.max(1, n - 1));
     for (let i = 1; i < n; i++) {
       const a = i * step, cs = Math.cos(a), sn = Math.sin(a);
       for (const e of ents) out.push(sk.add(transformed(e, (p) => [c[0] + cs * (p[0] - c[0]) - sn * (p[1] - c[1]), c[1] + sn * (p[0] - c[0]) + cs * (p[1] - c[1])])));
@@ -163,7 +166,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   // ------------------------------------------------------------ primitives
   FS.polygonShape = function (sk, c, R, n, rot) {
-    const P = []; for (let i = 0; i < n; i++) { const a = (rot || 0) + TAU * i / n + Math.PI / 2; P.push([c[0] + R * Math.cos(a), c[1] + R * Math.sin(a)]); }
+    n = count(n, 3, "Sides"); const P = []; for (let i = 0; i < n; i++) { const a = (rot || 0) + TAU * i / n + Math.PI / 2; P.push([c[0] + R * Math.cos(a), c[1] + R * Math.sin(a)]); }
     return P.map((p, i) => sk.add(new FS.Line(p, P[(i + 1) % n])));
   };
   /* ---- extend, split, move / copy / rotate / scale ---- */
@@ -225,7 +228,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const fOf = (i) => kind === "move" || kind === "copy" ? (p) => [p[0] + i * prm.dx, p[1] + i * prm.dy]
       : kind === "rotate" ? (p) => { const ca = Math.cos(a * i), sa = Math.sin(a * i), X = p[0] - c[0], Y = p[1] - c[1]; return [c[0] + ca * X - sa * Y, c[1] + sa * X + ca * Y]; }
       : (p) => [c[0] + Math.pow(k, i) * (p[0] - c[0]), c[1] + Math.pow(k, i) * (p[1] - c[1])];
-    if (kind === "copy") { const out = []; for (let i = 1; i <= Math.max(1, prm.n || 1); i++) for (const e of ents) out.push(sk.add(transformed(e, fOf(i), false))); sk._reg = null; return out; }
+    if (kind === "copy") { const out = [], nc = count(Math.max(1, prm.n || 1), 1, "Number of copies"); for (let i = 1; i <= nc; i++) for (const e of ents) out.push(sk.add(transformed(e, fOf(i), false))); sk._reg = null; return out; }
     const f = fOf(1);
     for (const e of ents) {
       if (e.kind === "line") { e.p0 = f(e.p0); e.p1 = f(e.p1); }

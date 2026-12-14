@@ -1155,7 +1155,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     locate(x, y) {   // -> [e, xi, eta] or null (straight-sided inverse map)
       const L = this.locator(), m = this.m, X = m.X;
       const fi = (x - L.x0) / L.cx, fj = (y - L.y0) / L.cy, eps = 1e-9;
-      if (fi < -eps || fj < -eps || fi > L.nc + eps || fj > L.nc + eps) return null;
+      if (!(fi >= -eps && fj >= -eps && fi <= L.nc + eps && fj <= L.nc + eps)) return null;   // (also NaN coordinates)
       const i = Math.min(L.nc - 1, Math.max(0, Math.floor(fi))), j = Math.min(L.nc - 1, Math.max(0, Math.floor(fj)));
       let best = null, bd = -Infinity;
       for (const e of L.cells[j * L.nc + i]) {

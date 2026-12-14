@@ -540,8 +540,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const L = Math.max(x1 - x0, y1 - y0), d = L / (density || 28);
     const occ = new Map(), oc = d * 0.5;
     const okey = (x, y) => Math.floor((x - x0) / oc) * 100003 + Math.floor((y - y0) / oc);
-    const uv = (x, y) => { const l = s.locate(x, y); if (!l) return null; const [e, xi, eta] = l; const [N] = FS.p2(xi, eta); let u = 0, w = 0; for (let i = 0; i < 6; i++) { const n = m.conn[6 * e + i]; u += N[i] * s.U[s.ou + n]; w += N[i] * s.U[s.ov + n]; } return [u, w]; };
-    let vmax = 0; for (let i = 0; i < m.n2; i++) vmax = Math.max(vmax, Math.hypot(s.U[s.ou + i], s.U[s.ov + i]));
+    const uvP2 = (x, y) => { const l = s.locate(x, y); if (!l) return null; const [e, xi, eta] = l; const [N] = FS.p2(xi, eta); let u = 0, w = 0; for (let i = 0; i < 6; i++) { const n = m.conn[6 * e + i]; u += N[i] * s.U[s.ou + n]; w += N[i] * s.U[s.ov + n]; } return [u, w]; };
+    // the gas solver keeps cell averages (no P2 velocity block): sample its interpolated u, v fields instead
+    const uv = s.compressible ? (x, y) => { const u = s.evaluate(x, y, "u"), w = s.evaluate(x, y, "v"); return isFinite(u) && isFinite(w) ? [u, w] : null; } : uvP2;
+    let vmax = 0;
+    if (s.compressible) { const sp = s.field("speed"); for (let i = 0; i < sp.length; i++) if (isFinite(sp[i])) vmax = Math.max(vmax, sp[i]); }
+    else for (let i = 0; i < m.n2; i++) vmax = Math.max(vmax, Math.hypot(s.U[s.ou + i], s.U[s.ov + i]));
+    if (!(vmax > 0)) return [];
     const SLOW = 0.03;   // below 3 % of the peak speed a streamline's direction is noise: arrows show it instead
     if (vmax === 0) return [];
     const lines = [];
@@ -604,7 +609,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return (s._vmax[key] = mags.length ? Math.max(mags[Math.floor(0.98 * (mags.length - 1))], 1e-30) : 1);
   };
   FS.drawArrows = function (ctx, v, s, opt) {
-    const kind = opt.kind || "vel", sp = opt.spacing || 36, sc = opt.scale || 1, vmax = FS.vectorMax(s, kind);
+    const pf0 = opt.px || 1, sp = Math.min(400 * pf0, Math.max(8 * pf0, +opt.spacing || 36)), sc = Math.min(5, Math.max(0.1, +opt.scale || 1));   // a tiny spacing would mean millions of arrows
+    const kind = opt.kind || "vel", vmax = FS.vectorMax(s, kind);
     const eps = 0.15 * sp / v.s, dark = opt.color === "dark", pf = opt.px || 1;   // pf: line-width factor for hi-res exports
     const fg = dark ? "20,28,36" : "255,255,255", halo = dark ? "255,255,255" : "0,0,0";
     ctx.lineCap = "round"; ctx.lineJoin = "round";
