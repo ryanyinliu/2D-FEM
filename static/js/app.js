@@ -3244,13 +3244,13 @@
     });
   }
 
-  /* Legal notice (Settings → Legal): proprietary, not for distribution; the third-party notice stays as its licence requires */
+  /* Legal notice (Settings → Legal): proprietary, not for distribution; the third-party notice stays as its license requires */
   function legalSheet() {
     openSheet(`<h2>Legal notice</h2>
-      <p><b>Proprietary and confidential.</b> FluidSim 2D, including its software, examples, documentation and images, is © ${new Date().getFullYear()} its owner. All rights reserved.</p>
-      <p><b>Do not distribute.</b> This copy is provided for the authorised user's own evaluation and use only. Do not copy, share, upload, sell, sublicense, publish or otherwise distribute the app or its installation file (APK), in whole or in part, and do not modify, decompile or reverse-engineer it, without the owner's prior written permission.</p>
-      <p><b>No warranty.</b> The app is provided “as is”, without warranty of any kind. Simulation results are approximations: check them independently before relying on them for design, safety or financial decisions. The owner is not liable for any loss or damage arising from its use.</p>
-      <p class="sub"><b>Third-party software.</b> Includes Delaunator (ISC License, © Mapbox) and robust-predicates (Unlicense); their notices are in ☰ Menu → About and remain under their own licences.</p>
+      <p><b>Proprietary and confidential.</b> FluidSim 2D, including its software, examples, documentation and images, is © ${new Date().getFullYear()} FluidSim2D. All rights reserved.</p>
+      <p><b>Do not distribute.</b> This copy is provided for the authorized user's own evaluation and use only. Do not copy, share, upload, sell, sublicense, publish or otherwise distribute the app or its installation file (APK), in whole or in part, and do not modify, decompile or reverse-engineer it, without FluidSim2D's prior written permission.</p>
+      <p><b>No warranty.</b> The app is provided “as is”, without warranty of any kind. Simulation results are approximations: check them independently before relying on them for design, safety or financial decisions. FluidSim2D is not liable for any loss or damage arising from its use.</p>
+      <p class="sub"><b>Third-party software.</b> Includes Delaunator (ISC License, © Mapbox) and robust-predicates (Unlicense); their notices are in ☰ Menu → About and remain under their own licenses.</p>
       <div class="btnrow"><button class="btn primary" id="lgOk">Close</button></div>`, (root) => { root.querySelector("#lgOk").onclick = closeSheet; });
   }
   /* Settings (gear in the top bar): everything that changes how the app looks and behaves */
