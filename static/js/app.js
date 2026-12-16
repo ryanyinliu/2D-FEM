@@ -3244,12 +3244,16 @@
     });
   }
 
-  /* Legal notice (Settings → Legal): proprietary, not for distribution; the third-party notice stays as its license requires */
+  /* Legal notice (Settings → Legal): the end-user licence for store buyers; the third-party notice stays as its license requires */
   function legalSheet() {
-    openSheet(`<h2>Legal notice</h2>
-      <p><b>Proprietary and confidential.</b> FluidSim 2D, including its software, examples, documentation and images, is © ${new Date().getFullYear()} FluidSim2D. All rights reserved.</p>
-      <p><b>Do not distribute.</b> This copy is provided for the authorized user's own evaluation and use only. Do not copy, share, upload, sell, sublicense, publish or otherwise distribute the app or its installation file (APK), in whole or in part, and do not modify, decompile or reverse-engineer it, without FluidSim2D's prior written permission.</p>
-      <p><b>No warranty.</b> The app is provided “as is”, without warranty of any kind. Simulation results are approximations: check them independently before relying on them for design, safety or financial decisions. FluidSim2D is not liable for any loss or damage arising from its use.</p>
+    const y = new Date().getFullYear();
+    openSheet(`<h2>License agreement</h2>
+      <p class="sub">FluidSim 2D, including its software, examples, documentation and images, is © ${y} FluidSim2D. All rights reserved. By installing or using the app you agree to these terms.</p>
+      <p><b>License.</b> FluidSim2D grants you a personal, non-exclusive, non-transferable license to install and use the app on devices you own or control, for personal, educational or commercial work, under the terms of the store you obtained it from (for Google Play, its Terms of Service). Results, pictures and data you create with the app are yours.</p>
+      <p><b>Restrictions.</b> Do not copy, resell, rent, sublicense or redistribute the app or its installation files, and do not modify, decompile or reverse-engineer it, except where the law allows this regardless of this agreement.</p>
+      <p><b>No warranty.</b> The app is provided “as is”, without warranty of any kind. Simulation results are approximations of physical behavior: check them independently (by hand calculation, testing or certified software) before relying on them for design, safety or financial decisions.</p>
+      <p><b>Limitation of liability.</b> To the extent permitted by law, FluidSim2D is not liable for any indirect, incidental or consequential loss or damage arising from the use of the app, and its total liability is limited to the price you paid for it. Nothing here limits rights you have under consumer law.</p>
+      <p><b>Privacy.</b> The app runs entirely on your device, needs no account, shows no ads and collects no personal data. The optional online material search sends only the word you type to Wikidata.</p>
       <p class="sub"><b>Third-party software.</b> Includes Delaunator (ISC License, © Mapbox) and robust-predicates (Unlicense); their notices are in ☰ Menu → About and remain under their own licenses.</p>
       <div class="btnrow"><button class="btn primary" id="lgOk">Close</button></div>`, (root) => { root.querySelector("#lgOk").onclick = closeSheet; });
   }
