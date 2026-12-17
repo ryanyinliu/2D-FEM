@@ -3273,12 +3273,14 @@
         <button id="sKeys"><span>Keyboard, mouse and pen shortcuts</span><span class="meta">›</span></button>
         <button id="sLegal"><span>Legal</span><span class="meta">›</span></button>
       </div>
+      <h3>When the app starts</h3>${chipRow("sstart", [["ask", "Ask every time"], ["eng", "Engineering studies"], ["fun", "Fun mode"]], LS.get("fsm.startMode", "ask"))}
       <div class="btnrow"><button class="btn primary" id="sOk">Done</button></div>`, (root) => {
       root.querySelectorAll("[data-smode]").forEach((b) => b.onclick = () => { setMode(b.dataset.smode); settingsSheet(); });
       root.querySelectorAll("[data-sbca]").forEach((b) => b.onclick = () => { LS.set("fsm.bcArrows", b.dataset.sbca); render(); settingsSheet(); });
       root.querySelectorAll("[data-srail]").forEach((b) => b.onclick = () => { LS.set("fsm.rail", b.dataset.srail); if (window.__rail) window.__rail.update(); settingsSheet(); });
       root.querySelector("#sUnits").onclick = unitsSheet; root.querySelector("#sLook").onclick = appearanceSheet;
       root.querySelector("#sPhone").onclick = phoneSheet; root.querySelector("#sBg").onclick = backgroundSheet; root.querySelector("#sKeys").onclick = shortcutsSheet; root.querySelector("#sLegal").onclick = legalSheet;
+      root.querySelectorAll("[data-sstart]").forEach((b) => b.onclick = () => { LS.set("fsm.startMode", b.dataset.sstart); settingsSheet(); });
       root.querySelector("#sOk").onclick = closeSheet;
     });
   }
@@ -3290,6 +3292,7 @@
       <div class="row"><div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" maxlength="80" placeholder="name" value="${(st.docName || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"></div></div>
       <button class="btn primary block" id="bSave">Save</button>
       <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n.replace(/&/g, "&amp;").replace(/</g, "&lt;")}${n === st.docName ? " (open)" : ""}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
+      ${window.__fun ? '<button class="btn block funbtn" id="bFun">Fun mode ✦ live visuals, no meshing</button>' : ""}
       <h3>Examples</h3><div class="list">${FS.EXAMPLES.map((x, i) => `<button data-ex="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
       ${FS.MOTORS ? `<h3>Electric motors (magnetic)</h3><div class="list">${FS.MOTORS.map((x, i) => `<button data-mot="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.STRUCTURAL ? `<h3>Structural (stress)</h3><div class="list">${FS.STRUCTURAL.map((x, i) => `<button data-st="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
@@ -3307,6 +3310,7 @@
       root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(FS.EXAMPLES[+b.dataset.ex].make()); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
       root.querySelector("#bSave").onclick = () => { if (saveDoc(root.querySelector("#sname").value)) menuSheet(); };
+      const bf = root.querySelector("#bFun"); if (bf) bf.onclick = () => { closeSheet(); window.__fun.openHub(); };
       root.querySelectorAll("[data-open]").forEach((b) => b.onclick = (ev) => {
         const n = decodeURIComponent(b.dataset.open);
         if (ev.target.dataset.del) {      // two taps: the first asks, the second deletes
@@ -3671,8 +3675,10 @@
   const VIB_PARTS = [["off", "Off"], ["tracers", "Tracers (everywhere)"], ["smoke", "Smoke (inlets & finger)"]];
   // after a solve, vibrant mode follows the solved flow (steady result or the frame on screen)
   // fields shown with a colour scale per part in the Results view (the user's choice, else the example's)
-  const vibGuide = () => { const s = st.solver; return s && s.flow && s.U && !s.compressible && !s.structural && !s.magnetic && s.sk === st.sk ? s : null; };
-  const vibNewSim = () => { const S = VIB.S, sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, inlet: S.inlet, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); return sim; };
+  const vsk = () => VIB.sk || st.sk;     // the model in vibrant mode: a fun-mode scene, else the open sketch
+  const vibSave = () => { if (!VIB.sk) LS.set("fsm.vib", VIB.S); };   // fun-mode scenes do not change the saved settings
+  const vibGuide = () => { const s = st.solver; return !VIB.sk && s && s.flow && s.U && !s.compressible && !s.structural && !s.magnetic && s.sk === st.sk ? s : null; };
+  const vibNewSim = () => { const S = VIB.S, sim = new FS.VibrantSim(vsk(), { res: S.res, gravity: S.gravity, inflow: S.inflow, inlet: S.inlet, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); return sim; };
   function vibrantSheet() {
     const V0 = vibSet(), save = () => LS.set("fsm.vib", V0);
     openSheet(`<h2>Super vibrant mode</h2><div class="sub">Full screen and interactive: touch the flow to add heat or cold, suck or push fluid, or stir it. A fast real-time solver runs on this model's geometry: for exploring and showing, not for engineering numbers.<br><b>To leave:</b> swipe up from the bottom edge and tap Exit, or press Back, or Esc on a keyboard.</div>
@@ -3704,12 +3710,13 @@
     });
   }
   const VIB = { on: false };
-  function vibEnter() {
+  function vibEnter(skOver, Sover, onExit) {
     if (VIB.on) return;
-    if (!st.sk.entities.length) return toast("Draw or open a model first", true);
-    const S = vibSet();
+    VIB.sk = skOver && skOver.entities ? skOver : null; VIB.onExit = typeof onExit === "function" ? onExit : null;
+    if (!vsk().entities.length) return toast("Draw or open a model first", true);
+    const S = Object.assign(vibSet(), VIB.sk && Sover ? Sover : {});
     let sim;
-    try { sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, inlet: S.inlet, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); }
+    try { sim = new FS.VibrantSim(vsk(), { res: S.res, gravity: S.gravity, inflow: S.inflow, inlet: S.inlet, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); }
     catch (e) { return toast("Vibrant mode cannot start: " + e.message, true); }
     if (!sim.kind.some((k) => k === 1)) return toast("Vibrant mode needs a fluid area", true);
     Object.assign(VIB, { on: true, S, sim, paused: false, raf: 0, slow: 0, lastT: 0, range: 1, pointers: new Map(), swipe: null, histPushed: false });
@@ -3726,7 +3733,9 @@
     $("vib").classList.add("hidden"); $("vibpanel").classList.add("hidden");
     if (VIB.histPushed && !fromPop) { VIB.ignorePop = true; try { history.back(); } catch (e) { } }
     VIB.histPushed = false;
+    const cb = VIB.onExit; VIB.onExit = null; VIB.sk = null;
     render();
+    if (cb) cb();
   }
   window.addEventListener("popstate", () => { if (VIB.ignorePop) { VIB.ignorePop = false; return; } if (VIB.on) vibExit(true); });
   window.addEventListener("keydown", (ev) => {
@@ -3739,10 +3748,10 @@
   function vibResize() {
     const c = $("vibcv"), dpr = Math.min(2, window.devicePixelRatio || 1), W = c.clientWidth || innerWidth, H = c.clientHeight || innerHeight;
     c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); VIB.dpr = dpr; VIB.W = W; VIB.H = H;
-    const [lo, hi] = st.sk.bbox(), m = 0.04, s = Math.min(W * (1 - 2 * m) / (hi[0] - lo[0]), H * (1 - 2 * m) / (hi[1] - lo[1]));
+    const [lo, hi] = vsk().bbox(), m = 0.04, s = Math.min(W * (1 - 2 * m) / (hi[0] - lo[0]), H * (1 - 2 * m) / (hi[1] - lo[1]));
     VIB.view = { s, cx: (lo[0] + hi[0]) / 2, cy: (lo[1] + hi[1]) / 2 };
     // crisp domain edge: clip to the non-empty areas, outlines of the sketch
-    VIB.clip = new Path2D(); let R = null; try { R = FS.regions(st.sk); } catch (e) { R = null; }
+    VIB.clip = new Path2D(); let R = null; try { R = FS.regions(vsk()); } catch (e) { R = null; }
     const P = (q) => [W / 2 + (q[0] - VIB.view.cx) * s, H / 2 - (q[1] - VIB.view.cy) * s];
     if (R) for (const f of R.faces) { if (f.kind === "void") continue; for (const poly of [f.outer].concat(f.holes)) { poly.forEach((q, i) => { const [x, y] = P(q); if (i) VIB.clip.lineTo(x, y); else VIB.clip.moveTo(x, y); }); VIB.clip.closePath(); } }
     VIB.off = document.createElement("canvas"); VIB.off.width = VIB.sim.NX; VIB.off.height = VIB.sim.NY;
@@ -3843,7 +3852,7 @@
     // clean outlines
     g.strokeStyle = "rgba(235,242,255,.55)"; g.lineWidth = 1.2; g.lineJoin = "round"; g.lineCap = "round"; g.beginPath();
     const vv = { sx: (x) => W / 2 + (x - v.cx) * v.s, sy: (y) => H / 2 - (y - v.cy) * v.s };
-    for (const e of st.sk.entities) if (!e.construction) FS.entPath(g, vv, e);
+    for (const e of vsk().entities) if (!e.construction) FS.entPath(g, vv, e);
     g.stroke();
     if (R && R.view) vibScaleBar(g, R, W);
     // your fingers: a soft ring where you touch
@@ -3909,7 +3918,7 @@
     }
   }
   function vibApply(id, t, vx, vy) {
-    const [wx, wy] = vibWorld(t.sx, t.sy), s = VIB.view.s, [lo, hi] = st.sk.bbox();
+    const [wx, wy] = vibWorld(t.sx, t.sy), s = VIB.view.s, [lo, hi] = vsk().bbox();
     VIB.sim.setTouch(id, { x: wx, y: wy, vx: vx / s, vy: -vy / s, tool: VIB.S.tool, strength: VIB.S.strength, radius: VIB.S.brush * Math.max(hi[0] - lo[0], hi[1] - lo[1]) });
   }
   for (const [ev, ph] of [["pointerdown", "down"], ["pointermove", "move"], ["pointerup", "up"], ["pointercancel", "up"], ["lostpointercapture", "up"]]) $("vibcv").addEventListener(ev, (e) => { e.preventDefault(); vibPointer(e, ph); }, { passive: false });
@@ -3924,7 +3933,7 @@
     $("vtools").innerHTML = VIB_TOOLS.map(([k, l]) => `<button class="vb ${VIB.S.tool === k ? "on" : ""}" data-vtool="${k}">${l}</button>`).join("");
     $("vfields").innerHTML = VIB_FIELDS.map(([k, l]) => `<button class="vb ${VIB.S.field === k ? "on" : ""}" data-vfield="${k}">${l}</button>`).join("");
     $("vparts").innerHTML = VIB_PARTS.map(([k, l]) => `<button class="vb ${VIB.S.particles === k ? "on" : ""}" data-vpart="${k}">${k === "off" ? "No particles" : l.split(" (")[0]}</button>`).join("");
-    $("vparts").querySelectorAll("[data-vpart]").forEach((b) => b.onclick = () => { VIB.S.particles = b.dataset.vpart; LS.set("fsm.vib", VIB.S); VIB.sim.setParticles(VIB.S.particles, VIB.S.pcount); if (VIB.trailCtx) VIB.trailCtx.clearRect(0, 0, VIB.trail.width, VIB.trail.height); vibPanelBuild(); });
+    $("vparts").querySelectorAll("[data-vpart]").forEach((b) => b.onclick = () => { VIB.S.particles = b.dataset.vpart; vibSave(); VIB.sim.setParticles(VIB.S.particles, VIB.S.pcount); if (VIB.trailCtx) VIB.trailCtx.clearRect(0, 0, VIB.trail.width, VIB.trail.height); vibPanelBuild(); });
     // inlet velocity: a live slider, ×0 (inlets closed) to ×3 the model's inlet speed
     const il = $("vinlet");
     if (il) {
@@ -3932,11 +3941,11 @@
       il.innerHTML = on ? `<span class="vlab">Inlet velocity</span><input type="range" id="vinR" min="0" max="3" step="0.05" value="${m}" aria-label="Inlet velocity"><span class="vval" id="vinV">${m.toFixed(2)}×</span>` : "";
       il.classList.toggle("hidden", !on);
       const r = $("vinR");
-      if (r) r.oninput = () => { const x = Math.max(0, Math.min(3, +r.value)); VIB.sim.inScale = x; VIB.S.inlet = x; $("vinV").textContent = x.toFixed(2) + "×"; VIB.range = 1; LS.set("fsm.vib", VIB.S); };
+      if (r) r.oninput = () => { const x = Math.max(0, Math.min(3, +r.value)); VIB.sim.inScale = x; VIB.S.inlet = x; $("vinV").textContent = x.toFixed(2) + "×"; VIB.range = 1; vibSave(); };
     }
     $("vPause").textContent = VIB.paused ? "Resume" : "Pause";
-    $("vtools").querySelectorAll("[data-vtool]").forEach((b) => b.onclick = () => { VIB.S.tool = b.dataset.vtool; LS.set("fsm.vib", VIB.S); vibPanelBuild(); });
-    $("vfields").querySelectorAll("[data-vfield]").forEach((b) => b.onclick = () => { VIB.S.field = b.dataset.vfield; VIB.range = 1; LS.set("fsm.vib", VIB.S); vibPanelBuild(); });
+    $("vtools").querySelectorAll("[data-vtool]").forEach((b) => b.onclick = () => { VIB.S.tool = b.dataset.vtool; vibSave(); vibPanelBuild(); });
+    $("vfields").querySelectorAll("[data-vfield]").forEach((b) => b.onclick = () => { VIB.S.field = b.dataset.vfield; VIB.range = 1; vibSave(); vibPanelBuild(); });
   }
   $("vPause").onclick = () => { VIB.paused = !VIB.paused; vibPanelBuild(); };
   $("vReset").onclick = () => { if (!VIB.on) return; VIB.sim = vibNewSim(); vibResize(); $("vibpanel").classList.add("hidden"); };
@@ -4083,12 +4092,18 @@
     const r = stage.getBoundingClientRect();
     if (Math.abs(r.height - V.H) > 0.5 || Math.abs(r.width - V.W) > 0.5) resize();
   }).observe(stage);
-  if (firstRun) { LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); }
+  // start screen (every launch unless remembered): Engineering studies or Fun mode
+  let helpDue = firstRun;
+  const FUN = FS.FunMode ? FS.FunMode({ LS, toast, vibrant: (sk, S, cb) => vibEnter(sk, S, cb),
+    engineering: () => { render(); if (helpDue) { helpDue = false; LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); } } }) : null;
+  if (FUN) FUN.boot(); else if (firstRun) { LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); }
+  window.__fun = FUN;
 
   // Android hardware back: close sheet -> stop drawing -> previous tab -> leave the app
   const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   function onBack() {
     if (VIB.on) { vibExit(); return; }                       // Back always leaves vibrant mode
+    if (window.__fun && window.__fun.back()) return;         // fun mode: scene -> scenes -> start screen
     if (!$("busy").classList.contains("hidden")) { if (current) current.cancel = true; return; }
     if (!$("sheet").classList.contains("hidden")) { closeSheet(); return; }
     if (st.pts.length) { st.pts = []; st.chainStart = null; render(); return; }
@@ -4098,6 +4113,6 @@
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { airfoilSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { airfoilSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 
