@@ -120,31 +120,94 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       stopPlay: () => stopPlay(), playScene: (cat, id, back) => { const sc = (SCENES[cat] || []).find((x) => x.id === id); if (!sc) return; F.ret = back; playScene(cat, sc); } }) : null;
     F.learn = learn;
     function note(msg) { let h = $("funHint"); if (!h) { h = el("div", "fun-hint gone"); h.id = "funHint"; root.appendChild(h); } h.textContent = msg; h.classList.remove("gone"); clearTimeout(F.noteT); F.noteT = setTimeout(() => h.classList.add("gone"), 2600); }
-    /* ---------- start screen */
+    /* ---------- start screen: Simulation, Play Mode, Learning, Teachers */
+    const IC = {
+      sim: '<svg viewBox="0 0 24 24"><path d="M3 18h18M5 15l4-5 4 3 6-7"/><circle cx="9" cy="10" r="1.2"/><circle cx="13" cy="13" r="1.2"/></svg>',
+      play: '<svg viewBox="0 0 24 24"><path d="M2 8c3-3 6 3 9 0s6-3 9 0M2 13c3-3 6 3 9 0s6-3 9 0M2 18c3-3 6 3 9 0s6-3 9 0"/></svg>',
+      learn: '<svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/></svg>',
+      teach: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M7 20l3-4M17 20l-3-4M7 8h7M7 11h10"/></svg>',
+      go: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>' };
     function showStart() {
-      start.innerHTML = `<div class="fs-card">
-        <div class="fs-logo">FluidSim <span>2D</span></div>
-        <div class="fs-sub">Multiphysics simulation · fluid flow · heat · structures · electromagnetics · supersonic</div>
-        <button class="fs-big fse" id="fsEng"><b>Engineering studies</b><i>Sketch, mesh and solve: validated finite-element results for your designs</i></button>
-        <button class="fs-big fsf" id="fsFun"><b>Fun mode</b><i>Ready scenes and live visuals: play with flow, heat, structures, magnets and shock waves</i></button>
-        <label class="fs-remember"><input type="checkbox" id="fsRem"> Remember my choice (change it in Settings)</label></div>`;
+      closeAll();
+      const item = (id, cls, ic, t, d) => `<button class="fs-btn ${cls}" id="${id}"><span class="fs-ic">${IC[ic]}</span><span class="fs-tx"><b>${t}</b><i>${d}</i></span><span class="fs-go">${IC.go}</span></button>`;
+      start.innerHTML = `<div class="fs-wrap">
+        <div class="fs-brand"><div class="fs-emblem"><canvas id="fsLogo"></canvas></div>
+          <h1 class="fs-word">FluidSim<span>2D</span></h1>
+          <div class="fs-tag">Multiphysics finite-element simulation</div>
+          <div class="fs-phys">Flow · Heat · Structures · Electromagnetics · Supersonic</div></div>
+        <nav class="fs-menu">
+          ${item("fsEng", "pri", "sim", "Simulation", "Sketch, mesh and solve validated engineering studies")}
+          ${item("fsPlay", "", "play", "Play Mode", "Live flow, heat, structures, magnets and shock waves")}
+          ${item("fsLearn", "", "learn", "Learning", "Interactive lessons and worked problems with FEM checks")}
+          ${item("fsTeach", "", "teach", "Teachers", "Build lessons from templates and print handouts")}
+        </nav>
+        <div class="fs-foot">Version ${FS.VERSION || ""} · Works offline</div></div>`;
       start.classList.remove("hidden");
-      const pick = (m) => { if ($("fsRem").checked) LS.set("fsm.startMode", m); start.classList.add("hidden"); if (m === "fun") openHub(); else H.engineering(); };
-      $("fsEng").onclick = () => pick("eng"); $("fsFun").onclick = () => pick("fun");
+      logo($("fsLogo"));
+      const go = (f) => () => { start.classList.add("hidden"); cancelAnimationFrame(F.logoRaf); f(); };
+      $("fsEng").onclick = go(() => H.engineering()); $("fsPlay").onclick = go(() => openHub("play"));
+      $("fsLearn").onclick = go(() => openHub("learn")); $("fsTeach").onclick = go(() => openTeach());
     }
-    F.boot = () => { const m = LS.get("fsm.startMode", window.__skipChecks ? "eng" : "ask");   // automated tests skip the chooser
-      if (m === "fun") openHub(); else if (m === "eng") H.engineering(); else showStart(); };
+    // animated emblem: streamlines of potential flow past a heated cylinder, with its warm wake
+    function logo(cv) {
+      const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const g = cv.getContext("2d"); let lines = null, W = 0;
+      const trace = (S) => {   // unit box [-1,1]², cylinder radius a at (-0.22, 0)
+        const a = 0.24, cx = -0.22, out = [];
+        for (let k = -6; k <= 6; k++) { const y0 = k * 0.17 + (k ? 0 : 0.0001), pts = []; let x = -1.15, y = y0;
+          for (let n = 0; n < 400 && x < 1.15; n++) { const X = x - cx, r2 = X * X + y * y, r4 = r2 * r2; const u = 1 - a * a * (X * X - y * y) / r4, v = -2 * a * a * X * y / r4, sp = Math.hypot(u, v) || 1; x += 0.012 * u / sp; y += 0.012 * v / sp; pts.push([x, y]); }
+          out.push({ pts, len: pts.length, k }); }
+        return out;
+      };
+      const frame = (now) => {
+        const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), S = Math.max(40, r.width);
+        if (cv.width !== Math.round(S * dpr)) { cv.width = cv.height = Math.round(S * dpr); }
+        if (!lines || W !== S) { lines = trace(S); W = S; }
+        const t = reduce ? 1.2 : now / 1000, P = (x, y) => [(x + 1) * S / 2, (1 - y) * S / 2];
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const bg = g.createLinearGradient(0, 0, 0, S); bg.addColorStop(0, "#14304a"); bg.addColorStop(1, "#0b1a2b"); g.fillStyle = bg; g.fillRect(0, 0, S, S);
+        // wake: warm plume behind the cylinder, gently breathing
+        const [cx, cy] = P(-0.22, 0), R = 0.24 * S / 2;
+        for (let i = 0; i < 26; i++) { const f = i / 25, x = cx + f * S * 0.72, w = R * (0.62 + 0.18 * f) * (1 + 0.05 * Math.sin(t * 2.2 - f * 7)), y = cy + R * 0.06 * Math.sin(t * 1.6 - f * 9) * f;
+          const gr = g.createRadialGradient(x, y, 0, x, y, w * 1.25); const al = (1 - f) * 0.55;
+          gr.addColorStop(0, `rgba(${255},${Math.round(170 - 110 * f)},${Math.round(40 + 60 * f)},${al})`); gr.addColorStop(0.6, `rgba(${Math.round(190 - 80 * f)},40,${Math.round(110 + 40 * f)},${al * 0.6})`); gr.addColorStop(1, "rgba(60,10,90,0)");
+          g.fillStyle = gr; g.beginPath(); g.arc(x, y, w * 1.25, 0, 7); g.fill(); }
+        const halo = g.createRadialGradient(cx, cy, R * 0.7, cx, cy, R * 1.9); halo.addColorStop(0, "rgba(255,190,80,.55)"); halo.addColorStop(0.5, "rgba(150,40,140,.35)"); halo.addColorStop(1, "rgba(60,10,90,0)");
+        g.fillStyle = halo; g.beginPath(); g.arc(cx, cy, R * 1.9, 0, 7); g.fill();
+        // streamlines with flowing highlights
+        g.lineCap = "round";
+        for (const L of lines) { g.beginPath(); L.pts.forEach(([x, y], i) => { const [X, Y] = P(x, y); i ? g.lineTo(X, Y) : g.moveTo(X, Y); });
+          g.strokeStyle = "rgba(255,255,255,.82)"; g.lineWidth = S * 0.012; g.setLineDash([]); g.stroke();
+          g.strokeStyle = "rgba(160,230,255,.9)"; g.lineWidth = S * 0.016; g.setLineDash([S * 0.05, S * 0.28]); g.lineDashOffset = -t * S * 0.22 + L.k * S * 0.07; g.stroke(); }
+        g.setLineDash([]);
+        const core = g.createRadialGradient(cx - R * 0.25, cy - R * 0.25, R * 0.1, cx, cy, R); core.addColorStop(0, "#fffbd0"); core.addColorStop(0.7, "#f8f08a"); core.addColorStop(1, "#e9d86a");
+        g.fillStyle = core; g.beginPath(); g.arc(cx, cy, R * 0.92, 0, 7); g.fill();
+        if (!reduce && !start.classList.contains("hidden") && document.body.contains(cv)) F.logoRaf = requestAnimationFrame(frame);
+      };
+      cancelAnimationFrame(F.logoRaf); F.logoRaf = requestAnimationFrame(frame);
+    }
+    F.boot = () => { let m = LS.get("fsm.startMode", window.__skipChecks ? "eng" : "ask");   // automated tests skip the start screen
+      if (m === "fun") m = "play";
+      if (m === "play" || m === "learn") openHub(m); else if (m === "teach") openTeach(); else if (m === "eng") H.engineering(); else showStart(); };
     F.showStart = showStart;
 
     /* ---------- hub: categories and scene cards */
-    function openHub() {
+    const MODES = { play: { title: "Play Mode", cats: ["flow", "struct", "mag", "gas"] }, learn: { title: "Learning", cats: ["lessons", "problems"] } };
+    F.mode = "play"; F.last = { play: "flow", learn: "lessons" };
+    // openHub(), openHub("play"|"learn") or openHub(category): the mode follows the category
+    function openHub(arg) {
+      if (arg && MODES[arg]) { F.mode = arg; F.cat = F.last[arg]; }
+      else if (arg) { F.mode = MODES.learn.cats.includes(arg) ? "learn" : "play"; F.cat = arg; }
+      if (!MODES[F.mode].cats.includes(F.cat)) F.cat = F.last[F.mode];
+      F.last[F.mode] = F.cat; F.teach = false;
       stopPlay(); F.ret = null; if (learn) { learn.stop(); learn.open = null; } F.on = true; root.classList.remove("hidden");
-      root.innerHTML = `<div class="fun-hub"><header class="fun-top"><div class="fun-title">Fun mode</div><button class="fun-pill" id="funEng">Engineering studies ›</button></header>
-        <div class="fun-tabs">${CATS.map(([k, l]) => `<button data-cat="${k}" class="${F.cat === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      const M = MODES[F.mode];
+      root.innerHTML = `<div class="fun-hub"><header class="fun-top"><button class="fun-pill" id="funHome">‹ Home</button><div class="fun-title">${M.title}</div></header>
+        <div class="fun-tabs">${CATS.filter(([k]) => M.cats.includes(k)).map(([k, l]) => `<button data-cat="${k}" class="${F.cat === k ? "on" : ""}">${l}</button>`).join("")}</div>
         <div class="fun-note">${{ lessons: "Step-through animated lessons with formulas, quick checks and a worked solution. Make your own too.", problems: "Guided worksheets with all the data you need, hints and full worked solutions.", flow: "Real-time flow and heat. Touch the flow to heat, cool, push or stir it.", struct: "Elastic structures: drag them with your finger. Colour shows how hard the material is working.", mag: "Magnets, coils and steel: drag them around and watch the field lines follow.", gas: "Supersonic wind tunnel: drag the body and change the Mach number to move the shock waves." }[F.cat]}</div>
         <div class="fun-grid" id="funGrid"></div></div>`;
-      $("funEng").onclick = () => { closeAll(); H.engineering(); };
-      root.querySelectorAll("[data-cat]").forEach((b) => b.onclick = () => { F.cat = b.dataset.cat; openHub(); });
+      $("funHome").onclick = () => showStart();
+      root.querySelectorAll("[data-cat]").forEach((b) => b.onclick = () => openHub(b.dataset.cat));
       const g = $("funGrid"), list = SCENES[F.cat];
       if (!list) { if (learn) (F.cat === "lessons" ? learn.hubLessons : learn.hubProblems)(g); return; }
       if (F.cat === "flow") { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Draw your own</b><i>Shapes, freehand, inlets, outlets, hot and cold walls</i>`); c.onclick = () => openDraw(); g.appendChild(c);
@@ -154,6 +217,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         c.onclick = () => F.cat === "struct" ? openStructEditor() : playScene(F.cat, F.cat === "mag" ? { id: "own", name: "My magnets", make: () => {}, own: true } : { id: "own", name: "My tunnel", mach: 2.5, make: () => {}, own: true }); g.appendChild(c); }
       list.forEach((s, i) => { const c = el("button", "fun-card c" + (i % 6), `<div class="fc-art">${ICON[F.cat]}</div><b>${s.name}</b><i>${s.sub}</i>`); c.onclick = () => playScene(F.cat, s); g.appendChild(c); });
     }
+    function openTeach() { stopPlay(); F.on = true; F.teach = true; root.classList.remove("hidden"); if (learn) learn.teacherHub(() => showStart()); }
+    F.openTeach = openTeach;
     function closeAll() { stopPlay(); F.on = false; root.classList.add("hidden"); root.innerHTML = ""; }
     F.openHub = openHub; F.close = closeAll;
 

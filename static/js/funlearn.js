@@ -28,8 +28,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return { ok: false, msg: r > 1 ? "Too high. Check your working." : "Too low. Check your working." };
   };
 
+  // wide display maths shrinks to fit its box (down to 60 %); anything still wider scrolls inside the box
+  FS.fitMath = (host) => {
+    host.querySelectorAll(".katex-display").forEach((d) => {
+      const k = d.firstElementChild; if (!k) return;
+      k.style.fontSize = ""; const cw = d.clientWidth, sw = k.scrollWidth;
+      if (cw > 0 && sw > cw + 1) k.style.fontSize = (parseFloat(getComputedStyle(k).fontSize) * Math.max(0.6, (cw - 2) / sw)).toFixed(2) + "px";
+    });
+  };
   FS.FunLearn = function (ctx) {
     const LS = ctx.LS, root = ctx.root, L = { raf: 0, open: null };
+    // re-fit the maths whenever a learn page changes or the screen turns
+    let fitQ = 0; const fitSoon = () => { if (!fitQ) fitQ = requestAnimationFrame(() => { fitQ = 0; if (root.querySelector(".fl-page")) FS.fitMath(root); }); };
+    if (window.MutationObserver) new MutationObserver(fitSoon).observe(root, { childList: true, subtree: true });
+    window.addEventListener("resize", fitSoon);
     const probs = () => FS.FUN_PROBLEMS || [];
     const probById = (id) => probs().find((p) => p.id === id);
     const mine = () => LS.get("fsm.myLessons", []);
@@ -257,7 +269,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (!FS.validLesson(o)) { ctx.note("That file is not a lesson"); return; }
         delete o.format; delete o.version; o.id = "my-" + Date.now().toString(36); o.mine = true; if (!CATN[o.cat]) o.cat = "struct"; if (!LEVN[o.level]) o.level = "hs";
         if (!o.steps[o.steps.length - 1].solution) o.steps.push({ title: "Solution", solution: FS.newLesson().steps[1].solution });
-        const a = mine(); a.push(o); saveMine(a); ctx.note("Imported: " + o.title); ctx.openHub(); }); };
+        const a = mine(); a.push(o); saveMine(a); ctx.note("Imported: " + o.title); if (L.teachBack) L.teacherHub(L.teachBack); else ctx.openHub(); }); };
       inp.click();
     }
     FS.importLessonText = (t) => { const o = JSON.parse(t); if (!FS.validLesson(o)) throw new Error("not a lesson"); return o; };
@@ -287,12 +299,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     const txt = (label, value, ph, attrs) => `<div class="fe-field"><label>${esc(label)}</label><input ${attrs || ""} value="${esc(value == null ? "" : value)}" placeholder="${esc(ph || "")}"></div>`;
 
-    function editLesson(lesson, isNew) {
-      let dirty = isNew;
+    // rows of small LaTeX/text inputs with previews; cols: [label, isTex, placeholder]
+    function rowsEditor(host, get, cols, changed) {
+      const rows = get();
+      host.innerHTML = rows.map((r, i) => `<div class="fe-row">${cols.map(([l, tex, ph], j) => `<div class="fe-cell"><input data-r="${i}" data-c="${j}" value="${esc(r[j] || "")}" placeholder="${esc(ph)}" aria-label="${esc(l)}" autocapitalize="off" spellcheck="false"><div class="fe-cp" id="${host.id}_${i}_${j}"></div></div>`).join("")}<button class="fe-x" data-x="${i}" aria-label="Remove row">✕</button></div>`).join("") || `<div class="fl-dim">None yet.</div>`;
+      const pv = (i, j) => { const v = rows[i][j] || "", o = $(`${host.id}_${i}_${j}`); if (!o) return; if (!v.trim()) { o.innerHTML = ""; return; } if (cols[j][1]) { const e = FS.texError(v); o.innerHTML = e ? `<span class="fe-err">⚠</span>` : X(v); } else o.innerHTML = M(v); };
+      rows.forEach((r, i) => cols.forEach((c, j) => pv(i, j)));
+      host.querySelectorAll("input").forEach((x) => x.oninput = () => { rows[+x.dataset.r][+x.dataset.c] = x.value; pv(+x.dataset.r, +x.dataset.c); changed(); });
+      host.querySelectorAll("[data-x]").forEach((x) => x.onclick = () => { rows.splice(+x.dataset.x, 1); changed(); rowsEditor(host, get, cols, changed); });
+    }
+    function editLesson(lesson, isNew, exit) {
+      let dirty = isNew && !exit;
       const save = () => { const a = mine(), k = a.findIndex((x) => x.id === lesson.id); lesson.mine = true; if (k >= 0) a[k] = lesson; else a.push(lesson); saveMine(a); dirty = false; ctx.note("Lesson saved"); };
-      const leave = () => { if (dirty && !confirm("Leave without saving your changes?")) return; ctx.openHub(); };
+      const leave = () => { if (exit) { exit(); return; } if (dirty && !confirm("Leave without saving your changes?")) return; ctx.openHub(); };
       const render = () => {
-        const b = page(isNew ? "New lesson" : "Edit lesson", { label: "Lessons", fn: leave }, `<button class="fun-pill" id="fePrev">Preview ▶</button><button class="fun-pill go" id="feSave">Save</button>`);
+        const b = page(isNew ? "New lesson" : "Edit lesson", { label: exit ? "Simple editor" : "Lessons", fn: leave }, `<button class="fun-pill" id="fePrev">Preview ▶</button><button class="fun-pill go" id="feSave">Save</button>`);
         const steps = lesson.steps, last = steps.length - 1;
         b.innerHTML = `<div class="fe">
           <section class="fe-sec"><h4>1 · About the lesson</h4>${txt("Title", lesson.title, "e.g. Why pipes burst", 'id="feTitle"')}
@@ -363,15 +384,6 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         function editStepKeep() { const y = $("flBody").scrollTop; editStep(k); $("flBody").scrollTop = y; }
         $("fePrev").onclick = () => playLesson(clone(lesson), k, () => editStep(k));
       }
-      // rows of small LaTeX/text inputs with previews; cols: [label, isTex, placeholder]
-      function rowsEditor(host, get, cols, changed) {
-        const rows = get();
-        host.innerHTML = rows.map((r, i) => `<div class="fe-row">${cols.map(([l, tex, ph], j) => `<div class="fe-cell"><input data-r="${i}" data-c="${j}" value="${esc(r[j] || "")}" placeholder="${esc(ph)}" aria-label="${esc(l)}" autocapitalize="off" spellcheck="false"><div class="fe-cp" id="${host.id}_${i}_${j}"></div></div>`).join("")}<button class="fe-x" data-x="${i}" aria-label="Remove row">✕</button></div>`).join("") || `<div class="fl-dim">None yet.</div>`;
-        const pv = (i, j) => { const v = rows[i][j] || "", o = $(`${host.id}_${i}_${j}`); if (!o) return; if (!v.trim()) { o.innerHTML = ""; return; } if (cols[j][1]) { const e = FS.texError(v); o.innerHTML = e ? `<span class="fe-err">⚠</span>` : X(v); } else o.innerHTML = M(v); };
-        rows.forEach((r, i) => cols.forEach((c, j) => pv(i, j)));
-        host.querySelectorAll("input").forEach((x) => x.oninput = () => { rows[+x.dataset.r][+x.dataset.c] = x.value; pv(+x.dataset.r, +x.dataset.c); changed(); });
-        host.querySelectorAll("[data-x]").forEach((x) => x.onclick = () => { rows.splice(+x.dataset.x, 1); changed(); rowsEditor(host, get, cols, changed); });
-      }
       // ---------- the final solution step
       function editSolution(k) {
         const s = lesson.steps[k];
@@ -432,6 +444,220 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       render();
     }
     L.editLesson = editLesson;
+    /* ======================================================= teachers: templates, one-page builder, printable handout */
+    // a ready lesson per topic: an idea step, a formula step, a worked "try it" step and a problem from the bank
+    const TEMPLATES = {
+      flow: { title: "Flow through a narrowing pipe", summary: "Continuity: what goes in must come out", a1: "pipe", a2: "venturi",
+        t1: "Water fills the pipe completely. Every second the same volume passes every cross-section, so where the pipe narrows the water **must** speed up.",
+        t2: "The volume flow rate $Q = A\\,v$ is the same at every section of the pipe.",
+        f: "A_1 v_1 = A_2 v_2", vars: [["A_1, A_2", "cross-section areas", "\\mathrm{m^2}"], ["v_1, v_2", "mean flow speeds", "\\mathrm{m/s}"]],
+        q: "Water flows at $v_1 = 2$ m/s in a pipe of diameter 4 cm that narrows to 2 cm. Find $v_2$.", ans: 8, unit: "m/s" },
+      struct: { title: "Stress in a pressure vessel", summary: "Hoop stress in a thin-walled tank", a1: "vessel", a2: "vesselcut",
+        t1: "Pressure pushes the wall of a tank outwards in every direction. The wall resists by stretching around its circumference: this is the **hoop stress**.",
+        t2: "Cut the tank in half: the pressure force on the cut must be carried by the two wall sections.",
+        f: "\\sigma_h = \\frac{p\\,r}{t}", vars: [["\\sigma_h", "hoop stress", "\\mathrm{MPa}"], ["p", "internal pressure", "\\mathrm{MPa}"], ["r", "mean radius", "\\mathrm{m}"], ["t", "wall thickness", "\\mathrm{m}"]],
+        q: "A tank of radius $r = 0.5$ m with a 10 mm wall holds $p = 2$ MPa. Find $\\sigma_h$.", ans: 100, unit: "MPa" },
+      mag: { title: "The magnetic field of a wire", summary: "Current makes a magnetic field", a1: "wirefield", a2: "solenoid",
+        t1: "An electric current makes a magnetic field that circles around the wire. The field gets weaker the further you go from the wire.",
+        t2: "Wind the wire into a coil and the fields of the turns add up inside it.",
+        f: "B = \\frac{\\mu_0 I}{2\\pi r}", vars: [["B", "magnetic flux density", "\\mathrm{T}"], ["\\mu_0", "permeability of free space, $4\\pi\\times10^{-7}$", "\\mathrm{T\\,m/A}"], ["I", "current", "\\mathrm{A}"], ["r", "distance from the wire", "\\mathrm{m}"]],
+        q: "A wire carries $I = 10$ A. Find $B$ at $r = 2$ cm, in mT.", ans: 0.1, unit: "mT" },
+      gas: { title: "Faster than sound", summary: "Mach cones and the Mach angle", a1: "machcone", a2: "oblique",
+        t1: "A body moving faster than sound outruns its own pressure waves. The waves pile up on a cone: the **Mach cone**.",
+        t2: "The faster the body, the narrower the cone. The half-angle of the cone is the Mach angle $\\mu$.",
+        f: "\\sin\\mu = \\frac{1}{M}", vars: [["\\mu", "Mach angle", "^\\circ"], ["M", "Mach number, speed divided by the speed of sound", ""]],
+        q: "A jet flies at Mach 2. Find the Mach angle $\\mu$ in degrees.", ans: 30, unit: "°" } };
+    const animStep = (title, text, type, extra) => Object.assign({ title, text, anim: FS.LESSON_ANIMS[type] ? { type, params: FS.animDefaults(type), slider: FS.LESSON_ANIMS[type].params[0].k } : { type: "none", params: {}, slider: null } }, extra || {});
+    function fromTemplate(cat, level) {
+      const T0 = TEMPLATES[cat], p = probs().find((x) => x.cat === cat && x.level === level) || probs().find((x) => x.cat === cat);
+      return { id: "my-" + Date.now().toString(36), mine: true, cat, level, title: T0.title, summary: T0.summary, steps: [
+        animStep("The idea", T0.t1, T0.a1),
+        animStep("The formula", T0.t2, T0.a2, { formula: { tex: T0.f, vars: clone(T0.vars) } }),
+        animStep("Try it", "Use the formula on a real case.", T0.a2, { check: { q: T0.q, answer: T0.ans, unit: T0.unit, tol: 0.03 } }),
+        { title: "Solution", solution: { problem: p ? p.id : null } }] };
+    }
+    const solutionOf = (l) => { const s = l.steps[l.steps.length - 1]; return s && s.solution ? (s.solution.problem ? probById(s.solution.problem) : s.solution) : null; };
+
+    L.teacherHub = (back) => {
+      L.teach = true; L.teachBack = back;
+      const b = page("Teachers", { label: "Home", fn: () => { L.teach = false; L.teachBack = null; back(); } });
+      const lv = LS.get("fsm.teachLevel", "hs"), my = mine();
+      b.innerHTML = `<div class="te">
+        <div class="te-hero"><b>Build a lesson in minutes</b><span>Pick a template, edit everything on one page, preview it as students see it, then print a handout or share the lesson file.</span></div>
+        <h3 class="fl-h">Start from a template</h3>
+        <div class="fun-row fl-lv"><span class="fl">Level</span>${Object.entries(LEVN).map(([k, l]) => `<button class="fun-chip ${lv === k ? "on" : ""}" data-tl="${k}">${l}</button>`).join("")}</div>
+        <div class="fun-grid">${Object.keys(TEMPLATES).map((c, i) => `<button class="fl-card c${[2, 0, 1, 4][i]} te-tpl" data-tpl="${c}"><div class="fc-art">${ICON[c]}</div><b>${esc(CATN[c])}</b><i>${esc(TEMPLATES[c].title)}: idea, formula, worked example and a problem</i></button>`).join("")}
+          <button class="fun-card draw" id="teBlank"><div class="fc-art">＋</div><b>Blank lesson</b><i>Start with one empty step</i></button>
+          <button class="fun-card draw" id="teImp"><div class="fc-art">⤓</div><b>Import</b><i>Open a lesson file (.json)</i></button></div>
+        <h3 class="fl-h">Your lessons</h3>
+        ${my.length ? `<div class="te-list">${my.map((l) => `<div class="te-row" data-id="${esc(l.id)}"><span class="fl-ico c-${l.cat}">${ICON[l.cat] || "✦"}</span><span class="fl-pt"><b>${esc(l.title || "Untitled")}</b><i>${CATN[l.cat] || ""} · ${LEVN[l.level] || ""} · ${l.steps.length} steps</i></span>
+          <span class="te-acts"><button data-a="edit">Edit</button><button data-a="play">Preview</button><button data-a="print">Handout</button><button data-a="share">Share</button><button data-a="del" aria-label="Delete">✕</button></span></div>`).join("")}</div>` : `<div class="fl-dim te-empty">Lessons you build appear here. Students open them in Learning after you share the file.</div>`}
+        <h3 class="fl-h">Adapt a built-in lesson</h3>
+        <div class="te-list">${(FS.LESSONS || []).map((l) => `<div class="te-row" data-bi="${esc(l.id)}"><span class="fl-ico c-${l.cat}">${ICON[l.cat]}</span><span class="fl-pt"><b>${esc(l.title)}</b><i>${CATN[l.cat]} · ${LEVN[l.level]} · ${l.steps.length} steps</i></span><span class="te-acts"><button data-a="adapt">Adapt</button><button data-a="print">Handout</button></span></div>`).join("")}</div></div>`;
+      const re = () => L.teacherHub(back);
+      b.querySelectorAll("[data-tl]").forEach((x) => x.onclick = () => { LS.set("fsm.teachLevel", x.dataset.tl); re(); });
+      b.querySelectorAll("[data-tpl]").forEach((x) => x.onclick = () => teachEdit(fromTemplate(x.dataset.tpl, lv), true));
+      $("teBlank").onclick = () => { const l = FS.newLesson(); l.level = lv; teachEdit(l, true); };
+      $("teImp").onclick = importLesson;
+      b.querySelectorAll(".te-row[data-id] [data-a]").forEach((x) => x.onclick = () => {
+        const id = x.closest(".te-row").dataset.id, l = mine().find((y) => y.id === id); if (!l) return;
+        const a = x.dataset.a;
+        if (a === "edit") teachEdit(clone(l), false); else if (a === "play") playLesson(l, 0, re); else if (a === "print") handoutPage(l, re); else if (a === "share") exportLesson(l);
+        else if (a === "del" && confirm("Delete this lesson? This can't be undone.")) { saveMine(mine().filter((y) => y.id !== id)); re(); } });
+      b.querySelectorAll(".te-row[data-bi] [data-a]").forEach((x) => x.onclick = () => {
+        const l = FS.LESSONS.find((y) => y.id === x.closest(".te-row").dataset.bi); if (!l) return;
+        if (x.dataset.a === "print") { handoutPage(l, re); return; }
+        const c = clone(l); c.id = "my-" + Date.now().toString(36); c.mine = true; c.title += " (my version)"; teachEdit(c, true); });
+    };
+
+    // one page: every step open at once, big add buttons, preview and handout one tap away
+    function teachEdit(lesson, isNew) {
+      let dirty = isNew;
+      const back = () => L.teacherHub(L.teachBack);
+      const save = (quiet) => { const a = mine(), k = a.findIndex((x) => x.id === lesson.id); lesson.mine = true; if (k >= 0) a[k] = lesson; else a.push(lesson); saveMine(a); dirty = false; if (!quiet) ctx.note("Lesson saved"); };
+      const keep = () => { const y = $("flBody").scrollTop; render(); $("flBody").scrollTop = y; };
+      const animOpts = (sel) => `<option value="none" ${sel === "none" ? "selected" : ""}>No animation</option>` + Object.entries(CATN).map(([c, n]) => `<optgroup label="${esc(n)}">${Object.entries(FS.LESSON_ANIMS).filter(([, a]) => a.cat === c).map(([k, a]) => `<option value="${k}" ${sel === k ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("");
+      function render() {
+        const b = page(isNew ? "New lesson" : "Lesson builder", { label: "Teachers", fn: () => { if (dirty && !confirm("Leave without saving your changes?")) return; back(); } },
+          `<button class="fun-pill" id="tePrev">Preview ▶</button><button class="fun-pill go" id="teSave">Save</button>`);
+        const steps = lesson.steps, last = steps.length - 1, fin = steps[last], fields = [];
+        const mf = (label, val, opt, on) => { const f = mathField(label, val, opt); fields.push([f, on]); return f.html; };
+        const bank = probs().filter((p) => p.cat === lesson.cat).sort((a, c) => (a.level === lesson.level ? 0 : 1) - (c.level === lesson.level ? 0 : 1));
+        const own = fin.solution && !fin.solution.problem;
+        b.innerHTML = `<div class="te">
+          <section class="fe-sec te-about"><div class="te-grid2">${txt("Lesson title", lesson.title, "e.g. Why pipes burst", 'id="teTitle"')}${txt("One-line summary", lesson.summary, "Shown on the lesson card", 'id="teSum"')}</div>
+            <div class="te-grid2"><div class="fe-field"><label>Topic</label><div class="fun-row l">${Object.entries(CATN).map(([k, l]) => `<button class="fun-chip ${lesson.cat === k ? "on" : ""}" data-cat="${k}">${l}</button>`).join("")}</div></div>
+            <div class="fe-field"><label>Level</label><div class="fun-row l">${Object.entries(LEVN).map(([k, l]) => `<button class="fun-chip ${lesson.level === k ? "on" : ""}" data-lev="${k}">${l}</button>`).join("")}</div></div></div></section>
+          ${steps.slice(0, last).map((s, k) => { const A = s.anim && FS.LESSON_ANIMS[s.anim.type];
+            return `<section class="fe-sec te-step" data-k="${k}"><div class="te-head"><span class="fe-n">${k + 1}</span><input class="te-st" data-st="${k}" value="${esc(s.title || "")}" placeholder="Step title" aria-label="Step ${k + 1} title">
+              <span class="fe-sb"><button data-up="${k}" ${k ? "" : "disabled"} aria-label="Move up">▲</button><button data-dn="${k}" ${k < last - 1 ? "" : "disabled"} aria-label="Move down">▼</button><button data-cp="${k}" aria-label="Duplicate">⧉</button><button data-rm="${k}" aria-label="Delete">✕</button></span></div>
+              <div class="te-body"><div class="te-anim"><canvas class="te-thumb" data-th="${k}" width="320" height="180"></canvas>
+                <div class="fe-field"><label>Animation</label><select data-an="${k}">${animOpts(s.anim ? s.anim.type : "none")}</select></div>
+                ${A ? `<div class="fe-field"><label>Students move</label><select data-sl="${k}"><option value="">Nothing (fixed)</option>${A.params.map((p) => `<option value="${p.k}" ${s.anim.slider === p.k ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>` : ""}</div>
+                <div class="te-main">${mf("Explanation", s.text, { rows: 3, ph: "What should students notice? Math between $ signs: $F = m a$" }, (v) => { s.text = v; })}
+                  ${s.formula ? `${mf("Formula (LaTeX)", s.formula.tex, { tex: true, display: true, ph: "\\sigma = \\frac{F}{A}" }, (v) => { s.formula.tex = v; })}<label class="fe-sub">What each symbol means</label><div id="teV${k}"></div><div class="te-add"><button class="fun-chip" data-va="${k}">+ Symbol</button><button class="fun-chip" data-fx="${k}">Remove formula</button></div>` : ""}
+                  ${s.table ? `<label class="fe-sub">Data table</label><div id="teT${k}"></div><div class="te-add"><button class="fun-chip" data-ta="${k}">+ Row</button><button class="fun-chip" data-tx="${k}">Remove table</button></div>` : ""}
+                  ${s.check ? `${mf("Quick check question", s.check.q, { rows: 2, ph: "Find $v_2$ when …" }, (v) => { s.check.q = v; })}<div class="fe-grid3">${txt("Answer", s.check.answer, "number", `data-ca="${k}" inputmode="decimal"`)}${txt("Unit", s.check.unit, "e.g. MPa", `data-cu="${k}"`)}<div class="fe-field"><label>&nbsp;</label><button class="fun-chip" data-cx="${k}">Remove check</button></div></div>` : ""}
+                  <div class="te-add">${s.formula ? "" : `<button class="fun-chip" data-fa="${k}">+ Formula</button>`}${s.table ? "" : `<button class="fun-chip" data-tb="${k}">+ Data table</button>`}${s.check ? "" : `<button class="fun-chip" data-ck="${k}">+ Quick check</button>`}</div></div></div></section>`; }).join("")}
+          <button class="te-big" id="teAdd">＋ Add a step</button>
+          <section class="fe-sec te-end"><h4>Finish with a worked problem</h4>
+            ${own ? `<p>Your own problem: <b>${esc(fin.solution.title || "Untitled")}</b></p>` : `<div class="fe-field"><label>Problem from the bank (${esc(CATN[lesson.cat])})</label><select id="teProb">${bank.map((p) => `<option value="${p.id}" ${fin.solution && fin.solution.problem === p.id ? "selected" : ""}>${esc(p.title)} · ${LEVN[p.level]}</option>`).join("")}</select></div><div class="te-pp" id="tePP"></div>`}
+            <div class="te-add"><button class="fun-chip" id="teAdv">${own ? "Edit my problem" : "Write my own problem"} (advanced editor)</button>${own ? `<button class="fun-chip" id="teUseBank">Use a bank problem</button>` : ""}</div></section>
+          <div class="te-bar"><button class="fun-chip" id="tePrev2">Preview ▶</button><button class="fun-chip" id="tePrint">Print handout</button><button class="fun-chip" id="teShare">Share file</button><button class="fun-chip go" id="teSave2">Save</button></div></div>`;
+        fields.forEach(([f, on]) => bindMath(b, f, (v) => { on(v); dirty = true; }));
+        const set = (sel, f) => b.querySelectorAll(sel).forEach((x) => { const k = +Object.values(x.dataset)[0]; x[x.tagName === "BUTTON" ? "onclick" : x.tagName === "SELECT" ? "onchange" : "oninput"] = () => { f(steps[k], x, k); dirty = true; }; });
+        $("teTitle").oninput = (e) => { lesson.title = e.target.value; dirty = true; };
+        $("teSum").oninput = (e) => { lesson.summary = e.target.value; dirty = true; };
+        b.querySelectorAll("[data-cat]").forEach((x) => x.onclick = () => { lesson.cat = x.dataset.cat; if (fin.solution && fin.solution.problem) { const p = probs().find((q) => q.cat === lesson.cat && q.level === lesson.level) || probs().find((q) => q.cat === lesson.cat); fin.solution = { problem: p && p.id }; } dirty = true; keep(); });
+        b.querySelectorAll("[data-lev]").forEach((x) => x.onclick = () => { lesson.level = x.dataset.lev; dirty = true; keep(); });
+        set("[data-st]", (s, x) => { s.title = x.value; });
+        set("[data-an]", (s, x) => { const t = x.value; s.anim = t === "none" ? { type: "none", params: {}, slider: null } : { type: t, params: FS.animDefaults(t), slider: FS.LESSON_ANIMS[t].params[0].k }; keep(); });
+        set("[data-sl]", (s, x) => { s.anim.slider = x.value || null; });
+        set("[data-fa]", (s) => { s.formula = { tex: "", vars: [] }; keep(); }); set("[data-fx]", (s) => { delete s.formula; keep(); });
+        set("[data-va]", (s) => { s.formula.vars.push(["", "", ""]); keep(); });
+        set("[data-tb]", (s) => { s.table = [["", "", "", ""]]; keep(); }); set("[data-tx]", (s) => { delete s.table; keep(); }); set("[data-ta]", (s) => { s.table.push(["", "", "", ""]); keep(); });
+        set("[data-ck]", (s) => { s.check = { q: "", answer: 0, unit: "", tol: 0.02 }; keep(); }); set("[data-cx]", (s) => { delete s.check; keep(); });
+        set("[data-ca]", (s, x) => { s.check.answer = FS.parseAnswer(x.value); }); set("[data-cu]", (s, x) => { s.check.unit = x.value; });
+        set("[data-up]", (s, x, k) => { [steps[k - 1], steps[k]] = [steps[k], steps[k - 1]]; keep(); });
+        set("[data-dn]", (s, x, k) => { [steps[k + 1], steps[k]] = [steps[k], steps[k + 1]]; keep(); });
+        set("[data-cp]", (s, x, k) => { steps.splice(k + 1, 0, clone(s)); keep(); });
+        set("[data-rm]", (s, x, k) => { if (steps.length <= 2) { ctx.note("A lesson needs at least one step before the solution"); return; } if (!confirm("Delete this step?")) return; steps.splice(k, 1); keep(); });
+        steps.slice(0, last).forEach((s, k) => {
+          if (s.formula) rowsEditor($("teV" + k), () => s.formula.vars, [["Symbol (LaTeX)", true, "\\sigma"], ["Meaning", false, "stress"], ["Unit (LaTeX)", true, "\\mathrm{MPa}"]], () => { dirty = true; });
+          if (s.table) rowsEditor($("teT" + k), () => s.table, [["Quantity", false, "Young's modulus"], ["Symbol", true, "E"], ["Value", true, "200"], ["Unit", true, "\\mathrm{GPa}"]], () => { dirty = true; });
+        });
+        b.querySelectorAll("[data-th]").forEach((c) => { const s = steps[+c.dataset.th], A = s.anim && FS.LESSON_ANIMS[s.anim.type], g = c.getContext("2d");
+          if (!A) { c.classList.add("none"); return; } try { A.draw(g, 320, 180, 1.4, Object.assign(FS.animDefaults(s.anim.type), s.anim.params)); } catch (e) { /* thumbnail only */ } });
+        $("teAdd").onclick = () => { const prev = steps[last - 1], type = prev && prev.anim && prev.anim.type !== "none" ? prev.anim.type : Object.keys(FS.LESSON_ANIMS).find((k) => FS.LESSON_ANIMS[k].cat === lesson.cat);
+          steps.splice(last, 0, animStep("", "", type)); dirty = true; keep(); setTimeout(() => { const i = b.querySelector(`[data-st="${last}"]`); if (i) { i.scrollIntoView({ block: "center" }); i.focus(); } }, 30); };
+        const pp = () => { const p = probById($("teProb").value); $("tePP").innerHTML = p ? `<div class="fl-dim">${M(p.ask || "")}</div>` : ""; };
+        if ($("teProb")) { $("teProb").onchange = () => { fin.solution = { problem: $("teProb").value }; dirty = true; pp(); }; if (!fin.solution.problem && bank[0]) fin.solution = { problem: bank[0].id }; pp(); }
+        $("teAdv").onclick = () => editLesson(lesson, false, () => { dirty = true; render(); });
+        if ($("teUseBank")) $("teUseBank").onclick = () => { if (!confirm("Replace your problem with one from the bank?")) return; fin.solution = { problem: (bank[0] || probs()[0]).id }; dirty = true; keep(); };
+        $("tePrev").onclick = $("tePrev2").onclick = () => playLesson(clone(lesson), 0, render);
+        $("teSave").onclick = $("teSave2").onclick = () => save();
+        $("tePrint").onclick = () => handoutPage(lesson, render);
+        $("teShare").onclick = () => { save(true); exportLesson(lesson); };
+      }
+      render();
+    }
+    L.teachEdit = teachEdit;
+
+    // ---------- printable handout: student sheet (pictures, formulas, data, questions, room to work) + answer key
+    let katexCSS = null;
+    async function inlineKatexCSS() {   // KaTeX styles with the fonts embedded, so the handout file stands alone
+      if (katexCSS) return katexCSS;
+      try {
+        let css = await (await fetch("vendor/katex/katex.min.css")).text();
+        const urls = [...new Set((css.match(/url\(fonts\/[^)]+\.woff2\)/g) || []))];
+        for (const u of urls) { const f = u.slice(4, -1), buf = new Uint8Array(await (await fetch("vendor/katex/" + f)).arrayBuffer()); let bin = ""; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768)); css = css.split(u).join(`url(data:font/woff2;base64,${btoa(bin)})`); }
+        css = css.replace(/,url\(fonts\/[^)]+\.(woff|ttf)\) format\("(woff|truetype)"\)/g, "");
+        katexCSS = css;
+      } catch (e) { katexCSS = ""; }
+      return katexCSS;
+    }
+    function snapshot(s) {
+      const A = s.anim && FS.LESSON_ANIMS[s.anim.type]; if (!A) return "";
+      const c = document.createElement("canvas"); c.width = 960; c.height = 540; const g = c.getContext("2d"); g.scale(2, 2);
+      try { A.draw(g, 480, 270, 1.6, Object.assign(FS.animDefaults(s.anim.type), s.anim.params)); return c.toDataURL("image/jpeg", 0.86); } catch (e) { return ""; }
+    }
+    const varsTable = (vars) => vars && vars.length ? `<table class="vars"><tr><td colspan="3" class="wh">where</td></tr>${vars.map((v) => `<tr><td>${X(v[0] || "")}</td><td>${M(v[1] || "")}</td><td>${v[2] ? X(v[2]) : ""}</td></tr>`).join("")}</table>` : "";
+    FS.handoutHTML = async (l) => {
+      const css = await inlineKatexCSS(), steps = l.steps.slice(0, -1), P = solutionOf(l), groups = P && P.given ? [...new Set(P.given.map((r) => r[0]))] : [];
+      let q = 0; const checks = [];
+      const body = steps.map((s, k) => { const img = snapshot(s); let h = `<section class="step"><h2><span>${k + 1}</span>${esc(s.title || "")}</h2>`;
+        if (img) h += `<figure><img src="${img}" alt=""></figure>`;
+        if (s.text) h += `<div class="txt">${M(s.text)}</div>`;
+        if (s.formula && s.formula.tex) h += `<div class="formula">${X(s.formula.tex, true)}${varsTable(s.formula.vars)}</div>`;
+        if (s.table && s.table.length) h += `<table class="data">${s.table.map((r) => `<tr><td>${M(r[0] || "")}</td><td>${r[1] ? X(r[1]) : ""}</td><td class="r">${X(r[2] || "")}${r[3] ? X("\\ " + r[3]) : ""}</td></tr>`).join("")}</table>`;
+        if (s.check && s.check.q) { q++; checks.push([q, s.check]); h += `<div class="check"><b>Question ${q}.</b> ${M(s.check.q)}<div class="line">Answer: <span></span> ${esc(s.check.unit || "")}</div></div>`; }
+        return h + "</section>"; }).join("");
+      const prob = P ? `<section class="step prob"><h2><span>✎</span>Problem: ${esc(P.title || "")}</h2>${P.story ? `<div class="txt">${M(P.story)}</div>` : ""}
+        ${P.given && P.given.length ? `<table class="data"><tr><th>Quantity</th><th>Symbol</th><th class="r">Value</th></tr>${groups.map((gname) => `<tr class="grp"><th colspan="3">${esc(gname)}</th></tr>` + P.given.filter((r) => r[0] === gname).map((r) => `<tr><td>${M(r[1])}</td><td>${r[2] ? X(r[2]) : ""}</td><td class="r">${X(r[3])}${r[4] ? X("\\ " + r[4]) : ""}</td></tr>`).join("")).join("")}</table>` : ""}
+        ${P.ask ? `<p><b>Find:</b> ${M(P.ask)}</p>` : ""}<div class="work">Working</div><div class="line">Answer: <span></span> ${esc(P.unit || "")}</div></section>` : "";
+      const key = `<section class="key"><h1>Answer key</h1><p class="meta">${esc(l.title || "")}</p>
+        ${checks.map(([n, c]) => `<p><b>Question ${n}:</b> ${esc(String(c.answer))} ${esc(c.unit || "")}</p>`).join("")}
+        ${P ? `<h2>Problem: ${esc(P.title || "")}</h2>${(P.formulas || []).map((f) => `<div class="formula"><div class="fn">${esc(f.name || "")}</div>${X(f.tex || "", true)}${varsTable(f.vars)}</div>`).join("")}
+          ${(P.steps || []).length ? `<ol>${P.steps.map((w) => `<li>${M(w)}</li>`).join("")}</ol>` : ""}<div class="result">${X(P.result || "", true)}</div>${P.explain ? `<div class="txt">${M(P.explain)}</div>` : ""}` : ""}</section>`;
+      return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(l.title || "Lesson")}</title><style>${css}
+        @page { size: A4; margin: 16mm 15mm; } * { box-sizing: border-box; }
+        body { margin: 0 auto; max-width: 780px; padding: 18px; font: 15px/1.55 Georgia, "Times New Roman", serif; color: #14181f; background: #fff; }
+        header { border-bottom: 2px solid #1b4f8a; padding-bottom: 8px; margin-bottom: 14px; } h1 { font: 700 26px system-ui, sans-serif; margin: 0; color: #0f2f57; }
+        .meta { font: 13px system-ui, sans-serif; color: #5a6575; margin: 4px 0 0; } .name { display: flex; gap: 24px; font: 13px system-ui, sans-serif; margin-top: 10px; } .name span { flex: 1; border-bottom: 1px solid #9aa3ad; }
+        .step { break-inside: avoid; page-break-inside: avoid; margin: 0 0 18px; } h2 { font: 700 17px system-ui, sans-serif; color: #0f2f57; margin: 16px 0 8px; display: flex; gap: 8px; align-items: center; }
+        h2 span { display: inline-grid; place-items: center; min-width: 26px; height: 26px; border-radius: 13px; background: #1b4f8a; color: #fff; font-size: 13px; }
+        figure { float: right; width: 42%; margin: 2px 0 8px 16px; } figure img { width: 100%; display: block; border-radius: 6px; } .step::after { content: ""; display: block; clear: both; }
+        .step .check, .step .data { clear: both; } @media (max-width: 520px) { figure { float: none; width: 100%; margin: 6px 0 10px; } }
+        .txt p { margin: 0 0 6px; } .formula { margin: 10px 0; padding: 8px 12px; border-left: 3px solid #1b4f8a; background: #f2f6fb; border-radius: 0 8px 8px 0; overflow-x: auto; }
+        .fn { font: 600 12px system-ui, sans-serif; color: #5a6575; text-transform: uppercase; letter-spacing: .04em; }
+        table { border-collapse: collapse; } .vars td { padding: 2px 10px 2px 0; font-size: 14px; vertical-align: baseline; } .vars .wh { font-style: italic; color: #5a6575; } .vars p, .data p { margin: 0; }
+        .data { width: 100%; margin: 8px 0; font-size: 14px; } .data th, .data td { border-bottom: 1px solid #d9dee5; padding: 5px 8px; text-align: left; } .data .r { text-align: right; white-space: nowrap; }
+        .data .grp th { background: #f2f6fb; color: #1b4f8a; font: 600 11px system-ui, sans-serif; text-transform: uppercase; letter-spacing: .05em; }
+        .check { margin: 10px 0; padding: 10px 12px; border: 1px solid #c9d3df; border-radius: 8px; } .check p { display: inline; }
+        .line { margin-top: 12px; font: 14px system-ui, sans-serif; } .line span { display: inline-block; width: 150px; border-bottom: 1px solid #333; margin: 0 4px; }
+        .work { height: 180px; margin: 10px 0; border: 1px solid #c9d3df; border-radius: 8px; padding: 6px 10px; font: 12px system-ui, sans-serif; color: #8a93a0;
+          background-image: repeating-linear-gradient(#fff 0 27px, #e8edf3 27px 28px); }
+        .key { page-break-before: always; break-before: page; padding-top: 6px; } .key h1 { font-size: 22px; } .key ol li { margin: 4px 0; } .key li p { margin: 0; }
+        .result { margin: 8px 0; padding: 6px 12px; border: 1px solid #3a9d6a; background: #effaf3; border-radius: 8px; } footer { margin-top: 18px; font: 11px system-ui, sans-serif; color: #8a93a0; text-align: center; }
+        @media print { body { padding: 0; max-width: none; } }</style></head><body>
+        <header><h1>${esc(l.title || "Lesson")}</h1><p class="meta">${esc(CATN[l.cat] || "")} · ${esc(LEVN[l.level] || "")}${l.summary ? " · " + esc(l.summary) : ""}</p><div class="name">Name <span></span> Date <span></span></div></header>
+        ${body}${prob}${key}<footer>Made with FluidSim 2D</footer></body></html>`;
+    };
+    async function handoutPage(l, back) {
+      const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+      const b = page("Handout", { label: "Back", fn: back }, `<button class="fun-pill go" id="hoGo">${native ? "Share to print" : "Print"}</button>`);
+      b.innerHTML = `<div class="ho"><p class="fl-dim">${native ? "Share the handout to Chrome, Drive or a printer app, then print or save it as a PDF." : "Print it, or choose “Save as PDF” in the print dialog."} The answer key starts on a new page.</p><div class="ho-sheet"><iframe id="hoFrame" title="Handout preview"></iframe></div></div>`;
+      const html = await FS.handoutHTML(l), fr = $("hoFrame"); if (!fr) return;
+      fr.srcdoc = html; fr.onload = () => { try { fr.style.height = fr.contentDocument.documentElement.scrollHeight + 20 + "px"; } catch (e) { /* preview height */ } };
+      const name = (l.title || "lesson").replace(/[^\w\- ]+/g, "").trim().replace(/ +/g, "_").slice(0, 40) + "_handout.html";
+      $("hoGo").onclick = async () => {
+        const P = native && window.Capacitor.Plugins;
+        try {
+          if (P && P.Filesystem && P.Share) { const w = await P.Filesystem.writeFile({ path: name, data: html, directory: "CACHE", encoding: "utf8" }); await P.Share.share({ title: l.title, files: [w.uri], dialogTitle: "Print or save the handout" }); return; }
+          fr.contentWindow.focus(); fr.contentWindow.print();
+        } catch (e) { ctx.note("Could not open the print dialog"); }
+      };
+    }
     return L;
   };
 })(FS);

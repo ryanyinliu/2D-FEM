@@ -3273,7 +3273,7 @@
         <button id="sKeys"><span>Keyboard, mouse and pen shortcuts</span><span class="meta">›</span></button>
         <button id="sLegal"><span>Legal</span><span class="meta">›</span></button>
       </div>
-      <h3>When the app starts</h3>${chipRow("sstart", [["ask", "Ask every time"], ["eng", "Engineering studies"], ["fun", "Fun mode"]], LS.get("fsm.startMode", "ask"))}
+      <h3>When the app starts</h3>${chipRow("sstart", [["ask", "Home screen"], ["eng", "Simulation"], ["play", "Play Mode"], ["learn", "Learning"], ["teach", "Teachers"]], ({ fun: "play" })[LS.get("fsm.startMode", "ask")] || LS.get("fsm.startMode", "ask"))}
       <div class="btnrow"><button class="btn primary" id="sOk">Done</button></div>`, (root) => {
       root.querySelectorAll("[data-smode]").forEach((b) => b.onclick = () => { setMode(b.dataset.smode); settingsSheet(); });
       root.querySelectorAll("[data-sbca]").forEach((b) => b.onclick = () => { LS.set("fsm.bcArrows", b.dataset.sbca); render(); settingsSheet(); });
@@ -3292,7 +3292,7 @@
       <div class="row"><div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" maxlength="80" placeholder="name" value="${(st.docName || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"></div></div>
       <button class="btn primary block" id="bSave">Save</button>
       <div class="list">${names.map((n) => `<button data-open="${encodeURIComponent(n)}">${n.replace(/&/g, "&amp;").replace(/</g, "&lt;")}${n === st.docName ? " (open)" : ""}<span class="meta">open · <span data-del="${encodeURIComponent(n)}" style="color:#d84315">delete</span></span></button>`).join("") || '<p class="sub">Nothing saved yet.</p>'}</div>
-      ${window.__fun ? '<button class="btn block funbtn" id="bFun">Fun mode ✦ live visuals, no meshing</button>' : ""}
+      ${window.__fun ? '<button class="btn block funbtn" id="bFun">⌂ Home: Play Mode, Learning, Teachers</button>' : ""}
       <h3>Examples</h3><div class="list">${FS.EXAMPLES.map((x, i) => `<button data-ex="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
       ${FS.MOTORS ? `<h3>Electric motors (magnetic)</h3><div class="list">${FS.MOTORS.map((x, i) => `<button data-mot="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.STRUCTURAL ? `<h3>Structural (stress)</h3><div class="list">${FS.STRUCTURAL.map((x, i) => `<button data-st="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
@@ -3310,7 +3310,7 @@
       root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(FS.EXAMPLES[+b.dataset.ex].make()); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
       root.querySelector("#bSave").onclick = () => { if (saveDoc(root.querySelector("#sname").value)) menuSheet(); };
-      const bf = root.querySelector("#bFun"); if (bf) bf.onclick = () => { closeSheet(); window.__fun.openHub(); };
+      const bf = root.querySelector("#bFun"); if (bf) bf.onclick = () => { closeSheet(); window.__fun.showStart(); };
       root.querySelectorAll("[data-open]").forEach((b) => b.onclick = (ev) => {
         const n = decodeURIComponent(b.dataset.open);
         if (ev.target.dataset.del) {      // two taps: the first asks, the second deletes
@@ -4092,7 +4092,7 @@
     const r = stage.getBoundingClientRect();
     if (Math.abs(r.height - V.H) > 0.5 || Math.abs(r.width - V.W) > 0.5) resize();
   }).observe(stage);
-  // start screen (every launch unless remembered): Engineering studies or Fun mode
+  // home screen (every launch unless chosen in Settings): Simulation, Play Mode, Learning, Teachers
   let helpDue = firstRun;
   const FUN = FS.FunMode ? FS.FunMode({ LS, toast, vibrant: (sk, S, cb) => vibEnter(sk, S, cb),
     engineering: () => { render(); if (helpDue) { helpDue = false; LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); } } }) : null;
@@ -4110,6 +4110,7 @@
     if (st.meshPlace) { st.meshPlace = null; buildToolbar(); render(); return; }
     const order = ["sketch", "bc", "mesh", "solve", "results"], i = order.indexOf(st.tab);
     if (i > 0) { setTab(order[i - 1]); return; }
+    if (window.__fun && window.__fun.showStart && !window.__skipChecks) { window.__fun.showStart(); return; }   // Simulation -> home screen
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
