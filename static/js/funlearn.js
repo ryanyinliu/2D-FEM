@@ -1,0 +1,438 @@
+/* funlearn.js - the learning side of fun mode: step-through lessons (player), guided problem worksheets,
+   pre-solved FEM checks and a lesson editor for teachers and students. Lessons made in the editor use the
+   same format, animations and player as the built-in ones (lessons.js), so they look the same.
+   FS.FunLearn(ctx) with ctx = { root, LS, note, openHub, playScene(cat, id, back), stopPlay }. */
+var FS = (typeof FS !== "undefined") ? FS : {};
+(function (FS) {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const M = (t) => FS.mathHTML(t), X = (t, d) => FS.texHTML(t, d);
+  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic" };
+  const LEVN = { hs: "High school", uni: "University" };
+  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤" };
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+
+  /* answers: accepts 1.5e3, 1,5 (comma decimal), 1.5×10^3, 1.5x10^-3, 1.5*10^3, spaces and thousands spaces */
+  FS.parseAnswer = (s) => {
+    s = String(s || "").trim().replace(/\s+/g, "").replace(/−/g, "-");
+    s = (s.match(/,/g) || []).length === 1 && s.indexOf(".") < 0 ? s.replace(",", ".") : s.replace(/,/g, "");
+    const m = s.match(/^([-+]?(?:\d+\.?\d*|\.\d+))(?:(?:[x×*·]10\^?\(?|e|E)([-+]?\d+)\)?)?$/); if (!m) return NaN;
+    return +m[1] * (m[2] != null ? Math.pow(10, +m[2]) : 1);
+  };
+  FS.judgeAnswer = (v, ans, tol) => {
+    if (!isFinite(v)) return { ok: false, msg: "Type a number, for example 42, 3.5e-3 or 2.1×10^5." };
+    const r = v / ans; if (Math.abs(r - 1) <= tol) return { ok: true, msg: "Correct!" };
+    if (r < 0) return { ok: false, msg: "Check the sign." };
+    const e = Math.round(Math.log10(r)); if (e !== 0 && Math.abs(r / Math.pow(10, e) - 1) <= tol * 1.5) return { ok: false, msg: `Close: the digits are right but you're off by a factor of $10^{${e}}$. Check your unit conversions.` };
+    return { ok: false, msg: r > 1 ? "Too high. Check your working." : "Too low. Check your working." };
+  };
+
+  FS.FunLearn = function (ctx) {
+    const LS = ctx.LS, root = ctx.root, L = { raf: 0, open: null };
+    const probs = () => FS.FUN_PROBLEMS || [];
+    const probById = (id) => probs().find((p) => p.id === id);
+    const mine = () => LS.get("fsm.myLessons", []);
+    const saveMine = (a) => { if (!LS.set("fsm.myLessons", a)) ctx.note("Could not save: storage is full"); };
+    const solved = () => LS.get("fsm.funSolved", {});
+    const markSolved = (id) => { const s = solved(); s[id] = 1; LS.set("fsm.funSolved", s); };
+    const lessonFor = (pid) => (FS.LESSONS || []).find((l) => { const s = l.steps[l.steps.length - 1]; return s.solution && s.solution.problem === pid; });
+    const stopAnim = () => { cancelAnimationFrame(L.raf); L.raf = 0; };
+    L.stop = stopAnim;
+
+    /* ======================================================= hub sections (rendered into the fun hub) */
+    L.hubLessons = (g) => {
+      const lv = LS.get("fsm.funLevel", "all");
+      g.className = "fun-learn";
+      const card = (l, i, isMine) => `<div class="fl-card c${i % 6}" data-l="${esc(l.id)}" data-mine="${isMine ? 1 : 0}"><div class="fc-art">${ICON[l.cat] || "✦"}</div>
+          <b>${esc(l.title)}</b><i>${esc(l.summary || "")}</i><span class="fl-meta">${CATN[l.cat] || ""} · ${LEVN[l.level] || ""} · ${l.steps.length} steps</span>
+          <div class="fl-cardbtns">${isMine ? `<button data-ed="${esc(l.id)}">Edit</button><button data-dup="${esc(l.id)}">Copy</button><button data-exp="${esc(l.id)}">Share</button><button data-del="${esc(l.id)}">Delete</button>` : `<button data-cust="${esc(l.id)}">Customize</button>`}</div></div>`;
+      const my = mine();
+      const built = (FS.LESSONS || []).filter((l) => lv === "all" || l.level === lv);
+      g.innerHTML = `${levelChips(lv)}
+        <h3 class="fl-h">Make your own</h3>
+        <div class="fun-grid"><button class="fun-card draw" id="flNew"><div class="fc-art">✎</div><b>New lesson</b><i>Steps with animations, LaTeX formulas, data tables, quick checks and a worked solution</i></button>
+          <button class="fun-card draw" id="flImp"><div class="fc-art">⤓</div><b>Import a lesson</b><i>Open a lesson file (.json) shared by a teacher or friend</i></button>
+          ${my.map((l, i) => card(l, i + 3, true)).join("")}</div>
+        <h3 class="fl-h">Interactive lessons</h3><div class="fun-grid">${built.map((l, i) => card(l, i, false)).join("")}</div>`;
+      bindLevel(g, () => L.hubLessons(g));
+      $("flNew").onclick = () => editLesson(FS.newLesson(), true);
+      $("flImp").onclick = importLesson;
+      g.querySelectorAll(".fl-card").forEach((c) => c.onclick = (ev) => { if (ev.target.closest("button")) return; const l = c.dataset.mine === "1" ? mine().find((x) => x.id === c.dataset.l) : FS.LESSONS.find((x) => x.id === c.dataset.l); if (l) playLesson(l, 0); });
+      g.querySelectorAll("[data-ed]").forEach((b) => b.onclick = () => { const l = mine().find((x) => x.id === b.dataset.ed); if (l) editLesson(clone(l), false); });
+      g.querySelectorAll("[data-dup]").forEach((b) => b.onclick = () => { const a = mine(), l = a.find((x) => x.id === b.dataset.dup); if (!l) return; const c = clone(l); c.id = "my-" + Date.now().toString(36); c.title += " (copy)"; a.push(c); saveMine(a); L.hubLessons(g); });
+      g.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => { if (!confirm("Delete this lesson? This can't be undone.")) return; saveMine(mine().filter((x) => x.id !== b.dataset.del)); L.hubLessons(g); });
+      g.querySelectorAll("[data-exp]").forEach((b) => b.onclick = () => { const l = mine().find((x) => x.id === b.dataset.exp); if (l) exportLesson(l); });
+      g.querySelectorAll("[data-cust]").forEach((b) => b.onclick = () => { const l = FS.LESSONS.find((x) => x.id === b.dataset.cust); if (!l) return; const c = clone(l); c.id = "my-" + Date.now().toString(36); c.mine = true; c.title += " (my version)";
+        const last = c.steps[c.steps.length - 1]; if (last.solution && last.solution.problem) { const p = probById(last.solution.problem); if (p) last.solution = Object.assign(clone(p), { fromBank: p.id }); }
+        editLesson(c, true); });
+    };
+    const levelChips = (lv) => `<div class="fun-row fl-lv"><span class="fl">Level</span>${[["all", "All"], ["hs", "High school"], ["uni", "University"]].map(([k, l]) => `<button class="fun-chip ${lv === k ? "on" : ""}" data-lv="${k}">${l}</button>`).join("")}</div>`;
+    const bindLevel = (g, re) => g.querySelectorAll("[data-lv]").forEach((b) => b.onclick = () => { LS.set("fsm.funLevel", b.dataset.lv); re(); });
+
+    L.hubProblems = (g) => {
+      const lv = LS.get("fsm.funLevel", "all"), done = solved(), area = LS.get("fsm.funProbCat", "all");
+      g.className = "fun-learn";
+      const list = probs().filter((p) => (lv === "all" || p.level === lv) && (area === "all" || p.cat === area));
+      const n = probs().filter((p) => done[p.id]).length;
+      g.innerHTML = `${levelChips(lv)}<div class="fun-row fl-lv"><span class="fl">Topic</span>${[["all", "All"]].concat(Object.entries(CATN)).map(([k, l]) => `<button class="fun-chip ${area === k ? "on" : ""}" data-pc="${k}">${l}</button>`).join("")}</div>
+        <div class="fl-progress"><div style="width:${(100 * n / Math.max(1, probs().length)).toFixed(1)}%"></div><span>${n} of ${probs().length} solved</span></div>
+        <div class="fl-plist">${list.map((p) => `<button class="fl-prow" data-p="${p.id}"><span class="fl-ico c-${p.cat}">${ICON[p.cat]}</span><span class="fl-pt"><b>${esc(p.title)}</b><i>${CATN[p.cat]} · ${LEVN[p.level]}${FS.PRESOLVED && FS.PRESOLVED[p.id] ? " · FEM check" : ""}</i></span><span class="fl-ok">${done[p.id] ? "✓" : "›"}</span></button>`).join("")}</div>`;
+      bindLevel(g, () => L.hubProblems(g));
+      g.querySelectorAll("[data-pc]").forEach((b) => b.onclick = () => { LS.set("fsm.funProbCat", b.dataset.pc); L.hubProblems(g); });
+      g.querySelectorAll("[data-p]").forEach((b) => b.onclick = () => openProblem(probById(b.dataset.p)));
+    };
+
+    /* ======================================================= a full-screen page inside the fun root */
+    function page(title, back, extra) {
+      stopAnim(); ctx.stopPlay();
+      root.innerHTML = `<div class="fl-page"><header class="fl-bar"><button class="fun-pill" id="flBack">‹ ${esc(back.label || "Back")}</button><div class="fl-ttl">${esc(title)}</div>${extra || ""}</header><div class="fl-body" id="flBody"></div></div>`;
+      $("flBack").onclick = back.fn; L.open = back.fn; return $("flBody");
+    }
+    L.back = () => { if (!L.open) return false; const f = L.open; L.open = null; f(); return true; };
+
+    /* ======================================================= problem worksheet */
+    // renders a problem (bank or user-written) into host; opts: { embedded, onSolved }
+    function worksheet(host, p, opts) {
+      opts = opts || {};
+      const groups = (FS.PROBLEM_GROUPS || []).concat(p.given.map((r) => r[0])).filter((v, i, a) => a.indexOf(v) === i);
+      const table = groups.filter((gname) => p.given.some((r) => r[0] === gname)).map((gname) => `<tr class="fl-grp"><th colspan="3">${esc(gname)}</th></tr>` +
+        p.given.filter((r) => r[0] === gname).map((r) => `<tr><td>${M(r[1])}</td><td class="fl-sym">${r[2] ? X(r[2]) : ""}</td><td class="fl-val">${X(r[3])}${r[4] ? X("\\ " + r[4]) : ""}</td></tr>`).join("")).join("");
+      const formulas = (p.formulas || []).map((f) => `<div class="fl-formula"><div class="fl-fname">${esc(f.name || "")}</div>${X(f.tex, true)}${(f.vars && f.vars.length) ? `<div class="fl-where">where</div><table class="fl-vars">${f.vars.map((v) => `<tr><td>${X(v[0])}</td><td>${M(v[1])}</td><td>${v[2] ? X(v[2]) : "<span class='fl-dim'>dimensionless</span>"}</td></tr>`).join("")}</table>` : ""}</div>`).join("");
+      const sol = `<h4>Formulas used</h4>${formulas}<h4>Working</h4><ol class="fl-steps">${(p.steps || []).map((s) => `<li>${M(s)}</li>`).join("")}</ol>
+        <div class="fl-result">${X(p.result || "", true)}</div>${p.explain ? `<div class="fl-explain">${M(p.explain)}</div>` : ""}`;
+      const isSolved = p.id && solved()[p.id];
+      host.innerHTML = `<div class="fl-ws">
+        ${opts.embedded ? `<h3 class="fl-wsT">${esc(p.title || "Solution")}</h3>` : ""}<div class="fl-badges"><span>${CATN[p.cat] || ""}</span><span>${LEVN[p.level] || ""}</span>${isSolved ? "<span class='ok'>✓ solved</span>" : ""}</div>
+        ${p.story ? `<div class="fl-story">${M(p.story)}</div>` : ""}
+        ${p.given && p.given.length ? `<h4>Given</h4><table class="fl-given"><tr><th>Quantity</th><th>Symbol</th><th>Value</th></tr>${table}</table>` : ""}
+        ${p.ask ? `<div class="fl-ask"><b>Find:</b> ${M(p.ask)}</div>` : ""}
+        <div class="fl-answer"><input id="flAns" inputmode="decimal" autocomplete="off" placeholder="Your answer"><span class="fl-unit">${esc(p.unit || "")}</span><button class="fun-chip go" id="flCheck">Check</button></div>
+        <div class="fl-fb" id="flFb"></div>
+        <div class="fun-row fl-acts"><button class="fun-chip" id="flHint">Hint</button><button class="fun-chip" id="flShow">Show full solution</button>
+          ${p.scene && ctx.playScene && !opts.embedded ? `<button class="fun-chip" id="flLive">See it live ▶</button>` : ""}
+          ${p.id && FS.PRESOLVED && FS.PRESOLVED[p.id] ? `<button class="fun-chip" id="flFem">FEM check</button>` : ""}
+          ${!opts.embedded && p.id && lessonFor(p.id) ? `<button class="fun-chip" id="flLes">Lesson</button>` : ""}</div>
+        <div class="fl-hints" id="flHints"></div><div class="fl-sol hidden" id="flSol">${sol}</div></div>`;
+      const q = (id) => host.querySelector("#" + id);
+      let hints = 0;
+      const hintList = [].concat((p.formulas || []).map((f) => `Use ${f.name ? `the <b>${esc(f.name)}</b>` : "this formula"}: ${X(f.tex)}`), (p.steps || []).slice(0, -1).map((s) => M(s)));
+      q("flHint").onclick = () => { if (hints >= hintList.length) { ctx.note("No more hints: open the full solution"); return; } q("flHints").insertAdjacentHTML("beforeend", `<div class="fl-hint"><span class="fl-hl">Hint ${hints + 1}</span>${hintList[hints]}</div>`); hints++; };
+      q("flShow").onclick = () => { const s = q("flSol"); s.classList.toggle("hidden"); q("flShow").textContent = s.classList.contains("hidden") ? "Show full solution" : "Hide solution"; if (!s.classList.contains("hidden")) s.scrollIntoView({ behavior: "smooth", block: "start" }); };
+      const check = () => { const v = FS.parseAnswer(q("flAns").value), j = FS.judgeAnswer(v, p.answer, p.tol || 0.02); q("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); q("flFb").innerHTML = M(j.msg) + (j.ok ? ` ${X(p.result || "")}` : "");
+        if (j.ok) { if (p.id) markSolved(p.id); if (opts.onSolved) opts.onSolved(); } };
+      q("flCheck").onclick = check; q("flAns").onkeydown = (e) => { if (e.key === "Enter") check(); };
+      if (q("flLive")) q("flLive").onclick = () => ctx.playScene(p.cat, p.scene, () => openProblem(p));
+      if (q("flFem")) q("flFem").onclick = () => openFem(p, opts.back);
+      if (q("flLes")) q("flLes").onclick = () => playLesson(lessonFor(p.id), 0);
+    }
+    function openProblem(p) { if (!p) return; const b = page(p.title, { label: "Problems", fn: ctx.openHub }); worksheet(b, p); }
+    L.openProblem = openProblem; L.worksheet = worksheet;
+
+    /* ======================================================= pre-solved FEM check (viewer) */
+    function openFem(p, back) {
+      const b = page("FEM check: " + p.title, back || { label: "Problem", fn: () => openProblem(p) });
+      b.innerHTML = `<div class="fl-ws"><div class="fl-fem-wrap"><canvas id="flFemCv"></canvas></div><div id="flFemInfo" class="fl-dim">Loading the pre-solved finite-element result…</div></div>`;
+      const show = (R) => FS.drawPresolved ? FS.drawPresolved($("flFemCv"), $("flFemInfo"), R, p) : null;
+      const cached = FS.PRESOLVED_DATA && FS.PRESOLVED_DATA[p.id]; if (cached) { show(cached); return; }
+      fetch("presolved/" + FS.PRESOLVED[p.id].file + ".json").then((r) => r.json()).then((R) => { (FS.PRESOLVED_DATA = FS.PRESOLVED_DATA || {})[p.id] = R; show(R); })
+        .catch(() => { $("flFemInfo").textContent = "This FEM result could not be loaded."; });
+    }
+
+    /* draws a pre-solved result: smooth colour field (software rasterised), probes, legend; tap to read a value */
+    FS.drawPresolved = (cv, info, R, p) => {
+      const sy = R.stretchY || 1, V = R.V, T = R.T, F = R.F, n = R.nv;
+      let lo = Infinity, hi = -Infinity; for (const v of F) if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      const signed = lo < 0 && hi > 0, mapName = signed ? "fireice" : (p.cat === "mag" ? "aurora" : p.cat === "gas" ? "lava" : "steel");
+      if (signed) { const m = Math.max(-lo, hi); lo = -m; hi = m; }
+      const tf = R.log && lo > 0 ? (v) => Math.log(v) : (v) => v, tlo = tf(Math.max(lo, R.log ? hi * 1e-3 : lo)), thi = tf(hi);
+      const c = (FS.VIBRANT_MAPS && FS.VIBRANT_MAPS[mapName]) || [[0, 0, 80], [0, 200, 255], [255, 255, 0], [255, 0, 0]];
+      const col = (v) => { let t = (tf(Math.max(v, R.log ? hi * 1e-3 : -Infinity)) - tlo) / ((thi - tlo) || 1); t = Math.max(0, Math.min(1, t)) * (c.length - 1); const k = Math.min(c.length - 2, Math.floor(t)), f = t - k; return [0, 1, 2].map((j) => c[k][j] + f * (c[k + 1][j] - c[k][j])); };
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < n; i++) { x0 = Math.min(x0, V[2 * i]); x1 = Math.max(x1, V[2 * i]); y0 = Math.min(y0, V[2 * i + 1] * sy); y1 = Math.max(y1, V[2 * i + 1] * sy); }
+      if (R.view) [x0, y0, x1, y1] = [R.view[0], R.view[1] * sy, R.view[2], R.view[3] * sy];
+      const draw = () => {
+        const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(50, r.width), Hh = Math.max(50, r.height), pw = Math.round(W * dpr), ph = Math.round(Hh * dpr);
+        cv.width = pw; cv.height = ph; const g = cv.getContext("2d"), pad = 18 * dpr, top = 34 * dpr, bot = 46 * dpr;
+        const s = Math.min((pw - 2 * pad) / (x1 - x0 || 1), (ph - top - bot) / (y1 - y0 || 1)), ox = (pw - s * (x1 - x0)) / 2, oy = top + (ph - top - bot - s * (y1 - y0)) / 2;
+        const X = (x) => ox + (x - x0) * s, Y = (y) => oy + (y1 - y * sy) * s;
+        g.fillStyle = "#04060c"; g.fillRect(0, 0, pw, ph);
+        const img = g.getImageData(0, 0, pw, ph), d = img.data, cols = new Array(n); for (let i = 0; i < n; i++) cols[i] = col(F[i]);
+        for (let t = 0; t < T.length; t += 3) {
+          const a = T[t], b = T[t + 1], cc = T[t + 2], ax = X(V[2 * a]), ay = Y(V[2 * a + 1]), bx = X(V[2 * b]), by = Y(V[2 * b + 1]), cx = X(V[2 * cc]), cy = Y(V[2 * cc + 1]);
+          const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(det) < 1e-9) continue;
+          const ia = Math.max(0, Math.floor(Math.min(ax, bx, cx))), ib = Math.min(pw - 1, Math.ceil(Math.max(ax, bx, cx))), ja = Math.max(0, Math.floor(Math.min(ay, by, cy))), jb = Math.min(ph - 1, Math.ceil(Math.max(ay, by, cy)));
+          const A = cols[a], B = cols[b], Cc = cols[cc];
+          for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) {
+            const px = i + 0.5, py = j + 0.5, l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / det, l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / det, l3 = 1 - l1 - l2;
+            if (l1 < -1e-4 || l2 < -1e-4 || l3 < -1e-4) continue; const o = 4 * (j * pw + i);
+            d[o] = l1 * A[0] + l2 * B[0] + l3 * Cc[0]; d[o + 1] = l1 * A[1] + l2 * B[1] + l3 * Cc[1]; d[o + 2] = l1 * A[2] + l2 * B[2] + l3 * Cc[2]; d[o + 3] = 255;
+          }
+        }
+        g.putImageData(img, 0, 0);
+        g.font = `600 ${12 * dpr}px system-ui`; g.textBaseline = "middle";
+        for (const pr of R.probes || []) { const px = X(pr.x), py = Y(pr.y); g.strokeStyle = "#fff"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(px, py, 6 * dpr, 0, 7); g.stroke(); g.fillStyle = "#000"; g.beginPath(); g.arc(px, py, 2.5 * dpr, 0, 7); g.fill();
+          g.fillStyle = "rgba(4,6,12,.75)"; const tw = g.measureText(pr.label).width; const lx = Math.min(pw - tw - 12 * dpr, px + 10 * dpr); g.fillRect(lx - 4 * dpr, py - 20 * dpr, tw + 8 * dpr, 16 * dpr); g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(pr.label, lx, py - 12 * dpr); }
+        // legend
+        const lw = Math.min(pw * 0.6, 260 * dpr), lx = (pw - lw) / 2, ly = ph - 30 * dpr;
+        for (let i = 0; i < lw; i++) { const v = R.log && lo > 0 ? Math.exp(tlo + (thi - tlo) * i / lw) : lo + (hi - lo) * i / lw, cc = col(v); g.fillStyle = `rgb(${cc[0] | 0},${cc[1] | 0},${cc[2] | 0})`; g.fillRect(lx + i, ly, 1, 10 * dpr); }
+        const fm = (v) => Math.abs(v) >= 1000 || (Math.abs(v) < 0.01 && v !== 0) ? v.toExponential(2) : +v.toPrecision(3);
+        g.fillStyle = "#fff"; g.textAlign = "right"; g.fillText(String(fm(R.log && lo > 0 ? Math.exp(tlo) : lo)), lx - 6 * dpr, ly + 5 * dpr); g.textAlign = "left"; g.fillText(String(fm(hi)), lx + lw + 6 * dpr, ly + 5 * dpr);
+        g.textAlign = "center"; g.fillText(`${R.field}${R.unit ? " [" + R.unit + "]" : ""}${R.log ? " · log scale" : ""}`, pw / 2, ly + 22 * dpr);
+        g.textAlign = "left"; g.fillStyle = "rgba(255,255,255,.75)"; g.fillText(`${R.title} · ${R.nt} elements · dimensions in ${R.units}${sy !== 1 ? ` · thickness drawn ${sy}×` : ""}`, 10 * dpr, 16 * dpr);
+        if (cv._tap) { const [tx, ty, v] = cv._tap; g.fillStyle = "#fff"; g.beginPath(); g.arc(tx * dpr, ty * dpr, 4 * dpr, 0, 7); g.fill(); const lab = `${fm(v)} ${R.unit}`, w = g.measureText(lab).width; g.fillStyle = "rgba(0,0,0,.8)"; g.fillRect(tx * dpr + 8 * dpr, ty * dpr - 10 * dpr, w + 10 * dpr, 20 * dpr); g.fillStyle = "#ffd27f"; g.fillText(lab, tx * dpr + 13 * dpr, ty * dpr); }
+        cv._map = { X, Y, s, ox, oy, dpr };
+      };
+      draw();
+      // tap to read the value (linear interpolation in the triangle under the finger)
+      cv.onpointerdown = (ev) => { const r = cv.getBoundingClientRect(), m = cv._map, px = (ev.clientX - r.left) * m.dpr, py = (ev.clientY - r.top) * m.dpr;
+        for (let t = 0; t < T.length; t += 3) { const a = T[t], b = T[t + 1], c3 = T[t + 2], ax = m.X(V[2 * a]), ay = m.Y(V[2 * a + 1]), bx = m.X(V[2 * b]), by = m.Y(V[2 * b + 1]), cx = m.X(V[2 * c3]), cy = m.Y(V[2 * c3 + 1]);
+          const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(det) < 1e-9) continue; const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / det, l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / det, l3 = 1 - l1 - l2;
+          if (l1 >= -1e-3 && l2 >= -1e-3 && l3 >= -1e-3) { cv._tap = [px / m.dpr, py / m.dpr, l1 * F[a] + l2 * F[b] + l3 * F[c3]]; draw(); return; } } };
+      if (info) info.innerHTML = `<table class="fl-given fl-fem"><tr><th>Quantity</th><th>FEM</th><th>Hand calculation</th><th>Difference</th></tr>${R.compare.map((q) => `<tr><td>${esc(q.label)}</td><td class="fl-val">${q.fem} ${esc(q.unit)}</td><td class="fl-val">${q.hand} ${esc(q.unit)}</td><td class="fl-val ${Math.abs(q.err) <= 1 ? "ok" : ""}">${q.err > 0 ? "+" : ""}${q.err} %</td></tr>${q.note ? `<tr class="fl-note"><td colspan="4">${esc(q.note)}</td></tr>` : ""}`).join("")}</table>
+        <p class="fl-dim">Tap the picture to read the value anywhere.</p><h4>The model</h4><p>${esc(R.model)}</p>
+        <p class="fl-dim">Solved in advance with this app's own finite-element solvers (the same ones as Engineering studies), so you can check the hand calculation against a full 2D simulation.</p>`;
+      if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (!document.body.contains(cv)) { ro.disconnect(); return; } draw(); }); ro.observe(cv); }
+    };
+
+    /* ======================================================= lesson player */
+    function playLesson(lesson, i, fromEditor) {
+      if (!lesson) return;
+      const back = fromEditor ? { label: "Editor", fn: fromEditor } : { label: "Lessons", fn: ctx.openHub };
+      const n = lesson.steps.length; i = Math.max(0, Math.min(n - 1, i));
+      const s = lesson.steps[i];
+      const dots = `<div class="fl-dots">${lesson.steps.map((x, k) => `<button data-k="${k}" class="${k === i ? "on" : k < i ? "done" : ""}" aria-label="Step ${k + 1}"></button>`).join("")}</div>`;
+      const b = page(lesson.title, back, dots);
+      root.querySelectorAll(".fl-dots button").forEach((d) => d.onclick = () => playLesson(lesson, +d.dataset.k, fromEditor));
+      const nav = `<div class="fl-nav"><button class="fun-chip" id="flPrev" ${i ? "" : "disabled"}>‹ Back</button><span>${i + 1} / ${n}</span>${i < n - 1 ? `<button class="fun-chip go" id="flNext">Next ›</button>` : `<button class="fun-chip go" id="flDone">Finish</button>`}</div>`;
+      if (s.solution) {
+        const p = s.solution.problem ? probById(s.solution.problem) : s.solution;
+        b.innerHTML = `<div class="fl-lesson sol"><div class="fl-card2"><div class="fl-stepT">${esc(s.title || "Solution")}</div><div id="flWs"></div></div>${nav}</div>`;
+        if (p) worksheet($("flWs"), Object.assign({ cat: lesson.cat, level: lesson.level }, p), { embedded: true, back: { label: "Lesson", fn: () => playLesson(lesson, i, fromEditor) } }); else $("flWs").textContent = "The linked problem is missing.";
+      } else {
+        const A = s.anim && FS.LESSON_ANIMS[s.anim.type], P = A ? Object.assign(FS.animDefaults(s.anim.type), s.anim.params || {}) : null;
+        const sp = A && s.anim.slider ? A.params.find((x) => x.k === s.anim.slider) : null;
+        const sl = sp ? Object.assign({}, sp, s.anim.range || {}) : null;
+        b.innerHTML = `<div class="fl-lesson ${A ? "" : "noanim"}">${A ? `<div class="fl-stage"><canvas id="flCv"></canvas></div>` : ""}
+          <div class="fl-card2"><div class="fl-stepT">${esc(s.title || "")}</div><div class="fl-text">${M(s.text || "")}</div>
+          ${sl ? `<div class="fl-slider"><label>${esc(sl.label)}</label><input type="range" id="flSl" min="${sl.min}" max="${sl.max}" step="${sl.step}" value="${P[sl.k]}"><output id="flSv"></output></div>` : ""}
+          ${A ? `<div class="fl-readout" id="flRo"></div>` : ""}
+          ${s.formula && s.formula.tex ? `<div class="fl-formula">${X(s.formula.tex, true)}${(s.formula.vars || []).length ? `<div class="fl-where">where</div><table class="fl-vars">${s.formula.vars.map((v) => `<tr><td>${X(v[0])}</td><td>${M(v[1])}</td><td>${v[2] ? X(v[2]) : "<span class='fl-dim'>dimensionless</span>"}</td></tr>`).join("")}</table>` : ""}</div>` : ""}
+          ${s.table && s.table.length ? `<table class="fl-given">${s.table.map((r) => `<tr><td>${M(r[0])}</td><td class="fl-sym">${r[1] ? X(r[1]) : ""}</td><td class="fl-val">${X(r[2] || "")}${r[3] ? X("\\ " + r[3]) : ""}</td></tr>`).join("")}</table>` : ""}
+          ${s.check && s.check.q ? `<div class="fl-check"><div class="fl-cq"><b>Quick check.</b> ${M(s.check.q)}</div><div class="fl-answer"><input id="flAns" inputmode="decimal" autocomplete="off" placeholder="Answer">${s.check.unit ? `<span class="fl-unit">${esc(s.check.unit)}</span>` : ""}<button class="fun-chip go" id="flCheck">Check</button></div><div class="fl-fb" id="flFb"></div></div>` : ""}
+          </div>${nav}</div>`;
+        if (A) {
+          const cv = $("flCv"), g = cv.getContext("2d");
+          const ro = () => { $("flRo").innerHTML = X(A.readout(P), true); if (sl) $("flSv").textContent = `${+(+P[sl.k]).toFixed(4)} ${sl.unit || ""}`; };
+          ro();
+          if (sl) $("flSl").oninput = (e) => { P[sl.k] = +e.target.value; ro(); };
+          const t0 = performance.now();
+          const frame = (now) => { const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(10, r.width), Hh = Math.max(10, r.height);
+            if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
+            g.setTransform(dpr, 0, 0, dpr, 0, 0); try { A.draw(g, W, Hh, (now - t0) / 1000, P); } catch (e) { /* keep the lesson usable */ }
+            if (root.contains(cv)) L.raf = requestAnimationFrame(frame); };
+          L.raf = requestAnimationFrame(frame);
+        }
+        if (s.check && s.check.q) { const chk = () => { const j = FS.judgeAnswer(FS.parseAnswer($("flAns").value), s.check.answer, s.check.tol || 0.02); $("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); $("flFb").innerHTML = M(j.msg); };
+          $("flCheck").onclick = chk; $("flAns").onkeydown = (e) => { if (e.key === "Enter") chk(); }; }
+      }
+      if ($("flPrev")) $("flPrev").onclick = () => playLesson(lesson, i - 1, fromEditor);
+      if ($("flNext")) $("flNext").onclick = () => playLesson(lesson, i + 1, fromEditor);
+      if ($("flDone")) $("flDone").onclick = back.fn;
+    }
+    L.playLesson = playLesson;
+
+    /* ======================================================= sharing lessons as files */
+    async function exportLesson(l) {
+      const name = (l.title || "lesson").replace(/[^\w\- ]+/g, "").trim().replace(/ +/g, "_").slice(0, 40) + ".fslesson.json", text = JSON.stringify(Object.assign({ format: "fluidsim2d-lesson", version: 1 }, l), null, 1);
+      const P = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins;
+      try {
+        if (P && P.Filesystem && P.Share) { const w = await P.Filesystem.writeFile({ path: name, data: text, directory: "CACHE", encoding: "utf8" }); await P.Share.share({ title: l.title, files: [w.uri], dialogTitle: "Share the lesson" }); return; }
+        const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); ctx.note("Lesson saved as " + name);
+      } catch (e) { ctx.note("Could not share the lesson"); }
+    }
+    FS.validLesson = (o) => o && typeof o === "object" && typeof o.title === "string" && Array.isArray(o.steps) && o.steps.length > 0 && o.steps.every((s) => s && typeof s === "object");
+    function importLesson() {
+      const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json,text/plain";
+      inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; f.text().then((t) => { let o; try { o = JSON.parse(t); } catch (e) { ctx.note("That file is not a lesson"); return; }
+        if (!FS.validLesson(o)) { ctx.note("That file is not a lesson"); return; }
+        delete o.format; delete o.version; o.id = "my-" + Date.now().toString(36); o.mine = true; if (!CATN[o.cat]) o.cat = "struct"; if (!LEVN[o.level]) o.level = "hs";
+        if (!o.steps[o.steps.length - 1].solution) o.steps.push({ title: "Solution", solution: FS.newLesson().steps[1].solution });
+        const a = mine(); a.push(o); saveMine(a); ctx.note("Imported: " + o.title); ctx.openHub(); }); };
+      inp.click();
+    }
+    FS.importLessonText = (t) => { const o = JSON.parse(t); if (!FS.validLesson(o)) throw new Error("not a lesson"); return o; };
+
+    /* ======================================================= lesson editor */
+    const SNIP = [["a/b", T("\\frac{a}{b}")], ["√", "\\sqrt{x}"], ["x²", "^{2}"], ["x₁", "_{1}"], ["×", "\\times"], ["·", "\\cdot"], ["±", "\\pm"], ["≈", "\\approx"], ["→", "\\Rightarrow"], ["°", "^\\circ"],
+      ["π", "\\pi"], ["Δ", "\\Delta"], ["σ", "\\sigma"], ["τ", "\\tau"], ["ρ", "\\rho"], ["μ", "\\mu"], ["θ", "\\theta"], ["ω", "\\omega"], ["γ", "\\gamma"], ["ν", "\\nu"], ["ε", "\\varepsilon"], ["Σ", "\\sum"], ["∫", "\\int"],
+      ["unit", "\\ \\mathrm{m/s}"], ["text", "\\text{ }"], ["( )", "\\left( \\right)"], ["10ⁿ", "\\times10^{3}"]];
+    function T(s) { return s; }
+    // a text or LaTeX field with a snippet bar (shown while focused) and a live preview
+    function mathField(label, value, opt) {
+      opt = opt || {}; const id = "mf" + Math.random().toString(36).slice(2, 8);
+      return { id, html: `<div class="fe-field mf ${opt.tex ? "tex" : ""}" data-mf="${id}"><label>${esc(label)}${opt.help ? `<span class="fe-help">${esc(opt.help)}</span>` : ""}</label>
+        <div class="fe-snips">${opt.tex ? "" : `<button type="button" data-wrap="$">$ math $</button><button type="button" data-wrap="$$">$$ display $$</button><button type="button" data-wrap="**">bold</button>`}${SNIP.map(([l, s], k) => `<button type="button" data-sn="${k}">${esc(l)}</button>`).join("")}</div>
+        ${opt.rows > 1 ? `<textarea id="${id}" rows="${opt.rows}" placeholder="${esc(opt.ph || "")}">${esc(value || "")}</textarea>` : `<input id="${id}" value="${esc(value || "")}" placeholder="${esc(opt.ph || "")}" autocomplete="off" autocapitalize="off" spellcheck="false">`}
+        <div class="fe-prev" id="${id}_p"></div></div>`, opt };
+    }
+    function bindMath(host, f, onchange) {
+      const inp = host.querySelector("#" + f.id), prev = host.querySelector("#" + f.id + "_p"), box = host.querySelector(`[data-mf="${f.id}"]`);
+      const upd = () => { const v = inp.value; if (f.opt.tex) { const err = v.trim() ? FS.texError(v) : null; prev.innerHTML = err ? `<span class="fe-err">⚠ ${esc(err)}</span>` : (v.trim() ? X(v, !!f.opt.display) : ""); }
+        else { const n = (v.replace(/\$\$/g, "").match(/\$/g) || []).length; prev.innerHTML = v.trim() ? (n % 2 ? `<span class="fe-err">⚠ A $ is missing: math goes between two $ signs</span>` : M(v)) : ""; } onchange(v); };
+      inp.oninput = upd;
+      const insert = (pre, post) => { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a, v = inp.value, sel = v.slice(a, b); inp.value = v.slice(0, a) + pre + sel + post + v.slice(b); const c = a + pre.length + sel.length; inp.focus(); inp.setSelectionRange(c, c); upd(); };
+      box.querySelectorAll("[data-sn]").forEach((bt) => { bt.onmousedown = (e) => e.preventDefault(); bt.onclick = () => { let s = SNIP[+bt.dataset.sn][1]; if (!f.opt.tex) { const before = inp.value.slice(0, inp.selectionStart ?? 0).replace(/\$\$/g, ""); if ((before.match(/\$/g) || []).length % 2 === 0) s = "$" + s + "$"; } insert(s, ""); }; });
+      box.querySelectorAll("[data-wrap]").forEach((bt) => { bt.onmousedown = (e) => e.preventDefault(); bt.onclick = () => insert(bt.dataset.wrap, bt.dataset.wrap); });
+      upd();
+    }
+    const txt = (label, value, ph, attrs) => `<div class="fe-field"><label>${esc(label)}</label><input ${attrs || ""} value="${esc(value == null ? "" : value)}" placeholder="${esc(ph || "")}"></div>`;
+
+    function editLesson(lesson, isNew) {
+      let dirty = isNew;
+      const save = () => { const a = mine(), k = a.findIndex((x) => x.id === lesson.id); lesson.mine = true; if (k >= 0) a[k] = lesson; else a.push(lesson); saveMine(a); dirty = false; ctx.note("Lesson saved"); };
+      const leave = () => { if (dirty && !confirm("Leave without saving your changes?")) return; ctx.openHub(); };
+      const render = () => {
+        const b = page(isNew ? "New lesson" : "Edit lesson", { label: "Lessons", fn: leave }, `<button class="fun-pill" id="fePrev">Preview ▶</button><button class="fun-pill go" id="feSave">Save</button>`);
+        const steps = lesson.steps, last = steps.length - 1;
+        b.innerHTML = `<div class="fe">
+          <section class="fe-sec"><h4>1 · About the lesson</h4>${txt("Title", lesson.title, "e.g. Why pipes burst", 'id="feTitle"')}
+            <div class="fe-field"><label>Topic</label><div class="fun-row l">${Object.entries(CATN).map(([k, l]) => `<button class="fun-chip ${lesson.cat === k ? "on" : ""}" data-cat="${k}">${l}</button>`).join("")}</div></div>
+            <div class="fe-field"><label>Level</label><div class="fun-row l">${Object.entries(LEVN).map(([k, l]) => `<button class="fun-chip ${lesson.level === k ? "on" : ""}" data-lev="${k}">${l}</button>`).join("")}</div></div>
+            ${txt("One-line summary", lesson.summary, "Shown on the lesson card", 'id="feSum"')}</section>
+          <section class="fe-sec"><h4>2 · Steps <span class="fe-help">tap a step to edit it</span></h4><div class="fe-steps">
+            ${steps.map((s, k) => `<div class="fe-step ${s.solution ? "sol" : ""}" data-k="${k}"><span class="fe-n">${k + 1}</span><span class="fe-st"><b>${esc(s.title || (s.solution ? "Solution" : "Untitled step"))}</b><i>${s.solution ? (s.solution.problem ? "Worked problem from the bank: " + esc((probById(s.solution.problem) || {}).title || s.solution.problem) : "Your worked solution") : esc((s.anim && FS.LESSON_ANIMS[s.anim.type] || { name: "No animation" }).name) + (s.check && s.check.q ? " · quick check" : "") + (s.formula && s.formula.tex ? " · formula" : "")}</i></span>
+              ${s.solution ? "" : `<span class="fe-sb"><button data-up="${k}" ${k ? "" : "disabled"} aria-label="Move up">▲</button><button data-dn="${k}" ${k < last - 1 ? "" : "disabled"} aria-label="Move down">▼</button><button data-cp="${k}" aria-label="Duplicate">⧉</button><button data-rm="${k}" aria-label="Delete">✕</button></span>`}</div>`).join("")}
+            </div><button class="fun-chip fe-add" id="feAdd">+ Add a step</button></section>
+          <section class="fe-sec fe-tipbox"><b>Writing math:</b> put LaTeX between dollar signs, e.g. <code>$\\sigma = F/A$</code> → ${X("\\sigma = F/A")}. Use <code>$$ … $$</code> for a formula on its own line. The buttons above each box insert symbols for you, and the preview shows exactly what students will see.</section></div>`;
+        $("feTitle").oninput = (e) => { lesson.title = e.target.value; dirty = true; };
+        $("feSum").oninput = (e) => { lesson.summary = e.target.value; dirty = true; };
+        b.querySelectorAll("[data-cat]").forEach((x) => x.onclick = () => { lesson.cat = x.dataset.cat; dirty = true; render(); });
+        b.querySelectorAll("[data-lev]").forEach((x) => x.onclick = () => { lesson.level = x.dataset.lev; dirty = true; render(); });
+        b.querySelectorAll(".fe-step").forEach((x) => x.onclick = (ev) => { if (ev.target.closest("button")) return; const k = +x.dataset.k; if (steps[k].solution) editSolution(k); else editStep(k); });
+        b.querySelectorAll("[data-up]").forEach((x) => x.onclick = () => { const k = +x.dataset.up; [steps[k - 1], steps[k]] = [steps[k], steps[k - 1]]; dirty = true; render(); });
+        b.querySelectorAll("[data-dn]").forEach((x) => x.onclick = () => { const k = +x.dataset.dn; [steps[k + 1], steps[k]] = [steps[k], steps[k + 1]]; dirty = true; render(); });
+        b.querySelectorAll("[data-cp]").forEach((x) => x.onclick = () => { const k = +x.dataset.cp; steps.splice(k + 1, 0, clone(steps[k])); dirty = true; render(); });
+        b.querySelectorAll("[data-rm]").forEach((x) => x.onclick = () => { if (steps.length <= 2) { ctx.note("A lesson needs at least one step before the solution"); return; } if (!confirm("Delete this step?")) return; steps.splice(+x.dataset.rm, 1); dirty = true; render(); });
+        $("feAdd").onclick = () => { const prev = steps[last - 1], type = prev && prev.anim ? prev.anim.type : Object.keys(FS.LESSON_ANIMS).find((k) => FS.LESSON_ANIMS[k].cat === lesson.cat);
+          steps.splice(last, 0, { title: "New step", text: "", anim: { type, params: FS.animDefaults(type), slider: FS.LESSON_ANIMS[type].params[0].k } }); dirty = true; editStep(last); };
+        $("feSave").onclick = save;
+        $("fePrev").onclick = () => playLesson(clone(lesson), 0, render);
+      };
+      // ---------- one step
+      function editStep(k) {
+        const s = lesson.steps[k]; s.anim = s.anim || { type: "none", params: {}, slider: null };
+        const b = page(`Step ${k + 1}`, { label: "All steps", fn: render }, `<button class="fun-pill" id="fePrev">Preview ▶</button>`);
+        const fText = mathField("Explanation", s.text, { rows: 5, ph: "What should students notice? Inline math: $F = m a$" });
+        const fTex = mathField("Formula (LaTeX)", s.formula && s.formula.tex, { tex: true, display: true, ph: "e.g. \\sigma_h = \\frac{p r}{t}" });
+        const fQ = mathField("Question", s.check && s.check.q, { rows: 2, ph: "e.g. Find $\\sigma_h$ in MPa when $p = 4$ MPa." });
+        const A = FS.LESSON_ANIMS[s.anim.type];
+        b.innerHTML = `<div class="fe">
+          <section class="fe-sec">${txt("Step title", s.title, "", 'id="feST"')}${fText.html}</section>
+          <section class="fe-sec"><h4>Animation</h4><div class="fe-anims" id="feAnims">${[["none", { name: "No animation", cat: "" }]].concat(Object.entries(FS.LESSON_ANIMS)).map(([key, a]) => `<button class="fe-anim ${s.anim.type === key ? "on" : ""}" data-an="${key}">${key === "none" ? `<div class="fe-thumb none">—</div>` : `<canvas class="fe-thumb" data-th="${key}" width="160" height="100"></canvas>`}<span>${esc(a.name)}</span></button>`).join("")}</div>
+            ${A ? `<div class="fe-live"><canvas id="feCv"></canvas><div class="fl-readout" id="feRo"></div></div>
+              <div class="fe-params"><label class="fe-sub">Starting values</label>${A.params.map((p) => `<div class="fl-slider"><label>${esc(p.label)}</label><input type="range" data-pk="${p.k}" min="${p.min}" max="${p.max}" step="${p.step}" value="${s.anim.params[p.k] ?? p.def}"><output id="fePv_${p.k}"></output></div>`).join("")}</div>
+              <div class="fe-field"><label>Slider for students</label><div class="fun-row l">${[["", "None"]].concat(A.params.map((p) => [p.k, p.label])).map(([kk, l]) => `<button class="fun-chip ${String(s.anim.slider || "") === kk ? "on" : ""}" data-sl="${kk}">${esc(l)}</button>`).join("")}</div></div>` : ""}</section>
+          <section class="fe-sec"><h4>Formula <span class="fe-help">optional</span></h4>${fTex.html}<label class="fe-sub">Variables: what each symbol means</label><div id="feVars"></div><button class="fun-chip fe-add" id="feVarAdd">+ Add a variable</button></section>
+          <section class="fe-sec"><h4>Data table <span class="fe-help">optional: material properties, constants…</span></h4><div id="feTab"></div><button class="fun-chip fe-add" id="feTabAdd">+ Add a row</button></section>
+          <section class="fe-sec"><h4>Quick check <span class="fe-help">optional</span></h4>${fQ.html}<div class="fe-grid3">${txt("Answer", s.check && s.check.answer, "number", 'id="feCA" inputmode="decimal"')}${txt("Unit", s.check && s.check.unit, "e.g. MPa", 'id="feCU"')}${txt("Tolerance %", s.check ? +((s.check.tol || 0.02) * 100).toFixed(2) : 2, "", 'id="feCT" inputmode="decimal"')}</div></section></div>`;
+        $("feST").oninput = (e) => { s.title = e.target.value; dirty = true; };
+        bindMath(b, fText, (v) => { s.text = v; dirty = true; });
+        bindMath(b, fTex, (v) => { s.formula = s.formula || { tex: "", vars: [] }; s.formula.tex = v; dirty = true; });
+        bindMath(b, fQ, (v) => { s.check = s.check || { q: "", answer: 0, unit: "", tol: 0.02 }; s.check.q = v; dirty = true; });
+        const num = (id, f) => { $(id).oninput = (e) => { s.check = s.check || { q: "", answer: 0, unit: "", tol: 0.02 }; f(e.target.value); dirty = true; }; };
+        num("feCA", (v) => { s.check.answer = FS.parseAnswer(v); }); num("feCU", (v) => { s.check.unit = v; }); num("feCT", (v) => { s.check.tol = Math.max(0.001, (FS.parseAnswer(v) || 2) / 100); });
+        // animation picker with thumbnails
+        b.querySelectorAll("[data-th]").forEach((c) => { const a = FS.LESSON_ANIMS[c.dataset.th], g = c.getContext("2d"); try { a.draw(g, 160, 100, 1.2, FS.animDefaults(c.dataset.th)); } catch (e) { /* thumbnail only */ } });
+        b.querySelectorAll("[data-an]").forEach((x) => x.onclick = () => { const t = x.dataset.an; if (t === s.anim.type) return; s.anim = t === "none" ? { type: "none", params: {}, slider: null } : { type: t, params: FS.animDefaults(t), slider: FS.LESSON_ANIMS[t].params[0].k }; dirty = true; editStep(k); });
+        if (A) {
+          const P = s.anim.params, cv = $("feCv"), g = cv.getContext("2d"), t0 = performance.now();
+          const ro = () => { $("feRo").innerHTML = X(A.readout(Object.assign(FS.animDefaults(s.anim.type), P)), true); A.params.forEach((p) => { const o = $("fePv_" + p.k); if (o) o.textContent = `${+(+(P[p.k] ?? p.def)).toFixed(4)} ${p.unit || ""}`; }); };
+          b.querySelectorAll("[data-pk]").forEach((r) => r.oninput = () => { P[r.dataset.pk] = +r.value; dirty = true; ro(); });
+          b.querySelectorAll("[data-sl]").forEach((x) => x.onclick = () => { s.anim.slider = x.dataset.sl || null; dirty = true; b.querySelectorAll("[data-sl]").forEach((y) => y.classList.toggle("on", y === x)); });
+          ro();
+          const frame = (now) => { const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(10, r.width), Hh = Math.max(10, r.height);
+            if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); } g.setTransform(dpr, 0, 0, dpr, 0, 0);
+            try { A.draw(g, W, Hh, (now - t0) / 1000, Object.assign(FS.animDefaults(s.anim.type), P)); } catch (e) { /* ignore */ } if (root.contains(cv)) L.raf = requestAnimationFrame(frame); };
+          L.raf = requestAnimationFrame(frame);
+        }
+        // variables and data rows
+        rowsEditor($("feVars"), () => (s.formula = s.formula || { tex: "", vars: [] }).vars, [["Symbol (LaTeX)", true, "\\sigma_h"], ["Meaning", false, "hoop stress"], ["Unit (LaTeX)", true, "\\mathrm{MPa}"]], () => { dirty = true; });
+        $("feVarAdd").onclick = () => { (s.formula = s.formula || { tex: "", vars: [] }).vars.push(["", "", ""]); dirty = true; editStepKeep(); };
+        rowsEditor($("feTab"), () => (s.table = s.table || []), [["Quantity", false, "Young's modulus"], ["Symbol", true, "E"], ["Value (LaTeX)", true, "200"], ["Unit", true, "\\mathrm{GPa}"]], () => { dirty = true; });
+        $("feTabAdd").onclick = () => { (s.table = s.table || []).push(["", "", "", ""]); dirty = true; editStepKeep(); };
+        function editStepKeep() { const y = $("flBody").scrollTop; editStep(k); $("flBody").scrollTop = y; }
+        $("fePrev").onclick = () => playLesson(clone(lesson), k, () => editStep(k));
+      }
+      // rows of small LaTeX/text inputs with previews; cols: [label, isTex, placeholder]
+      function rowsEditor(host, get, cols, changed) {
+        const rows = get();
+        host.innerHTML = rows.map((r, i) => `<div class="fe-row">${cols.map(([l, tex, ph], j) => `<div class="fe-cell"><input data-r="${i}" data-c="${j}" value="${esc(r[j] || "")}" placeholder="${esc(ph)}" aria-label="${esc(l)}" autocapitalize="off" spellcheck="false"><div class="fe-cp" id="${host.id}_${i}_${j}"></div></div>`).join("")}<button class="fe-x" data-x="${i}" aria-label="Remove row">✕</button></div>`).join("") || `<div class="fl-dim">None yet.</div>`;
+        const pv = (i, j) => { const v = rows[i][j] || "", o = $(`${host.id}_${i}_${j}`); if (!o) return; if (!v.trim()) { o.innerHTML = ""; return; } if (cols[j][1]) { const e = FS.texError(v); o.innerHTML = e ? `<span class="fe-err">⚠</span>` : X(v); } else o.innerHTML = M(v); };
+        rows.forEach((r, i) => cols.forEach((c, j) => pv(i, j)));
+        host.querySelectorAll("input").forEach((x) => x.oninput = () => { rows[+x.dataset.r][+x.dataset.c] = x.value; pv(+x.dataset.r, +x.dataset.c); changed(); });
+        host.querySelectorAll("[data-x]").forEach((x) => x.onclick = () => { rows.splice(+x.dataset.x, 1); changed(); rowsEditor(host, get, cols, changed); });
+      }
+      // ---------- the final solution step
+      function editSolution(k) {
+        const s = lesson.steps[k];
+        const b = page("Solution step", { label: "All steps", fn: render }, `<button class="fun-pill" id="fePrev">Preview ▶</button>`);
+        const useBank = !!s.solution.problem;
+        if (useBank) {
+          const lv = lesson.level;
+          b.innerHTML = `<div class="fe"><section class="fe-sec"><h4>How should the lesson end?</h4><div class="fun-row l"><button class="fun-chip on">A problem from the bank</button><button class="fun-chip" id="feOwn">Write my own problem</button></div></section>
+            <section class="fe-sec">${txt("Step title", s.title, "Solution", 'id="feST"')}<label class="fe-sub">Choose a problem</label><div class="fl-plist">${probs().filter((p) => p.cat === lesson.cat).sort((a, c) => (a.level === lv ? 0 : 1) - (c.level === lv ? 0 : 1)).map((p) => `<button class="fl-prow ${s.solution.problem === p.id ? "on" : ""}" data-pp="${p.id}"><span class="fl-ico c-${p.cat}">${ICON[p.cat]}</span><span class="fl-pt"><b>${esc(p.title)}</b><i>${LEVN[p.level]}</i></span><span class="fl-ok">${s.solution.problem === p.id ? "✓" : ""}</span></button>`).join("")}</div></section></div>`;
+          b.querySelectorAll("[data-pp]").forEach((x) => x.onclick = () => { s.solution = { problem: x.dataset.pp }; dirty = true; editSolution(k); });
+          $("feOwn").onclick = () => { const p = probById(s.solution.problem); s.solution = p ? Object.assign(clone(p), { fromBank: p.id }) : FS.newLesson().steps[1].solution; delete s.solution.id; dirty = true; editSolution(k); };
+        } else {
+          const P = s.solution; P.given = P.given || []; P.formulas = P.formulas || []; P.steps = P.steps || [];
+          const fStory = mathField("The problem (story)", P.story, { rows: 4, ph: "A gas cylinder of radius $r = 0.15$ m holds…" });
+          const fAsk = mathField("What students must find", P.ask, { rows: 2, ph: "the hoop stress $\\sigma_h$ in MPa" });
+          const fRes = mathField("Final result (LaTeX)", P.result, { tex: true, display: true, ph: "\\sigma_h = 50\\ \\mathrm{MPa}" });
+          const fExp = mathField("Why it works (optional)", P.explain, { rows: 3, ph: "Explain the physics behind the answer" });
+          const groups = FS.PROBLEM_GROUPS || ["Geometry", "Conditions", "Loads", "Material properties", "Constants"];
+          b.innerHTML = `<div class="fe"><section class="fe-sec"><h4>How should the lesson end?</h4><div class="fun-row l"><button class="fun-chip" id="feBank">A problem from the bank</button><button class="fun-chip on">Write my own problem</button></div></section>
+            <section class="fe-sec">${txt("Step title", s.title, "Solution", 'id="feST"')}${txt("Problem title", P.title, "e.g. Scuba tank", 'id="fePT"')}${fStory.html}</section>
+            <section class="fe-sec"><h4>Given data <span class="fe-help">everything needed to solve it: geometry, loads, material properties, constants</span></h4><div id="feGiven"></div><button class="fun-chip fe-add" id="feGAdd">+ Add a row</button></section>
+            <section class="fe-sec"><h4>The question</h4>${fAsk.html}<div class="fe-grid3">${txt("Answer", P.answer, "number", 'id="feA" inputmode="decimal"')}${txt("Unit", P.unit, "e.g. MPa", 'id="feU"')}${txt("Tolerance %", +((P.tol || 0.02) * 100).toFixed(2), "", 'id="feT" inputmode="decimal"')}</div></section>
+            <section class="fe-sec"><h4>Formulas used</h4><div id="feForms"></div><button class="fun-chip fe-add" id="feFAdd">+ Add a formula</button></section>
+            <section class="fe-sec"><h4>Worked solution, step by step</h4><div id="feWork"></div><button class="fun-chip fe-add" id="feWAdd">+ Add a working step</button></section>
+            <section class="fe-sec">${fRes.html}${fExp.html}</section></div>`;
+          bindMath(b, fStory, (v) => { P.story = v; dirty = true; }); bindMath(b, fAsk, (v) => { P.ask = v; dirty = true; }); bindMath(b, fRes, (v) => { P.result = v; dirty = true; }); bindMath(b, fExp, (v) => { P.explain = v; dirty = true; });
+          $("fePT").oninput = (e) => { P.title = e.target.value; dirty = true; };
+          $("feA").oninput = (e) => { P.answer = FS.parseAnswer(e.target.value); dirty = true; }; $("feU").oninput = (e) => { P.unit = e.target.value; dirty = true; }; $("feT").oninput = (e) => { P.tol = Math.max(0.001, (FS.parseAnswer(e.target.value) || 2) / 100); dirty = true; };
+          $("feBank").onclick = () => { if (!confirm("Replace your problem with one from the bank?")) return; const p = probs().find((x) => x.cat === lesson.cat); s.solution = { problem: (p || probs()[0]).id }; dirty = true; editSolution(k); };
+          const keep = () => { const y = $("flBody").scrollTop; editSolution(k); $("flBody").scrollTop = y; };
+          // given rows: group chips + 4 inputs
+          const gHost = $("feGiven");
+          gHost.innerHTML = P.given.map((r, i) => `<div class="fe-gr"><select data-gi="${i}">${groups.concat(groups.includes(r[0]) ? [] : [r[0]]).map((gname) => `<option ${gname === r[0] ? "selected" : ""}>${esc(gname)}</option>`).join("")}</select><div class="fe-row" id="feGR${i}"></div></div>`).join("") || `<div class="fl-dim">None yet.</div>`;
+          P.given.forEach((r, i) => { const h = $("feGR" + i); h.id = "feGR" + i; const proxy = [r.slice(1)];
+            rowsEditor(h, () => proxy, [["Quantity", false, "Wall thickness"], ["Symbol", true, "t"], ["Value", true, "3"], ["Unit", true, "\\mathrm{mm}"]], () => { r.splice(1, 4, ...(proxy[0] || ["", "", "", ""])); if (!proxy.length) { P.given.splice(i, 1); keep(); } dirty = true; }); });
+          gHost.querySelectorAll("[data-gi]").forEach((x) => x.onchange = () => { P.given[+x.dataset.gi][0] = x.value; dirty = true; });
+          $("feGAdd").onclick = () => { P.given.push([groups[0], "", "", "", ""]); dirty = true; keep(); };
+          // formulas
+          const fh = $("feForms");
+          fh.innerHTML = P.formulas.map((f, i) => `<div class="fe-form"><div class="fe-row1">${txt("Name", f.name, "e.g. Hoop stress", `data-fn="${i}"`)}<button class="fe-x" data-fx="${i}" aria-label="Remove formula">✕</button></div><div id="feFT${i}"></div><label class="fe-sub">Variables</label><div id="feFV${i}"></div><button class="fun-chip fe-add" data-fva="${i}">+ Add a variable</button></div>`).join("") || `<div class="fl-dim">None yet.</div>`;
+          P.formulas.forEach((f, i) => { const mf = mathField("Formula (LaTeX)", f.tex, { tex: true, display: true, ph: "\\sigma_h = \\frac{p r}{t}" }); $("feFT" + i).innerHTML = mf.html; bindMath(fh, mf, (v) => { f.tex = v; dirty = true; });
+            f.vars = f.vars || []; rowsEditor($("feFV" + i), () => f.vars, [["Symbol", true, "p"], ["Meaning", false, "internal pressure"], ["Unit", true, "\\mathrm{MPa}"]], () => { dirty = true; }); });
+          fh.querySelectorAll("[data-fn]").forEach((x) => x.oninput = () => { P.formulas[+x.dataset.fn].name = x.value; dirty = true; });
+          fh.querySelectorAll("[data-fx]").forEach((x) => x.onclick = () => { P.formulas.splice(+x.dataset.fx, 1); dirty = true; keep(); });
+          fh.querySelectorAll("[data-fva]").forEach((x) => x.onclick = () => { P.formulas[+x.dataset.fva].vars.push(["", "", ""]); dirty = true; keep(); });
+          $("feFAdd").onclick = () => { P.formulas.push({ name: "", tex: "", vars: [] }); dirty = true; keep(); };
+          // working steps
+          const wh = $("feWork");
+          wh.innerHTML = P.steps.map((w, i) => `<div class="fe-work"><span class="fe-n">${i + 1}</span><div id="feW${i}"></div><span class="fe-sb v"><button data-wu="${i}" ${i ? "" : "disabled"}>▲</button><button data-wx="${i}">✕</button></span></div>`).join("") || `<div class="fl-dim">None yet.</div>`;
+          P.steps.forEach((w, i) => { const mf = mathField(`Step ${i + 1}`, w, { rows: 2, ph: "Substitute: $\\sigma_h = \\frac{(2)(50)}{2} = 50$ MPa" }); $("feW" + i).innerHTML = mf.html; bindMath(wh, mf, (v) => { P.steps[i] = v; dirty = true; }); });
+          wh.querySelectorAll("[data-wu]").forEach((x) => x.onclick = () => { const i = +x.dataset.wu; [P.steps[i - 1], P.steps[i]] = [P.steps[i], P.steps[i - 1]]; dirty = true; keep(); });
+          wh.querySelectorAll("[data-wx]").forEach((x) => x.onclick = () => { P.steps.splice(+x.dataset.wx, 1); dirty = true; keep(); });
+          $("feWAdd").onclick = () => { P.steps.push(""); dirty = true; keep(); };
+        }
+        $("feST").oninput = (e) => { s.title = e.target.value; dirty = true; };
+        $("fePrev").onclick = () => playLesson(clone(lesson), k, () => editSolution(k));
+      }
+      render();
+    }
+    L.editLesson = editLesson;
+    return L;
+  };
+})(FS);
+if (typeof module !== "undefined") module.exports = FS;

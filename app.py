@@ -210,7 +210,8 @@ class Handler(BaseHTTPRequestHandler):
             if not fn.startswith(STATIC) or not os.path.isfile(fn):
                 return self._send(404, {"error": "not found"})
             ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"
+                     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                     ".json": "application/json", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf"
                      }.get(os.path.splitext(fn)[1], "application/octet-stream")
             with open(fn, "rb") as fh:
                 return self._send(200, fh.read(), ctype)

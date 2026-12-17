@@ -21,6 +21,10 @@ os.makedirs(os.path.join(dst, "css"), exist_ok=True)
 for f in re.findall(r'<script src="js/([^"]+)"', open(os.path.join(src, "index.html")).read()):
     shutil.copy(os.path.join(src, "js", f), os.path.join(dst, "js", f))
 shutil.copy(os.path.join(src, "css", "app.css"), os.path.join(dst, "css", "app.css"))
+# KaTeX (offline maths) and the pre-solved FEM checks used by fun mode
+for d in ("vendor", "presolved"):
+    shutil.rmtree(os.path.join(dst, d), ignore_errors=True)
+    shutil.copytree(os.path.join(src, d), os.path.join(dst, d))
 shutil.copy(os.path.join(src, "icon-192.png"), os.path.join(dst, "icon-192.png"))
 html = open(os.path.join(src, "index.html")).read()
 # both engines: in-browser numerics (as on the phone) plus the fem2d server engine (remote.js)

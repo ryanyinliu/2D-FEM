@@ -37,7 +37,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.nodeStrain = new Float32Array(this.n); this.cellStrain = new Float32Array(this.cells.length);
       this.grab = null; this.breakable = false; this.load = 0;
       this.gravity = shape.gravity == null ? 0.3 : shape.gravity;
-      this.stiff = shape.soft ? 0.35 : 1;
+      this.stiff = shape.stiff != null ? clamp(shape.stiff, 0.05, 1) : shape.soft ? 0.35 : 1;
     }
     reset() { this.x.set(this.x0); this.xp.set(this.x0); this.broken.fill(0); this.grab = null; }
     /* finger: grab the nodes near (gx, gy) and drag them toward the finger */
@@ -85,6 +85,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     cellAlive(c) { const Q = this.quad[c], br = this.broken; return !(br[Q[8]] && br[Q[9]]) && (br[Q[4]] + br[Q[5]] + br[Q[6]] + br[Q[7]]) < 2; }
   }
 
+  const inPoly = (P, x, y) => { let inside = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], c = P[j]; if ((a[1] > y) !== (c[1] > y) && x < (c[0] - a[0]) * (y - a[1]) / (c[1] - a[1]) + a[0]) inside = !inside; } return inside; };
+  const polyRadius = (P) => P.reduce((m, p) => Math.max(m, Math.hypot(p[0], p[1])), 0);
+
   /* ------------------------------------------------------------------ magnetics */
   class FunMag {
     constructor(NX, NY) {
@@ -95,11 +98,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     /* objects: {type:"magnet", x, y, w, h, ang (direction of magnetization, rad), s: strength}
                 {type:"coil", x, y, r, I: +1 out of screen / -1 into}
-                {type:"steel", x, y, w, h, ang} — rectangles centred at (x, y), rotated by ang */
+                {type:"steel", x, y, w, h, rot} — rectangles centred at (x, y), rotated by rot
+                {type:"steel", x, y, pts, rot} — a drawn polygon (points relative to x, y) */
     add(o) { this.objs.push(o); this.dirty = true; return o; }
     inside(o, gx, gy) {
       if (o.type === "coil") return Math.hypot(gx - o.x, gy - o.y) <= o.r;
       const c = Math.cos(-(o.rot || 0)), s = Math.sin(-(o.rot || 0)), dx = gx - o.x, dy = gy - o.y, u = c * dx - s * dy, v = s * dx + c * dy;
+      if (o.pts) return inPoly(o.pts, u, v);       // a drawn shape: polygon about (x, y), rotated by rot
       return Math.abs(u) <= o.w / 2 && Math.abs(v) <= o.h / 2;
     }
     pick(gx, gy) { for (let i = this.objs.length - 1; i >= 0; i--) if (this.inside(this.objs[i], gx, gy)) return this.objs[i]; return null; }
@@ -107,7 +112,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const NX = this.NX, NY = this.NY, nu = this.nu, Mx = this.Mx, My = this.My, J = this.rhs;
       nu.fill(1); Mx.fill(0); My.fill(0); J.fill(0);
       for (const o of this.objs) {
-        const R = o.type === "coil" ? o.r : Math.hypot(o.w, o.h) / 2 + 1;
+        const R = o.type === "coil" ? o.r : o.pts ? polyRadius(o.pts) + 1 : Math.hypot(o.w, o.h) / 2 + 1;
         const i0 = Math.max(1, Math.floor(o.x - R)), i1 = Math.min(NX - 2, Math.ceil(o.x + R)), j0 = Math.max(1, Math.floor(o.y - R)), j1 = Math.min(NY - 2, Math.ceil(o.y + R));
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
           if (!this.inside(o, i + 0.5, j + 0.5)) continue;
@@ -213,7 +218,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const NX = this.NX, NY = this.NY, q = this.inf();
       for (let j = 0; j < NY; j++) { const k = j * NX; for (let c = 0; c < 4; c++) { V[c][k] = q[c]; V[c][k + NX - 1] = V[c][k + NX - 2]; } }
       for (let i = 0; i < NX; i++) for (let c = 0; c < 4; c++) { V[c][i] = V[c][i + NX]; V[c][(NY - 1) * NX + i] = V[c][(NY - 2) * NX + i]; }
-      if (this.floor) for (let i = 0; i < NX; i++) { V[0][i] = V[0][i + NX]; V[1][i] = V[1][i + NX]; V[2][i] = -V[2][i + NX]; V[3][i] = V[3][i + NX]; }
+      if (this.floor || this.walls) for (let i = 0; i < NX; i++) { V[0][i] = V[0][i + NX]; V[1][i] = V[1][i + NX]; V[2][i] = -V[2][i + NX]; V[3][i] = V[3][i + NX]; }
+      if (this.walls) for (let i = 0, t = (NY - 1) * NX; i < NX; i++) { V[0][t + i] = V[0][t + i - NX]; V[1][t + i] = V[1][t + i - NX]; V[2][t + i] = -V[2][t + i - NX]; V[3][t + i] = V[3][t + i - NX]; }   // tunnel walls top and bottom
     }
     dtMax() {
       const U = this.U, n = this.NX * this.NY, g1 = GAM - 1; let s = 1e-9;

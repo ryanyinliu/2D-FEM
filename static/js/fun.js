@@ -105,7 +105,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   ];
 
   /* ======================================================== the mode itself */
-  const CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"]];
+  const CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["lessons", "Lessons"], ["problems", "Problems"]];
   const SCENES = { flow: FLOW_SCENES, struct: STRUCT_SCENES, mag: MAG_SCENES, gas: GAS_SCENES };
   const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤" };
 
@@ -116,7 +116,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const start = el("div", "funstart hidden"); start.id = "funstart"; document.body.appendChild(start);
 
     // a short message on the fun screens (the app's own toasts sit underneath them)
-    function note(msg) { const h = $("funHint"); if (!h) return; h.textContent = msg; h.classList.remove("gone"); clearTimeout(F.noteT); F.noteT = setTimeout(() => h.classList.add("gone"), 2600); }
+    const learn = FS.FunLearn ? FS.FunLearn({ root, LS, note: (m) => note(m), openHub: () => openHub(),
+      stopPlay: () => stopPlay(), playScene: (cat, id, back) => { const sc = (SCENES[cat] || []).find((x) => x.id === id); if (!sc) return; F.ret = back; playScene(cat, sc); } }) : null;
+    F.learn = learn;
+    function note(msg) { let h = $("funHint"); if (!h) { h = el("div", "fun-hint gone"); h.id = "funHint"; root.appendChild(h); } h.textContent = msg; h.classList.remove("gone"); clearTimeout(F.noteT); F.noteT = setTimeout(() => h.classList.add("gone"), 2600); }
     /* ---------- start screen */
     function showStart() {
       start.innerHTML = `<div class="fs-card">
@@ -135,15 +138,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     /* ---------- hub: categories and scene cards */
     function openHub() {
-      stopPlay(); F.on = true; root.classList.remove("hidden");
+      stopPlay(); F.ret = null; if (learn) { learn.stop(); learn.open = null; } F.on = true; root.classList.remove("hidden");
       root.innerHTML = `<div class="fun-hub"><header class="fun-top"><div class="fun-title">Fun mode</div><button class="fun-pill" id="funEng">Engineering studies ›</button></header>
         <div class="fun-tabs">${CATS.map(([k, l]) => `<button data-cat="${k}" class="${F.cat === k ? "on" : ""}">${l}</button>`).join("")}</div>
-        <div class="fun-note">${{ flow: "Real-time flow and heat. Touch the flow to heat, cool, push or stir it.", struct: "Elastic structures: drag them with your finger. Colour shows how hard the material is working.", mag: "Magnets, coils and steel: drag them around and watch the field lines follow.", gas: "Supersonic wind tunnel: drag the body and change the Mach number to move the shock waves." }[F.cat]}</div>
+        <div class="fun-note">${{ lessons: "Step-through animated lessons with formulas, quick checks and a worked solution. Make your own too.", problems: "Guided worksheets with all the data you need, hints and full worked solutions.", flow: "Real-time flow and heat. Touch the flow to heat, cool, push or stir it.", struct: "Elastic structures: drag them with your finger. Colour shows how hard the material is working.", mag: "Magnets, coils and steel: drag them around and watch the field lines follow.", gas: "Supersonic wind tunnel: drag the body and change the Mach number to move the shock waves." }[F.cat]}</div>
         <div class="fun-grid" id="funGrid"></div></div>`;
       $("funEng").onclick = () => { closeAll(); H.engineering(); };
       root.querySelectorAll("[data-cat]").forEach((b) => b.onclick = () => { F.cat = b.dataset.cat; openHub(); });
       const g = $("funGrid"), list = SCENES[F.cat];
-      if (F.cat === "flow") { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Draw your own</b><i>Tank, obstacles and simple conditions: inlet, outlet, wall, hot, cold</i>`); c.onclick = openDraw; g.appendChild(c); }
+      if (!list) { if (learn) (F.cat === "lessons" ? learn.hubLessons : learn.hubProblems)(g); return; }
+      if (F.cat === "flow") { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Draw your own</b><i>Shapes, freehand, inlets, outlets, hot and cold walls</i>`); c.onclick = () => openDraw(); g.appendChild(c);
+        LS.get("fsm.funDraws", []).forEach((d, i) => { const c2 = el("div", "fun-card draw saved", `<div class="fc-art">✎</div><b>${d.name.replace(/[<&]/g, "")}</b><i>${d.objs.length} shape${d.objs.length === 1 ? "" : "s"} · my drawing</i><div class="fl-cardbtns"><button data-open>Edit</button><button data-del>Delete</button></div>`);
+          c2.onclick = (ev) => { if (ev.target.closest("[data-del]")) { const l = LS.get("fsm.funDraws", []); l.splice(i, 1); LS.set("fsm.funDraws", l); openHub(); return; } openDraw(d); }; g.appendChild(c2); }); }
+      else { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Build your own</b><i>${{ struct: "Paint blocks, pin supports, then play with it", mag: "Place magnets, coils and steel, or draw steel shapes", gas: "Draw bodies in a live supersonic flow" }[F.cat]}</i>`);
+        c.onclick = () => F.cat === "struct" ? openStructEditor() : playScene(F.cat, F.cat === "mag" ? { id: "own", name: "My magnets", make: () => {}, own: true } : { id: "own", name: "My tunnel", mach: 2.5, make: () => {}, own: true }); g.appendChild(c); }
       list.forEach((s, i) => { const c = el("button", "fun-card c" + (i % 6), `<div class="fc-art">${ICON[F.cat]}</div><b>${s.name}</b><i>${s.sub}</i>`); c.onclick = () => playScene(F.cat, s); g.appendChild(c); });
     }
     function closeAll() { stopPlay(); F.on = false; root.classList.add("hidden"); root.innerHTML = ""; }
@@ -164,7 +172,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       root.innerHTML = `<div class="fun-play"><canvas id="funcv"></canvas><button class="fun-back" id="funBack" aria-label="Back to scenes">‹ Scenes</button>
         <div class="fun-hint" id="funHint">${mod.hint}</div><div class="fun-ctl" id="funCtl"></div></div>`;
       const cv = $("funcv"); F.play = mod; F.cv = cv; F.ctx = cv.getContext("2d");
-      $("funBack").onclick = openHub;
+      const ret = F.ret; if (ret) $("funBack").textContent = F.retLabel || "‹ Back"; F.retLabel = null; $("funBack").onclick = () => { F.ret = null; if (ret) { stopPlay(); ret(); } else openHub(); };
       setTimeout(() => { const h = $("funHint"); if (h) h.classList.add("gone"); }, 3200);
       resize(); mod.init(F.W, F.H); buildCtl();
       const pt = (ev) => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
@@ -177,11 +185,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     function buildCtl() {
       const mod = F.play, c = $("funCtl"); if (!mod || !c) return;
-      c.innerHTML = mod.controls().map((r) => r.type === "chips" ? `<div class="fun-row">${r.label ? `<span class="fl">${r.label}</span>` : ""}${r.items.map(([v, l]) => `<button class="fun-chip ${r.value === v ? "on" : ""}" data-k="${r.key}" data-v="${v}">${l}</button>`).join("")}</div>`
+      let tabs = "", rows;
+      if (mod.pages) { const P = mod.pages(); if (!P.some((p) => p.k === mod.page)) mod.page = P[0].k; tabs = `<div class="fun-row fun-pages">${P.map((p) => `<button class="fun-tab ${p.k === mod.page ? "on" : ""}" data-pg="${p.k}">${p.label}</button>`).join("")}</div>`; rows = P.find((p) => p.k === mod.page).rows; }
+      else rows = mod.controls();
+      F.rows = rows;
+      c.innerHTML = tabs + rows.map((r) => r.type === "chips" ? `<div class="fun-row">${r.label ? `<span class="fl">${r.label}</span>` : ""}${r.items.map(([v, l]) => `<button class="fun-chip ${r.value === v ? "on" : ""}" data-k="${r.key}" data-v="${v}">${l}</button>`).join("")}</div>`
         : r.type === "slider" ? `<div class="fun-row"><span class="fl">${r.label}</span><input type="range" data-k="${r.key}" min="${r.min}" max="${r.max}" step="${r.step}" value="${r.value}"><span class="fv" id="fv_${r.key}">${r.fmt(r.value)}</span></div>`
-        : `<div class="fun-row">${r.items.map(([k, l]) => `<button class="fun-chip act" data-a="${k}">${l}</button>`).join("")}<button class="fun-chip act" data-a="_pause">${F.paused ? "Resume" : "Pause"}</button></div>`).join("");
+        : r.type === "text" ? `<div class="fun-row"><span class="fl">${r.text}</span></div>`
+        : `<div class="fun-row">${r.items.map(([k, l, cls]) => `<button class="fun-chip act ${cls || ""}" data-a="${k}">${l}</button>`).join("")}${r.pause === false ? "" : `<button class="fun-chip act" data-a="_pause">${F.paused ? "Resume" : "Pause"}</button>`}</div>`).join("");
+      c.querySelectorAll("[data-pg]").forEach((b) => b.onclick = () => { mod.page = b.dataset.pg; buildCtl(); });
       c.querySelectorAll("[data-v]").forEach((b) => b.onclick = () => { const v = b.dataset.v; mod.set(b.dataset.k, isNaN(+v) ? v : +v); buildCtl(); });
-      c.querySelectorAll("input[type=range]").forEach((r) => r.oninput = () => { const row = mod.controls().find((x) => x.key === r.dataset.k); mod.set(r.dataset.k, +r.value); const o = $("fv_" + r.dataset.k); if (o && row) o.textContent = row.fmt(+r.value); });
+      c.querySelectorAll("input[type=range]").forEach((r) => r.oninput = () => { const row = F.rows.find((x) => x.key === r.dataset.k); mod.set(r.dataset.k, +r.value); const o = $("fv_" + r.dataset.k); if (o && row) o.textContent = row.fmt(+r.value); });
       c.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => { if (b.dataset.a === "_pause") F.paused = !F.paused; else mod.act(b.dataset.a); buildCtl(); });
     }
     F.buildCtl = buildCtl;
@@ -195,81 +209,136 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* ---------- Back: scene → hub → start screen */
     F.back = () => {
       if (!start.classList.contains("hidden")) return false;
+      if (F.ret && F.play) { const r = F.ret; F.ret = null; stopPlay(); r(); return true; }
+      if (learn && learn.open && !F.play) return learn.back();
       if (F.draw || F.play) { openHub(); return true; }
       if (F.on) { closeAll(); showStart(); return true; }
       return false;
     };
 
-    /* ---------- draw your own (flow & heat) */
-    function openDraw() {
+    /* ---------- draw your own (flow & heat): shapes, conditions, scene settings, saved drawings */
+    const DRAW_KEY = "fsm.funDraws";
+    function openDraw(saved) {
       stopPlay();
       root.innerHTML = `<div class="fun-play"><canvas id="funcv"></canvas><button class="fun-back" id="funBack">‹ Scenes</button>
-        <div class="fun-hint" id="funHint">Pick a tool. Drag to place a circle or box. Edges: tap a side or an obstacle to change its condition.</div><div class="fun-ctl" id="funCtl"></div></div>`;
+        <div class="fun-hint" id="funHint">Pick a shape and drag in the tank to place it. Tap the tank sides under Conditions to make inlets, outlets, hot or cold walls.</div><div class="fun-ctl" id="funCtl"></div></div>`;
       const cv = $("funcv"); F.cv = cv; F.ctx = cv.getContext("2d"); $("funBack").onclick = openHub; resize();
       const up = F.H > F.W;
-      const D = F.draw = { tool: "circle", objs: [], sides: up ? ["wall", "outlet", "wall", "inlet"] : ["inlet", "wall", "outlet", "wall"], drag: null };
-      // sides: 0 left, 1 top, 2 right, 3 bottom (screen); tank fills the screen with a margin
-      const m = 18, tank = () => ({ x0: m, y0: m + 44, x1: F.W - m, y1: F.H - m - 150 });
+      const D = F.draw = { tool: "circle", page: "draw", objs: [], sel: null, sides: up ? ["wall", "outlet", "wall", "inlet"] : ["inlet", "wall", "outlet", "wall"], drag: null,
+        scene: { tank: "full", field: "auto", particles: "auto", cmap: "auto", gravity: "auto" }, name: "" };
+      // the tank: full screen, square, or a narrow channel along the long side
+      const tank = () => { const m = 18, x0 = m, y0 = m + 44, x1 = F.W - m, y1 = F.H - m - 196, w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        if (D.scene.tank === "square") { const s = Math.min(w, h) / 2; return { x0: cx - s, y0: cy - s, x1: cx + s, y1: cy + s }; }
+        if (D.scene.tank === "narrow") return w > h ? { x0, x1, y0: cy - h * 0.28, y1: cy + h * 0.28 } : { y0, y1, x0: cx - w * 0.28, x1: cx + w * 0.28 };
+        return { x0, y0, x1, y1 }; };
       const COL = { wall: "#9aa7b3", inlet: "#33b5ff", outlet: "#3ddc84", hot: "#ff5a36", cold: "#7fe7ff" };
       const LBL = { wall: "Wall", inlet: "Inlet", outlet: "Outlet", hot: "Hot", cold: "Cold" };
       const SIDE_CYCLE = ["wall", "inlet", "outlet", "hot", "cold"], OBJ_CYCLE = ["wall", "hot", "cold"];
+      // every shape except circles is a polygon: local points (pts) around (x, y), turned by rot and scaled by sc
+      const world = (o) => o.pts.map(([px, py]) => { const c = Math.cos(o.rot || 0), s = Math.sin(o.rot || 0), q = o.sc || 1; return [o.x + q * (px * c - py * s), o.y + q * (px * s + py * c)]; });
+      const inPoly = (P, x, y) => { let r = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) r = !r; return r; };
+      const radius = (o) => o.type === "circle" ? o.r : Math.max(...world(o).map(([x, y]) => Math.hypot(x - o.x, y - o.y)));
+      const segX = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
+      const selfX = (P) => { for (let i = 0; i < P.length; i++) for (let j = i + 2; j < P.length; j++) { if (i === 0 && j === P.length - 1) continue; if (segX(P[i], P[(i + 1) % P.length], P[j], P[(j + 1) % P.length])) return true; } return false; };
+      const fits = (o) => { const T = tank(), pts = o.type === "circle" ? [[o.x - o.r, o.y - o.r], [o.x + o.r, o.y + o.r]] : world(o); return pts.every(([x, y]) => x > T.x0 + 6 && x < T.x1 - 6 && y > T.y0 + 6 && y < T.y1 - 6); };
+      const overl = (a) => D.objs.some((o) => o !== a && Math.hypot(o.x - a.x, o.y - a.y) < radius(o) + radius(a) + 3 && (a.type === "circle" && o.type === "circle" ? true :
+        (o.type === "circle" ? world(a).some(([x, y]) => Math.hypot(x - o.x, y - o.y) < o.r + 3) || inPoly(world(a), o.x, o.y) : a.type === "circle" ? world(o).some(([x, y]) => Math.hypot(x - a.x, y - a.y) < a.r + 3) || inPoly(world(o), a.x, a.y) :
+          world(a).some(([x, y]) => inPoly(world(o), x, y)) || world(o).some(([x, y]) => inPoly(world(a), x, y)))));
+      const shape = (k, x, y, s) => k === "box" ? { type: "poly", kind: "box", x, y, pts: [[-s, -s * 0.6], [s, -s * 0.6], [s, s * 0.6], [-s, s * 0.6]], rot: 0, sc: 1, cond: "wall" }
+        : k === "tri" ? { type: "poly", kind: "tri", x, y, pts: [[-s, s * 0.7], [s, s * 0.7], [0, -s * 0.9]], rot: up ? 0 : -Math.PI / 2, sc: 1, cond: "wall" }
+        : k === "plate" ? { type: "poly", kind: "plate", x, y, pts: [[-s * 1.6, -3], [s * 1.6, -3], [s * 1.6, 3], [-s * 1.6, 3]], rot: up ? 0 : Math.PI / 2, sc: 1, cond: "wall" }
+        : { type: "circle", x, y, r: s, cond: "wall" };
+      if (saved && saved.objs) { const T = tank(), X = (u) => T.x0 + u * (T.x1 - T.x0), Y = (v) => T.y0 + v * (T.y1 - T.y0), S = Math.min(T.x1 - T.x0, T.y1 - T.y0);
+        Object.assign(D.scene, saved.scene || {}); D.sides = saved.sides.slice(); D.name = saved.name || "";
+        const T2 = tank(), X2 = (u) => T2.x0 + u * (T2.x1 - T2.x0), Y2 = (v) => T2.y0 + v * (T2.y1 - T2.y0), S2 = Math.min(T2.x1 - T2.x0, T2.y1 - T2.y0); void X; void Y; void S;
+        D.objs = saved.objs.map((o) => o.type === "circle" ? { type: "circle", x: X2(o.x), y: Y2(o.y), r: o.r * S2, cond: o.cond } : { type: "poly", kind: o.kind, x: X2(o.x), y: Y2(o.y), pts: o.pts.map(([a, b]) => [a * S2, b * S2]), rot: o.rot, sc: o.sc, cond: o.cond }); }
       const render = () => {
         const g = F.ctx, T = tank(); g.clearRect(0, 0, F.W, F.H); g.fillStyle = "#05070d"; g.fillRect(0, 0, F.W, F.H);
         g.fillStyle = "#0d1830"; g.fillRect(T.x0, T.y0, T.x1 - T.x0, T.y1 - T.y0);
         const seg = [[T.x0, T.y1, T.x0, T.y0], [T.x0, T.y0, T.x1, T.y0], [T.x1, T.y0, T.x1, T.y1], [T.x1, T.y1, T.x0, T.y1]];
         seg.forEach((s, i) => { g.strokeStyle = COL[D.sides[i]]; g.lineWidth = 6; g.beginPath(); g.moveTo(s[0], s[1]); g.lineTo(s[2], s[3]); g.stroke();
           g.fillStyle = COL[D.sides[i]]; g.font = "600 13px system-ui"; g.textAlign = "center"; g.fillText(LBL[D.sides[i]], (s[0] + s[2]) / 2 + (i === 0 ? 26 : i === 2 ? -26 : 0), (s[1] + s[3]) / 2 + (i === 1 ? 20 : i === 3 ? -10 : 4)); });
-        for (const o of D.objs) { g.fillStyle = "#1d2840"; g.strokeStyle = COL[o.cond]; g.lineWidth = 3; g.beginPath(); if (o.type === "circle") g.arc(o.x, o.y, o.r, 0, 2 * Math.PI); else g.rect(o.x - o.w / 2, o.y - o.h / 2, o.w, o.h); g.fill(); g.stroke();
+        for (const o of D.objs) { g.fillStyle = "#1d2840"; g.strokeStyle = COL[o.cond]; g.lineWidth = o === D.sel ? 4 : 3; g.beginPath();
+          if (o.type === "circle") g.arc(o.x, o.y, o.r, 0, 2 * Math.PI); else world(o).forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill(); g.stroke();
+          if (o === D.sel) { g.setLineDash([5, 4]); g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.arc(o.x, o.y, radius(o) + 8, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]); }
           if (o.cond !== "wall") { g.fillStyle = COL[o.cond]; g.font = "600 12px system-ui"; g.textAlign = "center"; g.fillText(LBL[o.cond], o.x, o.y + 4); } }
+        if (D.path) { g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); D.path.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
       };
       D.render = render;
-      const inTank = (x, y, pad) => { const T = tank(); return x > T.x0 + pad && x < T.x1 - pad && y > T.y0 + pad && y < T.y1 - pad; };
-      const hitObj = (x, y) => { for (let i = D.objs.length - 1; i >= 0; i--) { const o = D.objs[i]; if (o.type === "circle" ? Math.hypot(x - o.x, y - o.y) <= o.r + 6 : Math.abs(x - o.x) <= o.w / 2 + 6 && Math.abs(y - o.y) <= o.h / 2 + 6) return i; } return -1; };
+      const hitObj = (x, y) => { for (let i = D.objs.length - 1; i >= 0; i--) { const o = D.objs[i]; if (o.type === "circle" ? Math.hypot(x - o.x, y - o.y) <= o.r + 8 : inPoly(world(o), x, y) || Math.hypot(x - o.x, y - o.y) < 14) return i; } return -1; };
       const hitSide = (x, y) => { const T = tank(), d = [Math.abs(x - T.x0), Math.abs(y - T.y0), Math.abs(x - T.x1), Math.abs(y - T.y1)], i = d.indexOf(Math.min(...d)); return d[i] < 28 ? i : -1; };
-      const overl = (a) => D.objs.some((o) => o !== a && Math.hypot(o.x - a.x, o.y - a.y) < (o.r || Math.hypot(o.w, o.h) / 2) + (a.r || Math.hypot(a.w, a.h) / 2) + 4);
+      const inTank = (x, y, pad) => { const T = tank(); return x > T.x0 + pad && x < T.x1 - pad && y > T.y0 + pad && y < T.y1 - pad; };
       const pt = (ev) => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
       cv.onpointerdown = (ev) => {
-        const [x, y] = pt(ev);
-        const h = $("funHint"); if (h) h.classList.add("gone");
+        const [x, y] = pt(ev), h = $("funHint"); if (h) h.classList.add("gone");
         if (D.tool === "edge") { const k = hitObj(x, y); if (k >= 0) { const o = D.objs[k]; o.cond = OBJ_CYCLE[(OBJ_CYCLE.indexOf(o.cond) + 1) % OBJ_CYCLE.length]; render(); return; }
           const s = hitSide(x, y); if (s >= 0) { D.sides[s] = SIDE_CYCLE[(SIDE_CYCLE.indexOf(D.sides[s]) + 1) % SIDE_CYCLE.length]; render(); } return; }
-        if (D.tool === "erase") { const k = hitObj(x, y); if (k >= 0) { D.objs.splice(k, 1); render(); } return; }
+        if (D.tool === "erase") { const k = hitObj(x, y); if (k >= 0) { if (D.objs[k] === D.sel) D.sel = null; D.objs.splice(k, 1); render(); ctl(); } return; }
+        if (D.tool === "move") { const k = hitObj(x, y); D.sel = k >= 0 ? D.objs[k] : null; if (D.sel) { cv.setPointerCapture(ev.pointerId); D.drag = { mv: true, dx: D.sel.x - x, dy: D.sel.y - y, x0: D.sel.x, y0: D.sel.y }; } render(); ctl(); return; }
         if (!inTank(x, y, 12)) return;
         cv.setPointerCapture(ev.pointerId);
-        D.drag = { x0: x, y0: y, o: D.tool === "circle" ? { type: "circle", x, y, r: 10, cond: "wall" } : { type: "box", x, y, w: 20, h: 20, cond: "wall" } };
-        D.objs.push(D.drag.o); render();
+        if (D.tool === "free") { D.path = [[x, y]]; return; }
+        D.drag = { x0: x, y0: y, o: shape(D.tool, x, y, 10) }; D.objs.push(D.drag.o); render();
       };
-      cv.onpointermove = (ev) => { if (!D.drag) return; const [x, y] = pt(ev), o = D.drag.o, T = tank();
-        if (o.type === "circle") { o.r = clamp(Math.hypot(x - D.drag.x0, y - D.drag.y0), 8, Math.min(o.x - T.x0, T.x1 - o.x, o.y - T.y0, T.y1 - o.y) - 8); }
-        else { o.x = (x + D.drag.x0) / 2; o.y = (y + D.drag.y0) / 2; o.w = Math.max(12, Math.abs(x - D.drag.x0)); o.h = Math.max(12, Math.abs(y - D.drag.y0));
-          o.x = clamp(o.x, T.x0 + o.w / 2 + 8, T.x1 - o.w / 2 - 8); o.y = clamp(o.y, T.y0 + o.h / 2 + 8, T.y1 - o.h / 2 - 8); }
-        render(); };
-      cv.onpointerup = cv.onpointercancel = () => { if (!D.drag) return; const o = D.drag.o; D.drag = null; if (overl(o) || (o.r != null && o.r < 8)) { D.objs.pop(); note("Obstacles must not overlap"); } render(); };
+      cv.onpointermove = (ev) => { const [x, y] = pt(ev);
+        if (D.path) { const l = D.path[D.path.length - 1]; if (Math.hypot(x - l[0], y - l[1]) > 7 && inTank(x, y, 8)) { D.path.push([x, y]); render(); } return; }
+        if (!D.drag) return; const o = D.drag.o || D.sel;
+        if (D.drag.mv) { o.x = x + D.drag.dx; o.y = y + D.drag.dy; render(); return; }
+        const s = Math.max(8, Math.hypot(x - D.drag.x0, y - D.drag.y0)), n = shape(D.tool, D.drag.x0, D.drag.y0, s); n.rot = o.type === "poly" && D.tool !== "box" ? Math.atan2(y - D.drag.y0, x - D.drag.x0) + (D.tool === "tri" ? Math.PI / 2 : 0) : n.rot;
+        Object.assign(o, n); render(); };
+      cv.onpointerup = cv.onpointercancel = () => {
+        if (D.path) { const P = D.path; D.path = null;
+          if (P.length >= 4) { const cx = P.reduce((s, p) => s + p[0], 0) / P.length, cy = P.reduce((s, p) => s + p[1], 0) / P.length, o = { type: "poly", kind: "free", x: cx, y: cy, pts: P.map(([a, b]) => [a - cx, b - cy]), rot: 0, sc: 1, cond: "wall" };
+            if (selfX(P)) note("The outline crosses itself: draw a simple loop"); else if (overl(o)) note("Shapes must not overlap"); else { D.objs.push(o); D.sel = o; } }
+          render(); ctl(); return; }
+        if (!D.drag) return; const d = D.drag; D.drag = null;
+        if (d.mv) { if (!fits(D.sel) || overl(D.sel)) { D.sel.x = d.x0; D.sel.y = d.y0; note("It must stay inside the tank and not overlap"); } render(); return; }
+        const o = d.o; if (!fits(o) || overl(o)) { D.objs.pop(); note("Shapes must fit in the tank and not overlap"); } else D.sel = o; render(); ctl(); };
+      const edit = (f) => { const o = D.sel; if (!o) return; const keep = JSON.stringify(o); f(o); if (!fits(o) || overl(o)) { Object.assign(o, JSON.parse(keep)); note("No room for that"); } render(); };
       const ctl = () => {
-        const c = $("funCtl"), tools = [["circle", "Circle"], ["box", "Box"], ["edge", "Conditions"], ["erase", "Erase"]];
-        c.innerHTML = `<div class="fun-row">${tools.map(([k, l]) => `<button class="fun-chip ${D.tool === k ? "on" : ""}" data-t="${k}">${l}</button>`).join("")}</div>
-          <div class="fun-row"><button class="fun-chip act" id="fdClear">Clear</button><button class="fun-chip go" id="fdPlay">Play ▶</button></div>`;
+        const c = $("funCtl"), S = D.scene, ch = (k, v, items) => `<div class="fun-row"><span class="fl">${k}</span>${items.map(([val, l]) => `<button class="fun-chip ${S[v] === val ? "on" : ""}" data-s="${v}" data-v="${val}">${l}</button>`).join("")}</div>`;
+        const pages = [["draw", "Draw"], ["sel", "Selected"], ["scene", "Scene"]];
+        let body = "";
+        if (D.page === "draw") body = `<div class="fun-row">${[["circle", "● Circle"], ["box", "■ Box"], ["tri", "▲ Triangle"], ["plate", "▬ Plate"], ["free", "✎ Freehand"]].map(([k, l]) => `<button class="fun-chip ${D.tool === k ? "on" : ""}" data-t="${k}">${l}</button>`).join("")}</div>
+          <div class="fun-row">${[["move", "✥ Move"], ["edge", "Conditions"], ["erase", "Erase"]].map(([k, l]) => `<button class="fun-chip ${D.tool === k ? "on" : ""}" data-t="${k}">${l}</button>`).join("")}</div>`;
+        else if (D.page === "sel") body = D.sel ? `<div class="fun-row"><button class="fun-chip" data-e="big">Bigger</button><button class="fun-chip" data-e="small">Smaller</button><button class="fun-chip" data-e="turn" ${D.sel.type === "circle" ? "disabled" : ""}>Turn 15°</button><button class="fun-chip" data-e="cond">Condition: ${LBL[D.sel.cond]}</button><button class="fun-chip" data-e="del">Delete</button></div>` : `<div class="fun-row"><span class="fl">Tap a shape with ✥ Move to select it</span></div>`;
+        else body = ch("Tank", "tank", [["full", "Full"], ["square", "Square"], ["narrow", "Channel"]]) + ch("Show", "field", [["auto", "Auto"], ["speed", "Speed"], ["vort", "Swirl"], ["T", "Heat"]]) + ch("Particles", "particles", [["auto", "Auto"], ["tracers", "Tracers"], ["smoke", "Smoke"], ["none", "Off"]])
+          + ch("Colours", "cmap", [["auto", "Auto"], ["fireice", "Fire & ice"], ["aurora", "Aurora"], ["neon", "Neon"], ["lava", "Lava"]]) + ch("Gravity", "gravity", [["auto", "Auto"], ["on", "On"], ["off", "Off"]]);
+        c.innerHTML = `<div class="fun-row fun-pages">${pages.map(([k, l]) => `<button class="fun-tab ${D.page === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div>${body}
+          <div class="fun-row"><button class="fun-chip act" id="fdClear">Clear</button><button class="fun-chip act" id="fdSave">Save</button><button class="fun-chip go" id="fdPlay">Play ▶</button></div>`;
+        c.querySelectorAll("[data-p]").forEach((b) => b.onclick = () => { D.page = b.dataset.p; ctl(); });
         c.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { D.tool = b.dataset.t; ctl(); });
-        $("fdClear").onclick = () => { D.objs = []; render(); };
-        $("fdPlay").onclick = () => { const sk = buildDrawn(); if (!sk) return; const anyHeat = D.sides.concat(D.objs.map((o) => o.cond)).some((c) => c === "hot" || c === "cold");
+        c.querySelectorAll("[data-s]").forEach((b) => b.onclick = () => { const old = D.scene.tank; D.scene[b.dataset.s] = b.dataset.v; if (b.dataset.s === "tank" && old !== D.scene.tank) { const bad = D.objs.filter((o) => !fits(o)); if (bad.length) { D.objs = D.objs.filter((o) => fits(o)); note(`${bad.length} shape(s) didn't fit and were removed`); } } render(); ctl(); });
+        c.querySelectorAll("[data-e]").forEach((b) => b.onclick = () => { const a = b.dataset.e;
+          if (a === "del") { D.objs = D.objs.filter((o) => o !== D.sel); D.sel = null; render(); ctl(); return; }
+          if (a === "cond") { D.sel.cond = OBJ_CYCLE[(OBJ_CYCLE.indexOf(D.sel.cond) + 1) % OBJ_CYCLE.length]; render(); ctl(); return; }
+          edit((o) => { if (a === "big") { if (o.type === "circle") o.r *= 1.2; else o.sc = (o.sc || 1) * 1.2; } else if (a === "small") { if (o.type === "circle") o.r = Math.max(6, o.r / 1.2); else o.sc = Math.max(0.2, (o.sc || 1) / 1.2); } else if (a === "turn") o.rot = (o.rot || 0) + Math.PI / 12; }); });
+        $("fdClear").onclick = () => { D.objs = []; D.sel = null; render(); ctl(); };
+        $("fdSave").onclick = () => { const T = tank(), w = T.x1 - T.x0, h = T.y1 - T.y0, S = Math.min(w, h), list = LS.get(DRAW_KEY, []);
+          const name = D.name || `Drawing ${list.length + 1}`, rec = { name, t: Date.now(), sides: D.sides.slice(), scene: Object.assign({}, D.scene),
+            objs: D.objs.map((o) => o.type === "circle" ? { type: "circle", x: (o.x - T.x0) / w, y: (o.y - T.y0) / h, r: o.r / S, cond: o.cond } : { type: "poly", kind: o.kind, x: (o.x - T.x0) / w, y: (o.y - T.y0) / h, pts: o.pts.map(([a, b]) => [+(a / S).toFixed(4), +(b / S).toFixed(4)]), rot: o.rot, sc: o.sc, cond: o.cond }) };
+          const k = list.findIndex((r) => r.name === name); if (k >= 0) list[k] = rec; else list.unshift(rec); D.name = name;
+          note(LS.set(DRAW_KEY, list.slice(0, 12)) ? `Saved as "${name}" (in the Flow & heat scenes)` : "Could not save: storage is full"); };
+        $("fdPlay").onclick = () => { const sk = buildDrawn(); if (!sk) return; const S = D.scene, anyHeat = D.sides.concat(D.objs.map((o) => o.cond)).some((q) => q === "hot" || q === "cold");
           const driven = D.sides.includes("inlet") || D.sides.includes("outlet");
-          playFlow(sk, { field: anyHeat ? "T" : "vort", particles: driven ? "tracers" : "smoke", cmap: anyHeat ? "fireice" : "neon", gravity: anyHeat }); };
+          playFlow(sk, { field: S.field !== "auto" ? S.field : anyHeat ? "T" : "vort", particles: S.particles !== "auto" ? S.particles : driven ? "tracers" : "smoke", cmap: S.cmap !== "auto" ? S.cmap : anyHeat ? "fireice" : "neon",
+            gravity: S.gravity === "auto" ? anyHeat : S.gravity === "on" }); };
       };
       // the drawing becomes a sketch: 1 px = 0.25 mm, y up
       const buildDrawn = () => {
         const T = tank(), sc = 0.00025, X = (x) => (x - T.x0) * sc, Y = (y) => (T.y1 - y) * sc, sk = FS.newSketch({ system: "mm", over: {} });
         const L = (a, b) => sk.add(new FS.Line(a, b)), cond = (e, c) => { if (c === "inlet") { e.bc.flow = "inlet"; e.bc.flowVal = [0.05, 1]; } else if (c === "outlet") { e.bc.flow = "outlet"; e.bc.flowVal = [0, 0]; } else if (c === "hot" || c === "cold") { e.bc.heat = "temperature"; e.bc.heatVal = [293.15 + (c === "hot" ? 60 : -30), 0]; } return e; };
         const C = [[X(T.x0), Y(T.y1)], [X(T.x0), Y(T.y0)], [X(T.x1), Y(T.y0)], [X(T.x1), Y(T.y1)]];
-        // screen sides 0 left, 1 top, 2 right, 3 bottom
         cond(L(C[0], C[1]), D.sides[0]); cond(L(C[1], C[2]), D.sides[1]); cond(L(C[2], C[3]), D.sides[2]); cond(L(C[3], C[0]), D.sides[3]);
         for (const o of D.objs) {
           if (o.type === "circle") cond(sk.add(new FS.Circle([X(o.x), Y(o.y)], o.r * sc)), o.cond);
-          else FS.rectangle(sk, X(o.x - o.w / 2), Y(o.y + o.h / 2), X(o.x + o.w / 2), Y(o.y - o.h / 2)).forEach((e) => cond(e, o.cond));
+          else { let P = world(o); if (o.kind === "free" && P.length > 40) P = P.filter((_, i) => i % Math.ceil(P.length / 40) === 0); P = P.map(([x, y]) => [X(x), Y(y)]); P.forEach((p, i) => cond(L(p, P[(i + 1) % P.length]), o.cond)); }
         }
         return sk;
       };
       ctl(); render();
     }
+    F.openDraw = openDraw;
 
     /* ---------- shared drawing helpers for the live modules */
     function fieldImage(mod, NX, NY, val, lut, lo, hi, nanRGB) {
@@ -297,6 +366,51 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       g.restore();
     }
 
+    /* ---------- build your own structure: paint blocks on a grid, pin supports, then play */
+    function openStructEditor(st) {
+      stopPlay();
+      root.innerHTML = `<div class="fun-play"><canvas id="funcv"></canvas><button class="fun-back" id="funBack">‹ Scenes</button>
+        <div class="fun-hint" id="funHint">Paint blocks with your finger, pin a few supports, then press Play</div><div class="fun-ctl" id="funCtl"></div></div>`;
+      const cv = $("funcv"); F.cv = cv; F.ctx = cv.getContext("2d"); $("funBack").onclick = openHub; resize();
+      const availH = F.H - 64 - 210, port = availH > F.W;
+      const E = F.draw = st || { W: port ? 24 : 40, H: port ? Math.round(24 * availH / F.W) : Math.round(40 * availH / F.W), tool: "paint", brush: 1, mat: 0.6, grav: 1, cells: null, pins: new Set() };
+      E.H = Math.max(10, Math.min(48, E.H)); if (!E.cells) { E.cells = new Uint8Array(E.W * E.H); for (let i = 3; i < E.W - 3; i++) for (let j = Math.floor(E.H * 0.45); j < Math.floor(E.H * 0.45) + 3; j++) E.cells[j * E.W + i] = 1; for (let j = Math.floor(E.H * 0.45); j < Math.floor(E.H * 0.45) + 4; j++) E.pins.add(`3,${j}`); }
+      const fit = () => { const s = Math.min((F.W - 24) / E.W, availH / E.H); return { s, ox: (F.W - E.W * s) / 2, oy: 64 + (availH - E.H * s) / 2 }; };
+      const MATS = [[1, "Stiff"], [0.6, "Normal"], [0.3, "Soft"], [0.12, "Jelly"]];
+      const render = () => { const g = F.ctx, { s, ox, oy } = fit(); g.fillStyle = "#05070d"; g.fillRect(0, 0, F.W, F.H);
+        g.fillStyle = "#0b1222"; g.fillRect(ox, oy, E.W * s, E.H * s); g.strokeStyle = "rgba(255,255,255,.06)"; g.lineWidth = 1; g.beginPath();
+        for (let i = 0; i <= E.W; i++) { g.moveTo(ox + i * s, oy); g.lineTo(ox + i * s, oy + E.H * s); } for (let j = 0; j <= E.H; j++) { g.moveTo(ox, oy + j * s); g.lineTo(ox + E.W * s, oy + j * s); } g.stroke();
+        const hue = { 1: "#7f9cff", 0.6: "#3fb8ff", 0.3: "#46e0b0", 0.12: "#ff7ab8" }[E.mat] || "#3fb8ff";
+        g.fillStyle = hue; for (let j = 0; j < E.H; j++) for (let i = 0; i < E.W; i++) if (E.cells[j * E.W + i]) g.fillRect(ox + i * s + 0.5, oy + (E.H - 1 - j) * s + 0.5, s - 1, s - 1);
+        g.fillStyle = "#fff"; g.strokeStyle = "#000"; for (const k of E.pins) { const [i, j] = k.split(",").map(Number); const x = ox + i * s, y = oy + (E.H - j) * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y + 9); g.lineTo(x + 6, y + 9); g.closePath(); g.fill(); g.stroke(); }
+        if (!E.pins.size) { g.fillStyle = "#1a2236"; g.fillRect(ox, oy + E.H * s, E.W * s, 6); g.fillStyle = "rgba(255,255,255,.5)"; g.font = "11px system-ui"; g.textAlign = "center"; g.fillText("no pins: it will fall onto the floor", F.W / 2, oy + E.H * s + 18); } };
+      const paint = (X, Y) => { const { s, ox, oy } = fit(), gi = (X - ox) / s, gj = E.H - (Y - oy) / s;
+        if (E.tool === "pin" || E.tool === "unpin") { const i = Math.round(gi), j = Math.round(gj); if (i < 0 || j < 0 || i > E.W || j > E.H) return; const k = `${i},${j}`; if (E.tool === "pin") E.pins.add(k); else E.pins.delete(k); render(); return; }
+        const r = E.brush - 1, i0 = Math.floor(gi), j0 = Math.floor(gj);
+        for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) if (i >= 0 && j >= 0 && i < E.W && j < E.H) E.cells[j * E.W + i] = E.tool === "paint" ? 1 : 0;
+        render(); };
+      const pt = (ev) => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+      cv.onpointerdown = (ev) => { cv.setPointerCapture(ev.pointerId); E.down = true; const h = $("funHint"); if (h) h.classList.add("gone"); paint(...pt(ev)); };
+      cv.onpointermove = (ev) => { if (E.down && E.tool !== "pin" && E.tool !== "unpin") paint(...pt(ev)); };
+      cv.onpointerup = cv.onpointercancel = () => { E.down = false; };
+      const ctl = () => { const c = $("funCtl"), chip = (k, v, l) => `<button class="fun-chip ${E[k] === v ? "on" : ""}" data-k="${k}" data-v="${v}">${l}</button>`;
+        c.innerHTML = `<div class="fun-row">${chip("tool", "paint", "▦ Paint")}${chip("tool", "erase", "Erase")}${chip("tool", "pin", "▲ Pin")}${chip("tool", "unpin", "Unpin")}</div>
+          <div class="fun-row"><span class="fl">Brush</span>${chip("brush", 1, "1")}${chip("brush", 2, "3")}${chip("brush", 3, "5")}<span class="fl">Gravity</span>${chip("grav", 0, "Off")}${chip("grav", 1, "On")}${chip("grav", 4, "Heavy")}</div>
+          <div class="fun-row"><span class="fl">Material</span>${MATS.map(([v, l]) => chip("mat", v, l)).join("")}</div>
+          <div class="fun-row"><button class="fun-chip act" id="seClear">Clear</button><button class="fun-chip go" id="sePlay">Play ▶</button></div>`;
+        c.querySelectorAll("[data-k]").forEach((b) => b.onclick = () => { E[b.dataset.k] = isNaN(+b.dataset.v) ? b.dataset.v : +b.dataset.v; ctl(); render(); });
+        $("seClear").onclick = () => { E.cells.fill(0); E.pins.clear(); render(); };
+        $("sePlay").onclick = () => { if (!E.cells.some((v) => v)) { note("Paint some blocks first"); return; }
+          // keep only the rows and columns that are used (plus pins), so the body fills the play screen
+          const cells = E.cells.slice(), W = E.W, H = E.H, pins = new Set(E.pins), floor = !pins.size;
+          const scene = { id: "own", name: "My structure", shape: () => ({ w: W, h: H, gravity: 0.08 * E.grav * (floor ? 2 : 1), stiff: E.mat, soft: E.mat < 0.5, floor,
+            solid: (i, j) => !!cells[j * W + i], fixed: (i, j) => pins.has(`${i},${j}`) }) };
+          F.ret = () => openStructEditor(E); F.retLabel = "‹ Edit"; openPlay(new StructPlay(scene)); };
+      };
+      ctl(); render();
+    }
+    F.openStructEditor = openStructEditor;
+
     /* ---------- structures */
     function StructPlay(scene) {
       this.scene = scene; this.hint = "Drag the structure with your finger · colour = how hard the material works"; this.cmap = "steel"; this.brk = false; this.grav = 1;
@@ -304,7 +418,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     StructPlay.prototype = {
       init(W, Hh) { this.S = new FS.FunStruct(this.scene.shape()); this.g0 = this.S.gravity; this.S.gravity = this.g0 * this.grav; this.S.breakable = this.brk; this.lut = lutOf(this.cmap); this.fit(W, Hh); },
       fit(W, Hh) {     // the body at rest fills most of the space between the top bar and the controls
-        const S = this.S, top = 64, bot = Hh - 175, fw = S.shape.floor ? 3 : 1, s = Math.min(0.86 * W / (S.W * fw), 0.6 * (bot - top) / (S.H * fw));
+        const S = this.S, top = 64, bot = Hh - 195, fw = S.shape.floor ? 3 : 1, s = Math.min(0.86 * W / (S.W * fw), 0.6 * (bot - top) / (S.H * fw));
         this.s = s; this.ox = (W - S.W * s) / 2; this.oy = S.shape.floor ? bot - 10 : (top + bot) / 2 + S.H * s / 2; },
       resized(W, Hh) { this.fit(W, Hh); },
       g2s(x, y) { return [this.ox + x * this.s, this.oy - y * this.s]; }, s2g(X, Y) { return [(X - this.ox) / this.s, (this.oy - Y) / this.s]; },
@@ -342,15 +456,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
 
     /* ---------- magnets */
-    function MagPlay(scene) { this.scene = scene; this.hint = "Drag magnets, coils and steel · tap Rotate to turn the selected one"; this.cmap = "aurora"; this.lines = true; this.add = null; }
+    function MagPlay(scene) { this.scene = scene; this.hint = scene.own ? "Add magnets, coils and steel, or draw your own steel shape" : "Drag magnets, coils and steel · Selected: size, strength, angle"; this.cmap = "aurora"; this.lines = true; this.parts = true; this.tool = null; this.page = scene.own ? "add" : "sel"; }
     MagPlay.prototype = {
       init(W, Hh) {
-        const avail = Hh - 150, ar = W / avail, n = 16000, NX = Math.round(Math.sqrt(n * ar)), NY = Math.round(n / NX);
+        const avail = Hh - 215, ar = W / avail, n = 16000, NX = Math.round(Math.sqrt(n * ar)), NY = Math.round(n / NX);
         this.M = new FS.FunMag(NX, NY); this.scene.make(this.M, NX, NY); this.lut = lutOf(this.cmap); this.T = fitGrid(NX, NY, W, avail, false, 6); this.T.oy += 50;
         this.bmax = 0.2; this.P = new Float32Array(900 * 3); for (let i = 0; i < 900; i++) this.spawn(i); this.sel = this.M.objs[0] || null;
         for (let k = 0; k < 8; k++) this.M.relax(40);
       },
-      resized(W, Hh) { const M = this.M; this.T = fitGrid(M.NX, M.NY, W, Hh - 150, false, 6); this.T.oy += 50; },
+      resized(W, Hh) { const M = this.M; this.T = fitGrid(M.NX, M.NY, W, Hh - 215, false, 6); this.T.oy += 50; },
       spawn(i) { const M = this.M; this.P[3 * i] = 1 + Math.random() * (M.NX - 2); this.P[3 * i + 1] = 1 + Math.random() * (M.NY - 2); this.P[3 * i + 2] = 0.5 + Math.random() * 2.5; },
       step(dt) {
         const M = this.M; M.relax(this.drag ? 26 : 14);
@@ -365,9 +479,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const sp = 14 * dt * Math.min(1, Math.sqrt(b / this.bmax) * 1.6); x += bx / b * sp; y += by / b * sp; P[3 * i] = x; P[3 * i + 1] = y; P[3 * i + 2] -= dt; if (P[3 * i + 2] < 0) this.spawn(i);
         }
       },
-      down(X, Y) { const [x, y] = this.T.s2g(X, Y), o = this.M.pick(x, y); if (o) { this.sel = o; this.drag = { o, dx: o.x - x, dy: o.y - y }; } },
-      move(X, Y) { if (!this.drag) return; const [x, y] = this.T.s2g(X, Y), o = this.drag.o; o.x = clamp(x + this.drag.dx, 2, this.M.NX - 2); o.y = clamp(y + this.drag.dy, 2, this.M.NY - 2); this.M.dirty = true; },
-      up() { this.drag = null; },
+      down(X, Y) { const [x, y] = this.T.s2g(X, Y);
+        if (this.tool === "draw") { this.path = [[x, y]]; return; }
+        const o = this.M.pick(x, y); if (o) { const ch = o !== this.sel; this.sel = o; this.drag = { o, dx: o.x - x, dy: o.y - y }; if (ch && this.page === "sel") F.buildCtl(); } },
+      move(X, Y) { if (this.path) { const [x, y] = this.T.s2g(X, Y), l = this.path[this.path.length - 1]; if (Math.hypot(x - l[0], y - l[1]) > 0.8) this.path.push([x, y]); return; }
+        if (!this.drag) return; const [x, y] = this.T.s2g(X, Y), o = this.drag.o; o.x = clamp(x + this.drag.dx, 2, this.M.NX - 2); o.y = clamp(y + this.drag.dy, 2, this.M.NY - 2); this.M.dirty = true; },
+      up() { this.drag = null;
+        if (this.path) { const P = this.path; this.path = null; if (P.length < 4) return; const cx = P.reduce((a, p) => a + p[0], 0) / P.length, cy = P.reduce((a, p) => a + p[1], 0) / P.length;
+          const o = { type: "steel", x: cx, y: cy, pts: P.map(([a, b]) => [a - cx, b - cy]), rot: 0 }; this.M.add(o); this.sel = o; this.tool = null; this.page = "sel"; F.buildCtl(); } },
       draw(g, W, Hh) {
         const M = this.M, T = this.T, NX = M.NX, NY = M.NY, B = M.B, bm = this.bmax;
         g.fillStyle = "#04060c"; g.fillRect(0, 0, W, Hh);
@@ -375,7 +494,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (this.lines) this.contours(g);
         // particles
         g.fillStyle = "rgba(255,255,255,.85)"; const P = this.P;
-        for (let i = 0; i < 900; i++) { const [X, Y] = T.g2s(P[3 * i], P[3 * i + 1]); g.fillRect(X - 0.8, Y - 0.8, 1.6, 1.6); }
+        if (this.parts) for (let i = 0; i < 900; i++) { const [X, Y] = T.g2s(P[3 * i], P[3 * i + 1]); g.fillRect(X - 0.8, Y - 0.8, 1.6, 1.6); }
+        if (this.path) { g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); this.path.forEach(([x, y], i) => { const [X, Y] = T.g2s(x, y); if (i) g.lineTo(X, Y); else g.moveTo(X, Y); }); g.stroke(); }
         for (const o of M.objs) this.drawObj(g, o, o === this.sel);
         legend(g, W, this.lut, "Magnetic field |B|", "weak", "strong");
       },
@@ -401,6 +521,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (o.type === "coil") { g.fillStyle = "#c77a2c"; g.strokeStyle = sel ? "#fff" : "#4a2a10"; g.lineWidth = sel ? 2.5 : 1.5; g.beginPath(); g.arc(0, 0, o.r * s, 0, 2 * Math.PI); g.fill(); g.stroke();
           g.strokeStyle = "#fff"; g.fillStyle = "#fff"; const r = o.r * s * 0.45; if ((o.I || 1) > 0) { g.beginPath(); g.arc(0, 0, Math.max(1.5, r * 0.3), 0, 2 * Math.PI); g.fill(); } else { g.lineWidth = 1.6; g.beginPath(); g.moveTo(-r, -r); g.lineTo(r, r); g.moveTo(r, -r); g.lineTo(-r, r); g.stroke(); } }
         else { g.rotate(-(o.rot || 0)); const w = o.w * s, h = o.h * s;
+          if (o.type === "steel" && o.pts) { g.fillStyle = "rgba(150,160,172,.75)"; g.strokeStyle = sel ? "#fff" : "rgba(0,0,0,.6)"; g.lineWidth = sel ? 2.5 : 1; g.beginPath(); o.pts.forEach(([px, py], i) => i ? g.lineTo(px * s, -py * s) : g.moveTo(px * s, -py * s)); g.closePath(); g.fill(); g.stroke(); g.restore(); return; }
           if (o.type === "steel") { g.fillStyle = "rgba(150,160,172,.75)"; g.fillRect(-w / 2, -h / 2, w, h); }
           else { const a = o.ang - (o.rot || 0), ca = Math.cos(a), sa = -Math.sin(a), gr = g.createLinearGradient(-ca * Math.max(w, h) / 2, -sa * Math.max(w, h) / 2, ca * Math.max(w, h) / 2, sa * Math.max(w, h) / 2);
             gr.addColorStop(0, "#2f6bff"); gr.addColorStop(0.5, "#ddd"); gr.addColorStop(0.5001, "#ddd"); gr.addColorStop(1, "#ff3b3b"); g.fillStyle = gr; g.fillRect(-w / 2, -h / 2, w, h);
@@ -409,33 +530,66 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           g.strokeStyle = sel ? "#fff" : "rgba(0,0,0,.6)"; g.lineWidth = sel ? 2.5 : 1; g.strokeRect(-w / 2, -h / 2, w, h); }
         g.restore();
       },
-      controls() { return [
-        { type: "chips", key: "addT", label: "Add", value: "", items: [["magnet", "Magnet"], ["coil", "Coil"], ["steel", "Steel"]] },
-        { type: "chips", key: "lines", label: "Field lines", value: this.lines ? 1 : 0, items: [[1, "On"], [0, "Off"]] },
-        { type: "chips", key: "cmap", label: "Colours", value: this.cmap, items: [["aurora", "Aurora"], ["neon", "Neon"], ["steel", "Steel"]] },
-        { type: "acts", items: [["rot", "Rotate"], ["del", "Delete"], ["reset", "Reset"]] }]; },
-      set(k, v) { const M = this.M;
-        if (k === "addT") { const s = Math.min(M.NX, M.NY) * 0.16, o = v === "coil" ? { type: "coil", x: M.NX / 2, y: M.NY * 0.25, r: s * 0.22, I: 1 } : { type: v, x: M.NX / 2, y: M.NY * 0.25, w: s, h: s * 0.4, ang: 0, rot: 0 }; M.add(o); this.sel = o; }
-        else if (k === "lines") this.lines = !!v; else if (k === "cmap") { this.cmap = v; this.lut = lutOf(v); } },
-      act(a) { const M = this.M, o = this.sel;
-        if (a === "rot" && o) { if (o.type === "coil") o.I = -(o.I || 1); else if (o.type === "magnet") o.ang += Math.PI / 2; else o.rot = (o.rot || 0) + Math.PI / 2; M.dirty = true; }
-        else if (a === "del" && o) { M.objs = M.objs.filter((x) => x !== o); this.sel = M.objs[M.objs.length - 1] || null; M.dirty = true; }
+      pages() { const o = this.sel, deg = (a) => Math.round(((a || 0) * 180 / Math.PI + 540) % 360 - 180);
+        return [
+          { k: "add", label: "Add", rows: [{ type: "acts", pause: false, items: [["add_magnet", "+ Magnet"], ["add_coil", "+ Coil"], ["add_steel", "+ Steel"], ["draw", this.tool === "draw" ? "✎ Drawing: drag on the screen" : "✎ Draw steel", this.tool === "draw" ? "on" : ""]] },
+            { type: "acts", items: [["reset", this.scene.own ? "Clear all" : "Reset"]] }] },
+          { k: "sel", label: "Selected", rows: o ? [
+            { type: "slider", key: "size", label: "Size", min: 0.4, max: 2.5, step: 0.05, value: o.k || 1, fmt: (v) => v.toFixed(2) + "×" },
+            o.type === "magnet" ? { type: "slider", key: "str", label: "Strength", min: 0.2, max: 2, step: 0.05, value: o.s == null ? 1 : o.s, fmt: (v) => v.toFixed(2) }
+              : o.type === "coil" ? { type: "slider", key: "cur", label: "Current", min: -3, max: 3, step: 0.1, value: o.I || 1, fmt: (v) => (v > 0 ? "+" : "") + v.toFixed(1) + (v >= 0 ? " ⊙" : " ⊗") } : { type: "text", text: "Steel guides the field lines" },
+            o.type === "coil" ? { type: "text", text: "⊙ current out of the screen · ⊗ into it" } : { type: "slider", key: "ang", label: "Angle", min: -180, max: 180, step: 5, value: deg(o.rot), fmt: (v) => v + "°" },
+            { type: "acts", pause: false, items: [["flip", o.type === "coil" ? "Reverse current" : o.type === "magnet" ? "Flip N/S" : "Turn 90°"], ["copy", "Copy"], ["del", "Delete"]] }]
+            : [{ type: "text", text: "Tap a magnet, coil or steel piece to select it" }] },
+          { k: "view", label: "View", rows: [
+            { type: "chips", key: "lines", label: "Field lines", value: this.lines ? 1 : 0, items: [[1, "On"], [0, "Off"]] },
+            { type: "chips", key: "parts", label: "Particles", value: this.parts ? 1 : 0, items: [[1, "On"], [0, "Off"]] },
+            { type: "chips", key: "cmap", label: "Colours", value: this.cmap, items: [["aurora", "Aurora"], ["neon", "Neon"], ["steel", "Steel"], ["lava", "Lava"]] }] }]; },
+      base(o) { if (!o._b) o._b = { w: o.w, h: o.h, r: o.r, pts: o.pts && o.pts.map((p) => p.slice()) }; return o._b; },
+      set(k, v) { const M = this.M, o = this.sel;
+        if (k === "lines") this.lines = !!v; else if (k === "parts") this.parts = !!v; else if (k === "cmap") { this.cmap = v; this.lut = lutOf(v); }
+        else if (o && k === "size") { const b = this.base(o); o.k = v; if (o.type === "coil") o.r = b.r * v; else if (o.pts) o.pts = b.pts.map(([a, c]) => [a * v, c * v]); else { o.w = b.w * v; o.h = b.h * v; } M.dirty = true; }
+        else if (o && k === "str") { o.s = v; M.dirty = true; } else if (o && k === "cur") { o.I = Math.abs(v) < 0.05 ? 0.05 : v; M.dirty = true; }
+        else if (o && k === "ang") { const a = v * Math.PI / 180; if (o.type === "magnet") o.ang = o.ang - (o.rot || 0) + a; o.rot = a; M.dirty = true; } },
+      act(a) { const M = this.M, o = this.sel, s = Math.min(M.NX, M.NY) * 0.16;
+        if (a.startsWith("add_")) { const t = a.slice(4), n = t === "coil" ? { type: "coil", x: M.NX / 2, y: M.NY / 2, r: s * 0.22, I: 1 } : { type: t, x: M.NX / 2, y: M.NY / 2, w: s, h: s * 0.4, ang: 0, rot: 0 };
+          n.x += (Math.random() - 0.5) * s; n.y += (Math.random() - 0.5) * s; M.add(n); this.sel = n; this.page = "sel"; }
+        else if (a === "draw") this.tool = this.tool === "draw" ? null : "draw";
+        else if (a === "flip" && o) { if (o.type === "coil") o.I = -(o.I || 1); else if (o.type === "magnet") o.ang += Math.PI; else o.rot = (o.rot || 0) + Math.PI / 2; M.dirty = true; }
+        else if (a === "copy" && o) { const c = JSON.parse(JSON.stringify(o)); c.x = clamp(o.x + s * 0.5, 2, M.NX - 2); c.y = clamp(o.y - s * 0.3, 2, M.NY - 2); M.add(c); this.sel = c; }
+        else if (a === "del" && o) { M.objs = M.objs.filter((x) => x !== o); this.sel = null; M.dirty = true; }
         else if (a === "reset") { M.objs = []; M.A.fill(0); this.scene.make(M, M.NX, M.NY); this.sel = M.objs[0] || null; M.dirty = true; } },
     };
 
     /* ---------- supersonic */
-    function GasPlay(scene) { this.scene = scene; this.hint = "Drag the body · change the Mach number below"; this.view = "schlieren"; this.mach = scene.mach; }
+    function GasPlay(scene) { this.scene = scene; this.hint = scene.own ? "Pick Draw, Wedge, Ball or Plate and add bodies to the live flow" : "Drag the body · Body: angle of attack and size · Flow: Mach"; this.view = "schlieren"; this.mach = scene.mach; this.tool = scene.own ? "draw" : "move"; this.page = scene.own ? "draw" : "flow"; this.walls = false; }
     GasPlay.prototype = {
       init(W, Hh) {
-        const avail = Hh - 190, rot = avail > W * 1.15, long = rot ? avail : W, short = rot ? W : avail, n = 9000, NX = Math.round(Math.sqrt(n * long / short)), NY = Math.round(n / NX);
+        const avail = Hh - 215, rot = avail > W * 1.15, long = rot ? avail : W, short = rot ? W : avail, n = 9000, NX = Math.round(Math.sqrt(n * long / short)), NY = Math.round(n / NX);
         this.G = new FS.FunGas(NX, NY, this.mach); this.scene.make(this.G, NX, NY); this.T = fitGrid(NX, NY, W, avail, rot, 4); this.T.oy += 50; this.buf = new Float32Array(NX * NY); this.smax = 1;
         this.luts = { schlieren: lutOf("schlieren"), mach: lutOf("neon"), p: lutOf("lava") };
       },
-      resized(W, Hh) { const G = this.G; this.T = fitGrid(G.NX, G.NY, W, Hh - 190, Hh - 190 > W * 1.15, 4); this.T.oy += 50; },
+      resized(W, Hh) { const G = this.G; this.T = fitGrid(G.NX, G.NY, W, Hh - 215, Hh - 215 > W * 1.15, 4); this.T.oy += 50; },
       step(dt) { const t0 = performance.now(); let n = 0; while (n < 6 && (n < 1 || performance.now() - t0 < 9)) { this.G.step(); n++; } },
-      down(X, Y) { const [x, y] = this.T.s2g(X, Y), b = this.G.pick(x, y); if (b) this.drag = { b, dx: b.x - x, dy: b.y - y }; },
-      move(X, Y) { if (!this.drag) return; const [x, y] = this.T.s2g(X, Y), b = this.drag.b, G = this.G; b.x = clamp(x + this.drag.dx, 3, G.NX * 0.8); if (!G.floor) b.y = clamp(y + this.drag.dy, 3, G.NY - 3); G.rasterize(); },
-      up() { this.drag = null; },
+      // re-rasterise the bodies; cells that stop being solid restart from the free stream
+      reras() { const G = this.G, old = G.solid.slice(); G.rasterize(); const q = G.inf(); for (let k = 0; k < old.length; k++) if (old[k] && !G.solid[k]) for (let c = 0; c < 4; c++) G.U[c][k] = q[c]; },
+      shape(b) { if (!b.pts0) { b.pts0 = b.pts.map((p) => p.slice()); b.ang = 0; b.k = 1; } const c = Math.cos(-b.ang), sn = Math.sin(-b.ang); b.pts = b.pts0.map(([x, y]) => [b.k * (x * c - y * sn), b.k * (x * sn + y * c)]); this.reras(); },
+      newBody(kind, x, y, P) { const G = this.G, L = G.NX * 0.2; let pts;
+        if (kind === "wedge") pts = [[0, 0], [L, Math.tan(12 * Math.PI / 180) * L], [L, -Math.tan(12 * Math.PI / 180) * L]];
+        else if (kind === "ball") { const r = G.NY * 0.09; pts = []; for (let k = 0; k < 24; k++) pts.push([r * Math.cos(k * Math.PI / 12), r * Math.sin(k * Math.PI / 12)]); }
+        else if (kind === "plate") pts = [[-L * 0.5, -1.2], [L * 0.5, -1.2], [L * 0.5, 1.2], [-L * 0.5, 1.2]];
+        else { const cx = P.reduce((a, p) => a + p[0], 0) / P.length, cy = P.reduce((a, p) => a + p[1], 0) / P.length; pts = P.map(([a, c]) => [a - cx, c - cy]); x = cx; y = cy; }
+        const b = { x: clamp(x, 3, G.NX * 0.85), y: clamp(y, 3, G.NY - 3), pts }; G.bodies.push(b); this.shape(b); this.sel = b; this.page = "body"; F.buildCtl(); },
+      down(X, Y) { const [x, y] = this.T.s2g(X, Y), G = this.G;
+        if (this.tool === "draw") { this.path = [[x, y]]; return; }
+        if (this.tool === "wedge" || this.tool === "ball" || this.tool === "plate") { this.newBody(this.tool, x, y); return; }
+        const b = G.pick(x, y);
+        if (this.tool === "erase") { if (b) { G.bodies = G.bodies.filter((q) => q !== b); if (this.sel === b) this.sel = null; this.reras(); F.buildCtl(); } return; }
+        if (b) { const ch = b !== this.sel; this.sel = b; this.drag = { b, dx: b.x - x, dy: b.y - y }; if (ch && this.page === "body") F.buildCtl(); } },
+      move(X, Y) { const [x, y] = this.T.s2g(X, Y);
+        if (this.path) { const l = this.path[this.path.length - 1]; if (Math.hypot(x - l[0], y - l[1]) > 1) this.path.push([x, y]); return; }
+        if (!this.drag) return; const b = this.drag.b, G = this.G; b.x = clamp(x + this.drag.dx, 3, G.NX * 0.85); if (!G.floor) b.y = clamp(y + this.drag.dy, 3, G.NY - 3); this.reras(); },
+      up() { this.drag = null; if (this.path) { const P = this.path; this.path = null; if (P.length >= 4) this.newBody("free", 0, 0, P); } },
       draw(g, W, Hh) {
         const G = this.G, T = this.T, f = G.field(this.view, this.buf); let lo = 0, hi = 1;
         if (this.view === "schlieren") { let m = 0; for (let k = 0; k < f.length; k++) if (f[k] > m) m = f[k]; this.smax += (Math.max(0.05, m) - this.smax) * 0.2; hi = this.smax * 0.35; }
@@ -445,14 +599,31 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const off = fieldImage(this, G.NX, G.NY, (k) => f[k], this.luts[this.view], lo, hi, [40, 44, 52]); blitGrid(g, off, T, G.NX, G.NY);
         g.fillStyle = "rgba(255,255,255,.9)"; g.font = "700 15px system-ui"; g.textAlign = "left"; g.fillText(`Mach ${this.mach.toFixed(1)}`, 14, 76);
         g.font = "11px system-ui"; g.fillStyle = "rgba(255,255,255,.6)"; g.fillText(T.rot ? "flow ↑" : "flow →", 14, 92);
+        if (this.path) { g.strokeStyle = "#ff3d7f"; g.lineWidth = 2.5; g.beginPath(); this.path.forEach(([x, y], i) => { const [X, Y] = T.g2s(x, y); if (i) g.lineTo(X, Y); else g.moveTo(X, Y); }); g.stroke(); }
+        if (this.sel && G.bodies.includes(this.sel)) { const [X, Y] = T.g2s(this.sel.x, this.sel.y); g.strokeStyle = "rgba(255,61,127,.9)"; g.lineWidth = 2; g.beginPath(); g.arc(X, Y, 6, 0, 7); g.stroke(); }
         legend(g, W, this.luts[this.view], { schlieren: "Schlieren (density gradient)", mach: "Mach number", p: "Pressure" }[this.view], this.view === "schlieren" ? "" : "low", this.view === "schlieren" ? "" : "high");
       },
-      controls() { return [
-        { type: "slider", key: "mach", label: "Mach", min: 1.2, max: 6, step: 0.1, value: this.mach, fmt: (v) => v.toFixed(1) },
-        { type: "chips", key: "view", label: "Show", value: this.view, items: [["schlieren", "Schlieren"], ["mach", "Mach"], ["p", "Pressure"]] },
-        { type: "acts", items: [["reset", "Reset"]] }]; },
-      set(k, v) { if (k === "mach") { this.mach = v; this.G.setMach(v); } else if (k === "view") this.view = v; },
-      act(a) { if (a === "reset") { const G = this.G; G.bodies = []; G.solid.fill(0); G.fill(); this.scene.make(G, G.NX, G.NY); G.setMach(this.mach); } },
+      pages() { const b = this.sel && this.G.bodies.includes(this.sel) ? this.sel : null, tl = (k, l) => [k, l, this.tool === k ? "on" : ""];
+        return [
+          { k: "draw", label: "Draw", rows: [{ type: "acts", pause: false, items: [tl("move", "✥ Move"), tl("draw", "✎ Draw"), tl("wedge", "◀ Wedge"), tl("ball", "● Ball"), tl("plate", "▬ Plate"), tl("erase", "Erase")] },
+            { type: "acts", items: [["clear", "Clear bodies"], ["reset", "Reset flow"]] }] },
+          { k: "body", label: "Body", rows: b ? [
+            { type: "slider", key: "aoa", label: "Angle of attack", min: -40, max: 40, step: 1, value: Math.round((b.ang || 0) * 180 / Math.PI), fmt: (v) => v + "°" },
+            { type: "slider", key: "size", label: "Size", min: 0.4, max: 2.5, step: 0.05, value: b.k || 1, fmt: (v) => v.toFixed(2) + "×" },
+            { type: "acts", pause: false, items: [["delbody", "Delete body"]] }] : [{ type: "text", text: "Tap a body (✥ Move) to select it" }] },
+          { k: "flow", label: "Flow", rows: [
+            { type: "slider", key: "mach", label: "Mach", min: 1.2, max: 6, step: 0.1, value: this.mach, fmt: (v) => v.toFixed(1) },
+            { type: "chips", key: "view", label: "Show", value: this.view, items: [["schlieren", "Schlieren"], ["mach", "Mach"], ["p", "Pressure"]] },
+            { type: "chips", key: "walls", label: "Tunnel walls", value: this.G.walls ? 1 : 0, items: [[0, "Open"], [1, "Walls"]] },
+            { type: "acts", items: [["reset", "Reset flow"]] }] }]; },
+      set(k, v) { const b = this.sel;
+        if (k === "mach") { this.mach = v; this.G.setMach(v); } else if (k === "view") this.view = v; else if (k === "walls") this.G.walls = !!v;
+        else if (b && k === "aoa") { if (!b.pts0) this.shape(b); b.ang = v * Math.PI / 180; this.shape(b); } else if (b && k === "size") { if (!b.pts0) this.shape(b); b.k = v; this.shape(b); } },
+      act(a) { const G = this.G;
+        if (["move", "draw", "wedge", "ball", "plate", "erase"].includes(a)) this.tool = a;
+        else if (a === "clear") { G.bodies = []; this.sel = null; this.reras(); }
+        else if (a === "delbody" && this.sel) { G.bodies = G.bodies.filter((q) => q !== this.sel); this.sel = null; this.reras(); }
+        else if (a === "reset") { G.fill(); G.setMach(this.mach); } },
     };
 
     return F;

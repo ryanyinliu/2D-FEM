@@ -377,11 +377,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     const keep = [], regOf = [];
     let minAng = 180;
+    // a triangle whose corners all lie on one circle or arc sits inside that circle (between its chords and the curve).
+    // The region locator traces curves with chords, so such slivers can test on the wrong side: use the exact side instead.
+    const vSegs = new Map(); for (const sg of segs) for (const v of [sg.a, sg.b]) { if (!vSegs.has(v)) vSegs.set(v, []); vSegs.get(v).push(sg); }
+    const faceOk = (f) => f >= 0 && R.faces[f] && R.faces[f].kind !== "void" ? f : -1;
+    const arcFace = (i, j, k) => {
+      const si = vSegs.get(i), sj = vSegs.get(j), sk2 = vSegs.get(k); if (!si || !sj || !sk2) return null;
+      for (const sg of si) { const e = sg.e; if (e.kind !== "circle" && e.kind !== "arc") continue;
+        if (!sj.some((q) => q.e === e) || !sk2.some((q) => q.e === e)) continue;
+        const pc = sg.pc, ccw = (e.kind === "circle" ? 1 : Math.sign(e.sweep)) * (pc.t1 - pc.t0) > 0;
+        return faceOk(ccw ? pc.left : pc.right); }
+      return null; };
     for (let t = 0; t < T.length; t += 3) {
       const a = P[T[t]], b = P[T[t + 1]], c = P[T[t + 2]];
       const ar = 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
       if (Math.abs(ar) < 1e-12 * hmin * hmin) continue;
-      const f = insideF((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3);
+      const gx = (a[0] + b[0] + c[0]) / 3, gy = (a[1] + b[1] + c[1]) / 3;
+      const af = T[t] < bp.length && T[t + 1] < bp.length && T[t + 2] < bp.length ? arcFace(T[t], T[t + 1], T[t + 2]) : null;
+      const f = af != null ? af : insideF(gx, gy);
       if (f < 0 || inBand((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3)) continue;
       if (ar > 0) keep.push(T[t], T[t + 1], T[t + 2]); else keep.push(T[t], T[t + 2], T[t + 1]);
       regOf.push(f);
