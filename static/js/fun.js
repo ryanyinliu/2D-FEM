@@ -590,8 +590,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (o.type === "steel") { g.fillStyle = "rgba(150,160,172,.75)"; g.fillRect(-w / 2, -h / 2, w, h); }
           else { const a = o.ang - (o.rot || 0), ca = Math.cos(a), sa = -Math.sin(a), gr = g.createLinearGradient(-ca * Math.max(w, h) / 2, -sa * Math.max(w, h) / 2, ca * Math.max(w, h) / 2, sa * Math.max(w, h) / 2);
             gr.addColorStop(0, "#2f6bff"); gr.addColorStop(0.5, "#ddd"); gr.addColorStop(0.5001, "#ddd"); gr.addColorStop(1, "#ff3b3b"); g.fillStyle = gr; g.fillRect(-w / 2, -h / 2, w, h);
-            g.fillStyle = "#fff"; g.font = `700 ${Math.max(9, Math.min(w, h) * 0.45)}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; const r = Math.max(w, h) * 0.32;
-            g.fillText("N", ca * r * (w >= h ? 1 : 0.6), sa * r * (w >= h ? 0.6 : 1)); g.fillText("S", -ca * r * (w >= h ? 1 : 0.6), -sa * r * (w >= h ? 0.6 : 1)); }
+            // N and S inside the magnet, a quarter of the way from the centre along the magnetisation, when they fit
+            const ext = Math.abs(ca) * w + Math.abs(sa) * h, side = Math.abs(sa) * w + Math.abs(ca) * h, fs = Math.min(side * 0.55, ext * 0.32, 22), r = ext * 0.27;
+            g.fillStyle = "#fff"; g.font = `700 ${fs}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle";
+            if (fs >= 9) { g.fillText("N", ca * r, sa * r); g.fillText("S", -ca * r, -sa * r); } }
           g.strokeStyle = sel ? "#fff" : "rgba(0,0,0,.6)"; g.lineWidth = sel ? 2.5 : 1; g.strokeRect(-w / 2, -h / 2, w, h); }
         g.restore();
       },

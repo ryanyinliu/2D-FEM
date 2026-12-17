@@ -164,7 +164,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (R.view) [x0, y0, x1, y1] = [R.view[0], R.view[1] * sy, R.view[2], R.view[3] * sy];
       const draw = () => {
         const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(50, r.width), Hh = Math.max(50, r.height), pw = Math.round(W * dpr), ph = Math.round(Hh * dpr);
-        cv.width = pw; cv.height = ph; const g = cv.getContext("2d"), pad = 18 * dpr, top = 34 * dpr, bot = 46 * dpr;
+        cv.width = pw; cv.height = ph; const g = cv.getContext("2d"), pad = 18 * dpr, top = 46 * dpr, bot = 46 * dpr;
         const s = Math.min((pw - 2 * pad) / (x1 - x0 || 1), (ph - top - bot) / (y1 - y0 || 1)), ox = (pw - s * (x1 - x0)) / 2, oy = top + (ph - top - bot - s * (y1 - y0)) / 2;
         const X = (x) => ox + (x - x0) * s, Y = (y) => oy + (y1 - y * sy) * s;
         g.fillStyle = "#04060c"; g.fillRect(0, 0, pw, ph);
@@ -182,15 +182,26 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         }
         g.putImageData(img, 0, 0);
         g.font = `600 ${12 * dpr}px system-ui`; g.textBaseline = "middle";
-        for (const pr of R.probes || []) { const px = X(pr.x), py = Y(pr.y); g.strokeStyle = "#fff"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(px, py, 6 * dpr, 0, 7); g.stroke(); g.fillStyle = "#000"; g.beginPath(); g.arc(px, py, 2.5 * dpr, 0, 7); g.fill();
-          g.fillStyle = "rgba(4,6,12,.75)"; const tw = g.measureText(pr.label).width; const lx = Math.min(pw - tw - 12 * dpr, px + 10 * dpr); g.fillRect(lx - 4 * dpr, py - 20 * dpr, tw + 8 * dpr, 16 * dpr); g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(pr.label, lx, py - 12 * dpr); }
+        // probes: markers first, then each label at the first corner around its marker that is clear of the
+        // markers, the other labels and the canvas edge
+        const probes = (R.probes || []).map((pr) => ({ pr, px: X(pr.x), py: Y(pr.y) })), taken = probes.map((q) => [q.px - 8 * dpr, q.py - 8 * dpr, q.px + 8 * dpr, q.py + 8 * dpr]);
+        for (const q of probes) { g.strokeStyle = "#fff"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(q.px, q.py, 6 * dpr, 0, 7); g.stroke(); g.fillStyle = "#000"; g.beginPath(); g.arc(q.px, q.py, 2.5 * dpr, 0, 7); g.fill(); }
+        const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+        for (const q of probes) { const tw = g.measureText(q.pr.label).width, bw = tw + 8 * dpr, bh = 16 * dpr, o = 10 * dpr;
+          const cands = [[q.px + o, q.py - o - bh], [q.px - o - bw, q.py - o - bh], [q.px + o, q.py + o], [q.px - o - bw, q.py + o], [q.px - bw / 2, q.py - o - bh - 4 * dpr], [q.px - bw / 2, q.py + o + 4 * dpr]]
+            .map(([x, y]) => [Math.max(2 * dpr, Math.min(pw - bw - 2 * dpr, x)), Math.max(top - 6 * dpr, Math.min(ph - bot - bh, y))]);
+          let best = cands[0], bc = Infinity; for (const [x, y] of cands) { const r = [x, y, x + bw, y + bh], c = taken.filter((t) => hit(r, t)).length * 10 + Math.hypot(x + bw / 2 - q.px, y + bh / 2 - q.py) / (40 * dpr); if (c < bc) { bc = c; best = [x, y]; } }
+          taken.push([best[0], best[1], best[0] + bw, best[1] + bh]); g.fillStyle = "rgba(4,6,12,.8)"; g.fillRect(best[0], best[1], bw, bh); g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(q.pr.label, best[0] + 4 * dpr, best[1] + bh / 2); }
         // legend
         const lw = Math.min(pw * 0.6, 260 * dpr), lx = (pw - lw) / 2, ly = ph - 30 * dpr;
         for (let i = 0; i < lw; i++) { const v = R.log && lo > 0 ? Math.exp(tlo + (thi - tlo) * i / lw) : lo + (hi - lo) * i / lw, cc = col(v); g.fillStyle = `rgb(${cc[0] | 0},${cc[1] | 0},${cc[2] | 0})`; g.fillRect(lx + i, ly, 1, 10 * dpr); }
         const fm = (v) => Math.abs(v) >= 1000 || (Math.abs(v) < 0.01 && v !== 0) ? v.toExponential(2) : +v.toPrecision(3);
         g.fillStyle = "#fff"; g.textAlign = "right"; g.fillText(String(fm(R.log && lo > 0 ? Math.exp(tlo) : lo)), lx - 6 * dpr, ly + 5 * dpr); g.textAlign = "left"; g.fillText(String(fm(hi)), lx + lw + 6 * dpr, ly + 5 * dpr);
         g.textAlign = "center"; g.fillText(`${R.field}${R.unit ? " [" + R.unit + "]" : ""}${R.log ? " · log scale" : ""}`, pw / 2, ly + 22 * dpr);
-        g.textAlign = "left"; g.fillStyle = "rgba(255,255,255,.75)"; g.fillText(`${R.title} · ${R.nt} elements · dimensions in ${R.units}${sy !== 1 ? ` · thickness drawn ${sy}×` : ""}`, 10 * dpr, 16 * dpr);
+        // title on two lines, each shrunk to fit the width
+        const fitText = (t, x, y, px, col, wt) => { g.font = `${wt} ${px * dpr}px system-ui`; const w = g.measureText(t).width, room = pw - 20 * dpr; if (w > room) g.font = `${wt} ${Math.max(7, px * room / w) * dpr}px system-ui`; g.fillStyle = col; g.fillText(t, x, y); };
+        g.textAlign = "left"; fitText(R.title, 10 * dpr, 14 * dpr, 13, "rgba(255,255,255,.92)", 700);
+        fitText(`${R.nt} elements · dimensions in ${R.units}${sy !== 1 ? ` · thickness drawn ${sy}×` : ""}`, 10 * dpr, 31 * dpr, 11, "rgba(255,255,255,.6)", 500); g.font = `600 ${12 * dpr}px system-ui`;
         if (cv._tap) { const [tx, ty, v] = cv._tap; g.fillStyle = "#fff"; g.beginPath(); g.arc(tx * dpr, ty * dpr, 4 * dpr, 0, 7); g.fill(); const lab = `${fm(v)} ${R.unit}`, w = g.measureText(lab).width; g.fillStyle = "rgba(0,0,0,.8)"; g.fillRect(tx * dpr + 8 * dpr, ty * dpr - 10 * dpr, w + 10 * dpr, 20 * dpr); g.fillStyle = "#ffd27f"; g.fillText(lab, tx * dpr + 13 * dpr, ty * dpr); }
         cv._map = { X, Y, s, ox, oy, dpr };
       };

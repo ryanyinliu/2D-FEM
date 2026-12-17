@@ -203,11 +203,16 @@
     let [lo, hi] = st.sk.entities.length ? st.sk.bbox() : [[0, 0], [1, 1]];
     const res = st.tab === "results" && st.solver;
     if (res && st.sk.airfoil) { const c = st.sk.airfoil.chord; lo = [-0.4 * c, -0.7 * c]; hi = [1.6 * c, 0.7 * c]; }   // results: frame the section, not the 30-chord far field
+    // result labels that point at the top or bottom edge of the model get a strip of room there for their bubble,
+    // so the bubble does not have to sit on the model
+    let eT = 0, eB = 0;
+    if (res) { let its = []; try { its = plotLabelItems(); } catch (e) { its = []; } const hgt = hi[1] - lo[1] || 1;
+      if (its.some((it) => it.p[1] > hi[1] - 0.12 * hgt)) eT = 58; if (its.some((it) => it.p[1] < lo[1] + 0.12 * hgt)) eB = 58; }
     if (landscape()) {                               // colour bar is a vertical strip on the left
       const left = res ? 74 : 0, W = V.W;
-      V.W = W - left; V.fit(lo, hi, 0.05, 40, st.tab === "sketch" ? 56 : 10); V.W = W;
+      V.W = W - left; V.fit(lo, hi, 0.05, 40 + eT, (st.tab === "sketch" ? 56 : 10) + eB); V.W = W;
       V.cx -= (left / 2) / V.s;
-    } else V.fit(lo, hi, 0.06, 44, res ? 60 : (st.tab === "sketch" ? 64 : 14));
+    } else V.fit(lo, hi, 0.06, 44 + eT, (res ? 60 : (st.tab === "sketch" ? 64 : 14)) + eB);
     if (railOn()) { const rw = 60, W = V.W, cx = V.cx; V.W = W - rw; V.fit(lo, hi, 0.06, 44, 64); V.W = W; V.cx = (lo[0] + hi[0]) / 2 + (LS.get("fsm.rail", "left") === "right" ? 1 : -1) * (rw / 2) / V.s; void cx; }
     st.raster = null; render();
   }
@@ -298,20 +303,27 @@
     if (!o.yr) { const pad = (y1 - y0) * 0.05; y0 -= pad; y1 += pad; }
     const xt = FS.ticksQ(x0, x1, 5, o.xq || null), yt = FS.ticksQ(y0, y1, 5, o.yq || null);
     const lab = (v, q) => U.num(q ? U.toDisp(v, q) : v, 4);
-    const ylabs = yt.map((v) => lab(v, o.yq)), ml = Math.max(...ylabs.map((t) => g.measureText(t).width), 10) + (o.yl ? 24 : 10), mr = 12, mt = series.some((S) => S.label) ? 22 : 10, mb = o.xl ? 38 : 22;
+    const ylabs = yt.map((v) => lab(v, o.yq)), ml = Math.max(...ylabs.map((t) => g.measureText(t).width), 10) + (o.yl ? 24 : 10), mr = 12, mb = o.xl ? 38 : 22;
+    // legend: series names left to right, wrapping onto more rows when they do not fit the width
+    g.font = "600 11px system-ui"; const leg = []; { let lx = ml + 2, row = 0; for (const S of series) if (S.label) { const w = g.measureText(S.label).width + 18; if (lx > ml + 2 && lx + w > W - 4) { lx = ml + 2; row++; } leg.push([S, lx, 13 + row * 16]); lx += w + 12; } }
+    const mt = leg.length ? 10 + 16 * (1 + Math.max(...leg.map((l) => (l[2] - 13) / 16))) : 10; g.font = "11px system-ui";
     const PW = W - ml - mr, PH = H - mt - mb;
     const X = (x) => ml + (x - x0) / (x1 - x0) * PW, Y = (y) => o.invert ? mt + (y - y0) / (y1 - y0) * PH : mt + PH - (y - y0) / (y1 - y0) * PH;
     g.strokeStyle = "#e3e8ee"; g.lineWidth = 1;
     yt.forEach((v, k) => { const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(ml, y); g.lineTo(ml + PW, y); g.stroke(); g.textAlign = "right"; g.fillText(ylabs[k], ml - 5, y + 4); });
     g.textAlign = "center";
-    for (const v of xt) { const x = Math.round(X(v)) + 0.5; g.beginPath(); g.moveTo(x, mt); g.lineTo(x, mt + PH); g.stroke(); g.fillText(lab(v, o.xq), x, mt + PH + 14); }
+    // x tick labels: kept inside the canvas, and any that would touch the previous one are left out
+    let xEnd = -Infinity;
+    for (const v of xt) { const x = Math.round(X(v)) + 0.5; g.beginPath(); g.moveTo(x, mt); g.lineTo(x, mt + PH); g.stroke();
+      const t = lab(v, o.xq), w = g.measureText(t).width, cx = Math.max(w / 2 + 2, Math.min(W - w / 2 - 2, x)); if (cx - w / 2 < xEnd + 6) continue; g.fillText(t, cx, mt + PH + 14); xEnd = cx + w / 2; }
     g.strokeStyle = "#9aa7b4"; g.strokeRect(ml + 0.5, mt + 0.5, PW, PH);
     if (x0 < 0 && x1 > 0) { g.strokeStyle = "#b0bcc8"; g.beginPath(); g.moveTo(Math.round(X(0)) + 0.5, mt); g.lineTo(Math.round(X(0)) + 0.5, mt + PH); g.stroke(); }
     if (y0 < 0 && y1 > 0) { g.strokeStyle = "#b0bcc8"; g.beginPath(); g.moveTo(ml, Math.round(Y(0)) + 0.5); g.lineTo(ml + PW, Math.round(Y(0)) + 0.5); g.stroke(); }
     const unitOf = (q) => q && U.label(q) ? " " + U.label(q) : "";
     g.fillStyle = "#37474f"; g.font = "600 11px system-ui";
-    if (o.xl) g.fillText(o.xl + unitOf(o.xq), ml + PW / 2, H - 6);
-    if (o.yl) { g.save(); g.translate(11, mt + PH / 2); g.rotate(-Math.PI / 2); g.fillText(o.yl + unitOf(o.yq) + (o.invert ? " (axis reversed)" : ""), 0, 0); g.restore(); }
+    const fitFont = (t, room) => { g.font = "600 11px system-ui"; const w = g.measureText(t).width; if (w > room) g.font = `600 ${Math.max(7, 11 * room / w)}px system-ui`; };
+    if (o.xl) { const t = o.xl + unitOf(o.xq); fitFont(t, W - 8); const hw = g.measureText(t).width / 2; g.fillText(t, Math.max(4 + hw, Math.min(ml + PW / 2, W - 4 - hw)), H - 6); }
+    if (o.yl) { const t = o.yl + unitOf(o.yq) + (o.invert ? " (axis reversed)" : ""); fitFont(t, PH - 4); g.save(); g.translate(11, mt + PH / 2); g.rotate(-Math.PI / 2); g.fillText(t, 0, 0); g.restore(); }
     g.save(); g.beginPath(); g.rect(ml, mt, PW, PH); g.clip();
     for (const h of o.hlines || []) if (isFinite(h.y)) { g.strokeStyle = h.col || "#78909c"; g.lineWidth = 1; g.setLineDash(h.dash || [5, 4]); g.beginPath(); g.moveTo(ml, Y(h.y)); g.lineTo(ml + PW, Y(h.y)); g.stroke(); g.setLineDash([]); }
     for (const S of series) {
@@ -321,8 +333,8 @@
       if (S.dots) for (const [x, y] of S.pts) if (isFinite(x) && isFinite(y)) { g.beginPath(); g.arc(X(x), Y(y), 3, 0, 7); g.fill(); }
     }
     g.restore();
-    let lx = ml + 2; g.font = "600 11px system-ui"; g.textAlign = "left";
-    for (const S of series) if (S.label) { g.fillStyle = S.col; g.fillRect(lx, 7, 14, 3); g.fillText(S.label, lx + 18, 13); lx += g.measureText(S.label).width + 30; }
+    g.textAlign = "left";
+    for (const [S, lx, ly] of leg) { g.font = "600 11px system-ui"; const room = W - 4 - (lx + 18), w = g.measureText(S.label).width; if (w > room) g.font = `600 ${Math.max(7, 11 * room / w)}px system-ui`; g.fillStyle = S.col; g.fillRect(lx, ly - 6, 14, 3); g.fillText(S.label, lx + 18, ly); }
     return { X, Y, x0, x1, y0, y1, xt, yt, ml, mt, PW, PH };
   }
   function xyPlot(cv, series, o) { return chart(cv, series, o); }
@@ -412,21 +424,28 @@
     }
     // contour lines (marching squares on the grid)
     g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 1; g.font = "10px system-ui"; g.fillStyle = "#fff";
-    const placed = [];                 // label boxes already drawn: a label never sits on another one
+    // each line is labelled at its right-most point whose label box is clear of the other labels; the lines are
+    // then drawn with a gap under every label, so no line runs through a number
+    const placed = [], lines = [], envPts = [];   // the torque envelope, sampled every couple of pixels
+    M.env.forEach((t, b) => { if (!b) return; const x0 = X(M.nmax * (b - 1) / M.NN), y0 = Y(M.env[b - 1]), x1 = X(M.nmax * b / M.NN), y1 = Y(t), n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2)); for (let i = 0; i <= n; i++) envPts.push([x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n]); });
     for (const lev of [0.8, 0.85, 0.9, 0.93, 0.95]) {
-      const cand = []; g.beginPath();
+      const segs = [];
       for (let a = 0; a < M.NT; a++) for (let b = 0; b < M.NN; b++) {
         const v = [M.map[a][b], M.map[a][b + 1], M.map[a + 1][b + 1], M.map[a + 1][b]]; if (v.some((x) => !isFinite(x))) continue;
         const P = [[b, a], [b + 1, a], [b + 1, a + 1], [b, a + 1]], pts = [];
         for (let i = 0; i < 4; i++) { const j = (i + 1) % 4, fa = v[i] - lev, fb = v[j] - lev; if ((fa < 0) !== (fb < 0)) { const t = fa / (fa - fb); pts.push([P[i][0] + t * (P[j][0] - P[i][0]), P[i][1] + t * (P[j][1] - P[i][1])]); } }
-        if (pts.length >= 2) { const q = pts.map(([bb, aa]) => [X(M.nmax * bb / M.NN), Y(M.Tmax * aa / M.NT)]); g.moveTo(q[0][0], q[0][1]); g.lineTo(q[1][0], q[1][1]); cand.push(q[0]); }
+        if (pts.length >= 2) segs.push(pts.slice(0, 2).map(([bb, aa]) => [X(M.nmax * bb / M.NN), Y(M.Tmax * aa / M.NT)]));
       }
-      g.stroke();
-      // label at the right-most point of the line whose box (30 x 12 px) is clear of the other labels
-      cand.sort((p, q) => q[0] - p[0]);
-      const lab = cand.find(([x, y]) => x - 26 >= ml && placed.every(([px, py]) => Math.abs(px - x) > 32 || Math.abs(py - y) > 13));
-      if (lab) { placed.push(lab); g.fillText(Math.round(lev * 100) + " %", lab[0] - 26, lab[1] - 3); }
+      lines.push(segs);
+      const t = Math.round(lev * 100) + " %", w = g.measureText(t).width + 6, cand = segs.map((q) => [(q[0][0] + q[1][0]) / 2, (q[0][1] + q[1][1]) / 2]).sort((p, q) => q[0] - p[0]);
+      const box = ([x, y]) => [x - w / 2, y - 7, x + w / 2, y + 7], hit = (A, B) => A[0] < B[2] && B[0] < A[2] && A[1] < B[3] && B[1] < A[3];
+      const onEnv = (b) => envPts.some(([x, y]) => x > b[0] - 2 && x < b[2] + 2 && y > b[1] - 2 && y < b[3] + 2);
+      const lab = cand.find((c) => { const b = box(c); return b[0] >= ml + 2 && b[2] <= ml + PW - 2 && b[1] >= mt + 2 && b[3] <= mt + PH - 2 && placed.every((o) => !hit(b, o.b)) && !onEnv(b); });
+      if (lab) placed.push({ b: box(lab), t, x: lab[0], y: lab[1] });
     }
+    const inBox = (q, b) => Math.max(q[0][0], q[1][0]) > b[0] - 1 && Math.min(q[0][0], q[1][0]) < b[2] + 1 && Math.max(q[0][1], q[1][1]) > b[1] - 1 && Math.min(q[0][1], q[1][1]) < b[3] + 1;
+    g.beginPath(); for (const segs of lines) for (const q of segs) if (!placed.some((o) => inBox(q, o.b))) { g.moveTo(q[0][0], q[0][1]); g.lineTo(q[1][0], q[1][1]); } g.stroke();
+    g.textAlign = "center"; g.textBaseline = "middle"; for (const o of placed) g.fillText(o.t, o.x, o.y); g.textBaseline = "alphabetic";
     // maximum-torque envelope
     g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); M.env.forEach((t, b) => { const x = X(M.nmax * b / M.NN), y = Y(t); if (b) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke();
     // axes

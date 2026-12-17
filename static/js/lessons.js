@@ -42,16 +42,131 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1 - hd * 0.7 * Math.cos(a), y1 - hd * 0.7 * Math.sin(a)); g.stroke();
     g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - hd * Math.cos(a - 0.42), y1 - hd * Math.sin(a - 0.42)); g.lineTo(x1 - hd * Math.cos(a + 0.42), y1 - hd * Math.sin(a + 0.42)); g.closePath(); g.fill();
   };
-  const label = (g, s, x, y, col, size, align, base) => { g.fillStyle = col || C.ink; g.font = `600 ${size || 13}px system-ui`; g.textAlign = align || "center"; g.textBaseline = base || "middle"; g.fillText(s, x, y); };
+  // Labels and small graphs are collected while a frame is drawn and placed at the end. The placer looks at the
+  // finished picture (a low-resolution copy of the canvas) and puts each graph and label at the nearest spot that
+  // is clear of the drawing, inside the frame and clear of other labels; labels get a dark backing.
+  let LQ = null, GQ = null;
+  const label = (g, s, x, y, col, size, align, base) => {
+    const L = { s: String(s), x, y, col: col || C.ink, size: size || 13, align: align || "center", base: base || "middle", m: g.getTransform() };
+    if (LQ) LQ.push(L); else placeAll(g, [], [L]);
+  };
+  function busyMap(g) {
+    const c = g.canvas; if (!c || !c.width || typeof document === "undefined") return null;
+    const k = Math.max(1, Math.ceil(Math.max(c.width, c.height) / 320)), w = Math.ceil(c.width / k), h = Math.ceil(c.height / k);
+    let o = busyMap.c; if (!o) o = busyMap.c = document.createElement("canvas"); if (o.width !== w || o.height !== h) { o.width = w; o.height = h; }
+    const og = o.getContext("2d", { willReadFrequently: true }); og.globalCompositeOperation = "copy"; og.imageSmoothingEnabled = true; og.drawImage(c, 0, 0, w, h);
+    const d = og.getImageData(0, 0, w, h).data, b = new Uint8Array(w * h);
+    // busy = an edge (a line, an outline, text): a clear step in brightness to a neighbour. Flat fills and the
+    // background gradient are fine to sit on; faint guide lines are too.
+    const v = new Int16Array(w * h); for (let i = 0; i < w * h; i++) v[i] = Math.max(d[4 * i], d[4 * i + 1], d[4 * i + 2]);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x;
+      if (x + 1 < w && Math.abs(v[i] - v[i + 1]) > 30) b[i] = b[i + 1] = 1;
+      if (y + 1 < h && Math.abs(v[i] - v[i + w]) > 30) b[i] = b[i + w] = 1; }
+    // prefix sums: busy count in any box in O(1)
+    // prefix sums: busy count in any box in O(1). Labels may sit on a flat fill (edges map); graphs may not (any map).
+    const sums = (b) => { const S = new Int32Array((w + 1) * (h + 1)); for (let y = 0; y < h; y++) { let r = 0; for (let x = 0; x < w; x++) { r += b[y * w + x]; S[(y + 1) * (w + 1) + x + 1] = S[y * (w + 1) + x + 1] + r; } } return S; };
+    const any = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) any[i] = b[i] || v[i] > 44 ? 1 : 0;
+    const M = { k, w, h, extra: [] }, SE = sums(b), SA = sums(any);
+    M.busy = (x0, y0, x1, y1, all) => {   // device px → fraction of the box that is drawing
+      const S = all ? SA : SE, a = Math.max(0, Math.floor(x0 / k)), bb = Math.max(0, Math.floor(y0 / k)), cc = Math.min(w, Math.ceil(x1 / k)), dd = Math.min(h, Math.ceil(y1 / k));
+      if (cc <= a || dd <= bb) return 1; const n = S[dd * (w + 1) + cc] - S[bb * (w + 1) + cc] - S[dd * (w + 1) + a] + S[bb * (w + 1) + a];
+      let f = n / ((cc - a) * (dd - bb)); for (const r of M.extra) { const ox = Math.min(x1, r[2]) - Math.max(x0, r[0]), oy = Math.min(y1, r[3]) - Math.max(y0, r[1]); if (ox > 0 && oy > 0) f += 2 * ox * oy / ((x1 - x0) * (y1 - y0)); }
+      return f; };
+    return M;
+  }
+  // the best spot for a w×h box (device px) wanted at (x, y): clear of drawing, close to where it was asked for
+  function spot(M, Wd, Hd, x, y, w, h, reach, sx, sy, all) {
+    const fit = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), m = 3;
+    let best = null;
+    for (let ry = -reach; ry <= reach; ry++) for (let rx = -reach; rx <= reach; rx++) {
+      const X = fit(x + rx * sx, m, Wd - w - m), Y = fit(y + ry * sy, m, Hd - h - m);
+      const busy = M ? M.busy(X, Y, X + w, Y + h, all) : 0, dist = Math.hypot((X - x) / Math.max(w, 30), (Y - y) / Math.max(h, 12));
+      const cost = busy * 40 + dist * 0.6 + (X !== x + rx * sx || Y !== y + ry * sy ? 0.05 : 0);
+      if (!best || cost < best[2] - 1e-9) best = [X, Y, cost];
+    }
+    return best;
+  }
+  // Work out where every graph and label goes on the finished picture. Labels with no clear spot are reported
+  // in `fails` (long ones only: a symbol such as "N" or "σ₁" belongs next to its feature).
+  function layout(g, gq, lq, band) {
+    const c = g.canvas && g.canvas.width > 0 ? g.canvas : null, Wd = c ? c.width : 1e4, Hd = c ? c.height : 1e4, M = busyMap(g), out = { gp: [], lp: [], fails: [] };
+    for (const G of gq) {
+      const m = G.m, k = Math.hypot(m.a, m.b) || 1; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.font = "600 11px system-ui"; const tw = G.title ? g.measureText(G.title).width : 0; g.restore();
+      const w = Math.max(G.w, tw + 2) * k, h = (G.h + 16) * k, x = m.a * G.x + m.e, y = m.f + m.d * (G.y - 16);
+      const sp = spot(M, Wd, Hd, x, y, w, h, 6, Math.max(8, w * 0.12), Math.max(8, h * 0.15), true);
+      out.gp.push([G.x + (sp[0] - x) / k, G.y + (sp[1] - y) / k]); if (M) M.extra.push([sp[0], sp[1], sp[0] + w, sp[1] + h]);
+    }
+    let bandX = 0, bandRow = 0; if (band && M) M.extra.push([0, 0, Wd, band.h]);
+    lq.forEach((L, i) => {
+      const m = L.m, k = Math.hypot(m.a, m.b) || 1, rot = Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6, pad = 3;
+      let size = L.size; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.font = `600 ${size}px system-ui`; let w = g.measureText(L.s).width;
+      const maxW = Wd / k - 2 * (pad + 3); if (!rot && w > maxW) { size = Math.max(7, size * maxW / w); g.font = `600 ${size}px system-ui`; w = g.measureText(L.s).width; } g.restore();
+      let h = size * 1.18;
+      let bx = L.align === "center" ? L.x - w / 2 : (L.align === "right" || L.align === "end") ? L.x - w : L.x;
+      let by = L.base === "middle" ? L.y - h / 2 : (L.base === "bottom" || L.base === "alphabetic" || L.base === "ideographic") ? L.y - h * 0.82 : L.y;
+      let m2 = m, back = true;
+      if (band && band.set.has(i)) {   // into the caption band at the top, left to right, row by row
+        const kb = band.k, room = (Wd - 12) / kb - 2 * pad; if (w > room) { size = Math.max(7, size * room / w); g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.font = `600 ${size}px system-ui`; w = g.measureText(L.s).width; g.restore(); h = size * 1.18; }
+        const BW = (w + 2 * pad) * kb; if (bandX && bandX + BW > Wd - 6) { bandX = 0; bandRow++; }
+        m2 = new DOMMatrix([kb, 0, 0, kb, 0, 0]); bx = (6 + bandX) / kb + pad; by = (4 + bandRow * band.row) / kb + pad; bandX += BW + 8; back = false;
+        if (M) M.extra.push([bx * kb - pad, by * kb - pad, (bx + w + pad) * kb, (by + h + pad) * kb]);
+      } else if (!rot) {
+        const BW = (w + 2 * pad) * k, BH = (h + 2 * pad) * k, X = m.a * (bx - pad) + m.e, Y = m.d * (by - pad) + m.f, short = [...L.s].length <= 2;
+        const sp = spot(M, Wd, Hd, X, Y, BW, BH, short ? 3 : 7, short ? BW * 0.4 : Math.max(6, BW * 0.18), BH * (short ? 0.4 : 0.45));
+        bx = (sp[0] - m.e) / m.a + pad; by = (sp[1] - m.f) / m.d + pad;
+        const busy = M ? M.busy(sp[0], sp[1], sp[0] + BW, sp[1] + BH) : 0; if (busy > 0.002 && !short) out.fails.push(i);
+        if (M) M.extra.push([sp[0], sp[1], sp[0] + BW, sp[1] + BH]);
+      }
+      out.lp.push({ bx, by, w, h, size, m: m2, pad, back, col: L.col, s: L.s });
+    });
+    return out;
+  }
+  function render(g, gq, lay) {
+    g.save();
+    gq.forEach((G, i) => { g.setTransform(G.m); G.draw(lay.gp[i][0], lay.gp[i][1]); });
+    for (const P of lay.lp) {
+      g.setTransform(P.m); g.globalAlpha = 1;
+      if (P.back) { g.fillStyle = "rgba(5,9,18,.78)"; g.beginPath(); if (g.roundRect) g.roundRect(P.bx - P.pad, P.by - P.pad + 0.5, P.w + 2 * P.pad, P.h + 2 * P.pad - 1, 5); else g.rect(P.bx - P.pad, P.by - P.pad, P.w + 2 * P.pad, P.h + 2 * P.pad); g.fill(); }
+      g.fillStyle = P.col; g.font = `600 ${P.size}px system-ui`; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(P.s, P.bx, P.by + P.h / 2 + P.size * 0.04);
+    }
+    g.restore();
+  }
+  const placeAll = (g, gq, lq) => render(g, gq, layout(g, gq, lq));
+  // draw one frame of an animation with its labels placed; labels that would sit on the drawing go into a caption
+  // band, for which the scene is drawn again a little smaller
+  function frame(draw, g, W, H, t, P) {
+    const m0 = g.getTransform(); let lq = LQ = [], gq = GQ = [];
+    try { draw(g, W, H, t, P); } finally { LQ = GQ = null; }
+    let lay = layout(g, gq, lq);
+    if (lay.fails.length && W > 120 && H > 90) {
+      const k = Math.hypot(m0.a, m0.b) || 1, cw = g.canvas && g.canvas.width > 0 ? g.canvas.width : W * k, set = new Set(lay.fails);
+      // rows needed for the caption band
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); let x = 0, rows = 1, rowH = 0;
+      for (const i of lay.fails) { const L = lq[i]; const sz = Math.min(L.size, 13) * k; g.font = `600 ${sz}px system-ui`; const bw = g.measureText(L.s).width + 6 * k; rowH = Math.max(rowH, sz * 1.18 + 6 * k + 2 * k); if (x && x + bw > cw - 12 * k) { x = 0; rows++; } x += bw + 8 * k; }
+      g.restore();
+      const bandH = (rows * rowH + 6 * k) / k, s = Math.max(0.62, (H - bandH) / H);
+      g.save(); g.setTransform(m0); bg(g, W, H); g.beginPath(); g.rect(0, bandH, W, H - bandH); g.clip();
+      g.translate((W - W * s) / 2, bandH); g.scale(s, s);
+      lq = LQ = []; gq = GQ = [];
+      try { draw(g, W, H, t, P); } finally { LQ = GQ = null; g.restore(); }
+      lq.forEach((L, i) => { if (set.has(i)) L.size = Math.min(L.size, 13); });
+      lay = layout(g, gq, lq, { set, k, row: rowH, h: rows * rowH + 6 * k });
+    }
+    render(g, gq, lay);
+  }
   const lut = (() => { let L = null; return (v) => { if (!L) { const c = (FS.VIBRANT_MAPS && FS.VIBRANT_MAPS.steel) || [[8, 10, 22], [24, 40, 90], [0, 140, 200], [80, 230, 200], [255, 230, 90], [255, 90, 40], [255, 245, 235]]; L = c; }
     v = Math.max(0, Math.min(1, v)); const t = v * (L.length - 1), k = Math.min(L.length - 2, Math.floor(t)), f = t - k; return `rgb(${(L[k][0] + f * (L[k + 1][0] - L[k][0])) | 0},${(L[k][1] + f * (L[k + 1][1] - L[k][1])) | 0},${(L[k][2] + f * (L[k + 1][2] - L[k][2])) | 0})`; }; })();
   const heat = (v) => { v = Math.max(0, Math.min(1, v)); const r = v < 0.5 ? 51 + v * 2 * 204 : 255, gg = v < 0.5 ? 181 + v * 2 * 40 : 221 - (v - 0.5) * 2 * 131, b = v < 0.5 ? 255 - v * 2 * 175 : 80 - (v - 0.5) * 2 * 26; return `rgb(${r | 0},${gg | 0},${b | 0})`; };
   const fmt = (x, d) => { if (!isFinite(x)) return "\\infty"; const a = Math.abs(x); if (a !== 0 && (a >= 1e5 || a < 1e-3)) { const e = Math.floor(Math.log10(a)), m = x / 10 ** e; return `${m.toFixed(2)}\\times10^{${e}}`; } return (+x.toFixed(d == null ? (a >= 100 ? 0 : a >= 10 ? 1 : 2) : d)).toString(); };
   const graph = (g, x, y, w, h, f, t0, t1, cur, col, title) => {   // a small live plot: f(s) for s in [t0, t1]
-    g.strokeStyle = "rgba(255,255,255,.25)"; g.lineWidth = 1; g.strokeRect(x, y, w, h); g.beginPath(); g.moveTo(x, y + h / 2); g.lineTo(x + w, y + h / 2); g.stroke();
-    g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); for (let i = 0; i <= 80; i++) { const s = t0 + (t1 - t0) * i / 80, v = f(s); const Y = y + h / 2 - v * h * 0.45; if (i) g.lineTo(x + w * i / 80, Y); else g.moveTo(x, Y); } g.stroke();
-    if (cur != null) { const v = f(cur), X = x + w * (cur - t0) / (t1 - t0); g.fillStyle = "#fff"; g.beginPath(); g.arc(X, y + h / 2 - v * h * 0.45, 4, 0, 7); g.fill(); }
-    if (title) label(g, title, x + 4, y + 10, C.dim, 11, "left");
+    const draw = (x, y) => {
+      g.fillStyle = "rgba(5,9,18,.82)"; g.fillRect(x, y, w, h);
+      g.strokeStyle = "rgba(255,255,255,.25)"; g.lineWidth = 1; g.strokeRect(x, y, w, h); g.beginPath(); g.moveTo(x, y + h / 2); g.lineTo(x + w, y + h / 2); g.stroke();
+      g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); for (let i = 0; i <= 80; i++) { const s = t0 + (t1 - t0) * i / 80, v = f(s); const Y = y + h / 2 - v * h * 0.45; if (i) g.lineTo(x + w * i / 80, Y); else g.moveTo(x, Y); } g.stroke();
+      if (cur != null) { const v = f(cur), X = x + w * (cur - t0) / (t1 - t0); g.fillStyle = "#fff"; g.beginPath(); g.arc(X, y + h / 2 - v * h * 0.45, 4, 0, 7); g.fill(); }
+      if (title) { g.fillStyle = C.dim; g.font = "600 11px system-ui"; g.textAlign = "left"; g.textBaseline = "bottom"; g.fillText(title, x, y - 4); }   // above the box, clear of the curve
+    };
+    if (GQ) GQ.push({ x, y, w, h, draw, title, m: g.getTransform() }); else draw(x, y);
   };
   const GAM = 1.4;
   const betaOf = (M, th) => {   // weak oblique-shock angle; null if detached
@@ -182,14 +297,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       bg(g, W, H); const cx = W * 0.34, cy = H / 2, R = Math.min(W * 0.26, H * 0.36) * (0.55 + 0.45 * P.r / 200), tw = Math.max(5, Math.min(R * 0.35, P.t / P.r * R * 3));
       const sh = P.p * P.r / P.t / (P.sphere ? 2 : 1), pulse = 1 + 0.06 * Math.sin(t * 4) * Math.min(1, P.p / 3);
       g.fillStyle = "#0e2a4a"; g.beginPath(); g.arc(cx, cy, R * pulse, 0, 7); g.fill();
-      for (let i = 0; i < 18; i++) { const a = i / 18 * 6.283, L0 = R * 0.35, L1 = R * pulse - 6; if (P.p > 0) arrow(g, cx + Math.cos(a) * L0, cy + Math.sin(a) * L0, cx + Math.cos(a) * (L0 + (L1 - L0) * Math.min(1, 0.4 + P.p / 6)), cy + Math.sin(a) * (L0 + (L1 - L0) * Math.min(1, 0.4 + P.p / 6)), C.ice, 1.6, 7); }
+      for (let i = 0; i < 18; i++) { const a = i / 18 * 6.283, L0 = Math.max(R * 0.35, 17), L1 = R * pulse - 6; if (P.p > 0) arrow(g, cx + Math.cos(a) * L0, cy + Math.sin(a) * L0, cx + Math.cos(a) * (L0 + (L1 - L0) * Math.min(1, 0.4 + P.p / 6)), cy + Math.sin(a) * (L0 + (L1 - L0) * Math.min(1, 0.4 + P.p / 6)), C.ice, 1.6, 7); }
       g.strokeStyle = lut(0.2 + 0.8 * Math.min(1, sh / 300)); g.lineWidth = tw; g.beginPath(); g.arc(cx, cy, R * pulse + tw / 2, 0, 7); g.stroke();
       for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283 + 0.2, rr = R * pulse + tw + 12, tx = -Math.sin(a), ty = Math.cos(a), L = 10 + Math.min(26, sh / 8);
         const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr; arrow(g, px, py, px + tx * L, py + ty * L, C.warm, 2, 7); arrow(g, px, py, px - tx * L, py - ty * L, C.warm, 2, 7); }
       label(g, "p", cx, cy, C.ice, 18); label(g, P.sphere ? "sphere: wall stretched in every direction" : "cylinder: hoop stress around the circumference", W / 2, 16, C.dim, 12);
-      const bx = W * 0.68, bw = W * 0.26, by = H * 0.2, bh = H * 0.6, smax = 400; g.strokeStyle = "rgba(255,255,255,.3)"; g.strokeRect(bx, by, bw, bh);
-      const bars = [["hoop σh", P.p * P.r / P.t / (P.sphere ? 2 : 1), C.warm], ["axial σa", P.p * P.r / (2 * P.t), C.cold]];
-      bars.forEach(([nm, v, col], i) => { const hh = Math.min(bh, bh * v / smax); g.fillStyle = col; g.fillRect(bx + 14 + i * (bw / 2), by + bh - hh, bw / 2 - 28, hh); label(g, nm, bx + i * (bw / 2) + bw / 4, by + bh + 14, col, 12); label(g, `${v.toFixed(0)} MPa`, bx + i * (bw / 2) + bw / 4, by + bh - hh - 10, "#fff", 12); });
+      const bx = W * 0.68, bw = W * 0.26, by = H * 0.2, bh = H * 0.6, smax = Math.max(400, 1.3 * P.p * P.r / P.t / (P.sphere ? 2 : 1)); g.strokeStyle = "rgba(255,255,255,.3)"; g.strokeRect(bx, by, bw, bh);
+      const bars = [["σh", P.p * P.r / P.t / (P.sphere ? 2 : 1), C.warm], ["σa", P.p * P.r / (2 * P.t), C.cold]];
+      bars.forEach(([nm, v, col], i) => { const hh = Math.min(bh, bh * v / smax); g.fillStyle = col; g.fillRect(bx + 14 + i * (bw / 2), by + bh - hh, bw / 2 - 28, hh); label(g, nm, bx + i * (bw / 2) + bw / 4, by + bh + 14, col, 14); label(g, v >= 1e4 ? v.toExponential(1) : v.toFixed(0), bx + i * (bw / 2) + bw / 4, by + bh - hh - 12, "#fff", 12); }); label(g, "stress, MPa", bx + bw / 2, by - 10, C.dim, 11);
     },
     readout: (P) => P.sphere ? T`\sigma = \frac{p r}{2t} = \frac{${fmt(P.p)} \times ${fmt(P.r)}}{2 \times ${fmt(P.t)}} = ${fmt(P.p * P.r / (2 * P.t))}\ \mathrm{MPa}` : T`\sigma_h = \frac{p r}{t} = \frac{${fmt(P.p)} \times ${fmt(P.r)}}{${fmt(P.t)}} = ${fmt(P.p * P.r / P.t)}\ \mathrm{MPa}, \quad \sigma_a = \frac{pr}{2t} = ${fmt(P.p * P.r / (2 * P.t))}\ \mathrm{MPa}` };
   A.vesselcut = { name: "Free-body diagram of half a pipe", cat: "struct",
@@ -234,11 +349,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       g.restore(); label(g, `θ = ${(ang * 180 / Math.PI).toFixed(1)}°`, ex, ey + es + 50, C.ink, 13);
       const mx = W * 0.68, my = H / 2, ms = Math.min(W * 0.28, H * 0.38) / Math.max(1, Math.abs(Cc) + R) ;
       g.strokeStyle = "rgba(255,255,255,.3)"; g.beginPath(); g.moveTo(mx - (Math.abs(Cc) + R) * ms - 10, my); g.lineTo(mx + (Math.abs(Cc) + R) * ms + 10, my); g.moveTo(mx, my - R * ms - 20); g.lineTo(mx, my + R * ms + 20); g.stroke();
-      label(g, "σ", mx + (Math.abs(Cc) + R) * ms + 18, my, C.dim, 13); label(g, "τ", mx + 10, my - R * ms - 26, C.dim, 13);
+      label(g, "σ", mx + (Math.abs(Cc) + R) * ms + 18, my - 12, C.dim, 13); label(g, "τ", mx + 10, my - R * ms - 26, C.dim, 13);
       g.strokeStyle = C.mag; g.lineWidth = 2; g.beginPath(); g.arc(mx + Cc * ms, my, R * ms, 0, 7); g.stroke();
       const X = mx + sxp * ms, Y = my - tp * ms, X2 = mx + syp * ms, Y2 = my + tp * ms; g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(X, Y); g.lineTo(X2, Y2); g.stroke();
       g.fillStyle = C.warm; g.beginPath(); g.arc(X, Y, 5, 0, 7); g.fill(); g.fillStyle = C.cold; g.beginPath(); g.arc(X2, Y2, 5, 0, 7); g.fill();
-      for (const [v, nm] of [[Cc + R, "σ₁"], [Cc - R, "σ₂"]]) { g.fillStyle = "#fff"; g.beginPath(); g.arc(mx + v * ms, my, 3.5, 0, 7); g.fill(); label(g, nm, mx + v * ms, my + 16, "#fff", 12); }
+      for (const [v, nm] of [[Cc + R, "σ₁"], [Cc - R, "σ₂"]]) { g.fillStyle = "#fff"; g.beginPath(); g.arc(mx + v * ms, my, 3.5, 0, 7); g.fill(); label(g, nm, mx + v * ms + (v > Cc ? 12 : -12), my + 14, "#fff", 12); }
     },
     readout: (P) => { const Cc = (P.sx + P.sy) / 2, R = Math.hypot((P.sx - P.sy) / 2, P.txy); return T`C = ${fmt(Cc)},\; R = ${fmt(R)}\ \Rightarrow\ \sigma_1 = ${fmt(Cc + R)}\ \mathrm{MPa},\ \sigma_2 = ${fmt(Cc - R)}\ \mathrm{MPa},\ \theta_p = ${fmt(0.5 * Math.atan2(2 * P.txy, P.sx - P.sy) * 180 / Math.PI)}^\circ`; } };
   A.buckling = { name: "Column buckling", cat: "struct",
@@ -264,7 +379,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (P.I >= 0) { g.beginPath(); g.arc(cx, cy, 4, 0, 7); g.fill(); } else { g.lineWidth = 2.5; g.beginPath(); g.moveTo(cx - 6, cy - 6); g.lineTo(cx + 6, cy + 6); g.moveTo(cx + 6, cy - 6); g.lineTo(cx - 6, cy + 6); g.stroke(); }
       const pr = P.r * sc, pxx = cx + pr; g.strokeStyle = C.warm; g.lineWidth = 1; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(cx, cy); g.lineTo(pxx, cy); g.stroke(); g.setLineDash([]);
       g.save(); g.translate(pxx, cy); g.rotate(dir > 0 ? -Math.PI / 2 : Math.PI / 2); g.fillStyle = C.N; g.beginPath(); g.moveTo(16, 0); g.lineTo(0, -5); g.lineTo(0, 5); g.fill(); g.fillStyle = "#ddd"; g.beginPath(); g.moveTo(-16, 0); g.lineTo(0, -5); g.lineTo(0, 5); g.fill(); g.restore();
-      label(g, "compass", pxx, cy + 30, C.warm, 12); label(g, "right-hand grip rule: thumb along I, fingers curl along B", W / 2, 16, C.dim, 12);
+      label(g, "compass: red tip points along B", pxx, cy + 30, C.warm, 12); label(g, "right-hand grip rule: thumb along I, fingers curl along B", W / 2, 16, C.dim, 12);
     },
     readout: (P) => T`B = \frac{\mu_0 I}{2\pi r} = \frac{4\pi\times10^{-7} \times ${fmt(Math.abs(P.I))}}{2\pi \times ${fmt(P.r / 100)}} = ${fmt(2e-7 * Math.abs(P.I) / (P.r / 100) * 1000, 3)}\ \mathrm{mT}` };
   A.solenoid = { name: "Solenoid (coil)", cat: "mag",
@@ -289,7 +404,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const w = R * Math.abs(Math.cos(th)); g.strokeStyle = C.warm; g.lineWidth = 5; g.strokeRect(cx - w, cy - R * 0.7, 2 * w, R * 1.4);
       const F = P.B * P.I * P.N * 0.05, fl = Math.min(60, 8 + F * 12), sg = Math.cos(th) >= 0 ? 1 : -1;
       if (P.B > 0 && P.I > 0) { arrow(g, cx - w, cy, cx - w, cy - sg * fl, C.hot, 3); arrow(g, cx + w, cy, cx + w, cy + sg * fl, C.hot, 3); }
-      const tau = P.N * P.B * P.I * P.A * 1e-4; graph(g, W * 0.66, H * 0.2, W * 0.3, H * 0.3, (s) => Math.abs(Math.sin(s)) * Math.sign(Math.sin(s)) , 0, 2 * Math.PI, th, C.good, "torque τ(θ) ∝ sin θ");
+      const tau = P.N * P.B * P.I * P.A * 1e-4; graph(g, W * 0.56, H * 0.79, W * 0.4, H * 0.15, (s) => Math.abs(Math.sin(s)) * Math.sign(Math.sin(s)) , 0, 2 * Math.PI, th, C.good, "torque τ(θ) ∝ sin θ");
       label(g, `τ_max = ${tau.toFixed(2)} N·m`, W * 0.81, H * 0.58, C.good, 13);
     },
     readout: (P) => T`\tau = N B I A \sin\theta, \quad \tau_\mathrm{max} = ${fmt(P.N)} \times ${fmt(P.B)} \times ${fmt(P.I)} \times ${fmt(P.A * 1e-4)} = ${fmt(P.N * P.B * P.I * P.A * 1e-4, 3)}\ \mathrm{N\,m}` };
@@ -298,7 +413,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     draw(g, W, H, t, P) {
       bg(g, W, H); const cy = H * 0.42, cx = W * 0.55, ph = t * P.speed * 1.6, xm = cx - W * 0.32 + W * 0.2 * (1 + Math.sin(ph));
       for (let i = 0; i < 10; i++) { const x = cx - 40 + i * 9; g.strokeStyle = "#c77a2c"; g.lineWidth = 4; g.beginPath(); g.ellipse(x, cy, 6, H * 0.14, 0, 0, 7); g.stroke(); }
-      g.fillStyle = C.N; g.fillRect(xm + 30, cy - 16, 40, 32); g.fillStyle = C.S; g.fillRect(xm - 10, cy - 16, 40, 32); label(g, "N", xm + 50, cy, "#fff", 14); label(g, "S", xm + 10, cy, "#fff", 14);
+      g.fillStyle = C.N; g.fillRect(xm + 30, cy - 16, 40, 32); g.fillStyle = C.S; g.fillRect(xm - 10, cy - 16, 40, 32); label(g, "N", xm + 50, cy - H * 0.14 - 14, C.N, 14); label(g, "S", xm + 10, cy - H * 0.14 - 14, C.S, 14);
       const emf = Math.cos(ph) * P.speed * P.N / 200, mx = W * 0.85, my = H * 0.42;
       g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 2; g.beginPath(); g.arc(mx, my, 34, Math.PI, 2 * Math.PI); g.stroke(); const na = -Math.PI / 2 + Math.max(-1.3, Math.min(1.3, emf * 0.9));
       arrow(g, mx, my, mx + 30 * Math.cos(na), my + 30 * Math.sin(na), C.warm, 2.5, 8); label(g, "V", mx, my + 14, C.dim, 13);
@@ -357,6 +472,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       label(g, "M < 1", (x0 + xt) / 2, cy + ri + 26, C.cold, 13); label(g, "throat: M = 1", xt, cy - rt - 22, "#fff", 13); label(g, `M → ${P.Me.toFixed(2)}`, (xt + x1) / 2 + 40, cy + re + 22, C.warm, 13);
     },
     readout: (P) => T`\frac{A_e}{A^*} = \frac{1}{M_e}\left[\frac{2}{\gamma+1}\left(1 + \frac{\gamma-1}{2}M_e^2\right)\right]^{\frac{\gamma+1}{2(\gamma-1)}} = ${fmt(areaRatio(P.Me), 3)}` };
+  // every animation draws its labels last, framed and clear of each other
+  for (const an of Object.values(A)) { const draw = an.draw; an.draw = (g, W, H, t, P) => frame(draw, g, W, H, t, P); }
   FS.LESSON_ANIMS = A;
   FS.animDefaults = (type) => { const a = A[type]; const o = {}; if (a) a.params.forEach((p) => { o[p.k] = p.def; }); return o; };
 
