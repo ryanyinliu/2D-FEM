@@ -3860,23 +3860,25 @@
     t.setTransform(dpr, 0, 0, dpr, 0, 0); t.globalCompositeOperation = "source-over";
     // how densely the particles cover the fluid on screen: keep it airy on small models and phones
     const fluidPx = (sim.fluidCells ? sim.fluidCells.length : 1) * (sim.dx * v.s) ** 2, smoke = sim.pmode === "smoke";
-    let r = smoke ? 1.6 : 1.1; const cover = P.n * (2 * r) ** 2 * 4 / Math.max(fluidPx, 1);
-    const dens = cover > 0.35 ? 0.35 / cover : 1; if (dens < 0.5) r = Math.max(0.6, r * Math.sqrt(dens * 2));
+    let r = smoke ? 1.6 : 0.55;      // tracers: thin white threads
+    const cover = P.n * (2 * r) ** 2 * 4 / Math.max(fluidPx, 1);
+    const dens = cover > 0.35 ? 0.35 / cover : 1; if (dens < 0.5) r = Math.max(smoke ? 0.6 : 0.4, r * Math.sqrt(dens * 2));
     const sc = 255 / (hi - lo), x0 = sim.x0, y0 = sim.y0, dx = sim.dx, scr = (gx, gy) => [W / 2 + (x0 + (gx + 0.5) * dx - v.cx) * v.s, H / 2 - (y0 + (gy + 0.5) * dx - v.cy) * v.s];
-    t.lineCap = "round";
+    // butt caps: consecutive segments meet without overlapping, so a streak has an even tone (no darker beads at the joints)
+    t.lineCap = smoke ? "round" : "butt";
     for (let i = 0; i < P.n; i++) {
       if (!P.alive[i]) continue;
       const [sx, sy] = scr(P.x[i], P.y[i]);
       const a = Math.min(1, P.age[i] / 0.3) * Math.min(1, (P.life[i] - P.age[i]) / 0.8);          // fade in and out
       const al = a * Math.max(0.25, dens);
       if (smoke) t.fillStyle = `rgba(235,240,255,${(0.6 * al).toFixed(3)})`;
-      else {      // tracers: in contrast with the colour under them (white on dark colours, ink on light ones), so the streaks stand out
-        let q = (sim.sample(f, P.x[i], P.y[i]) - lo) * sc; q = q < 0 || !isFinite(q) ? 0 : q > 255 ? 255 : q | 0;
-        const lum = 0.299 * L[3 * q] + 0.587 * L[3 * q + 1] + 0.114 * L[3 * q + 2];
-        t.fillStyle = lum > 150 ? `rgba(12,14,26,${(0.8 * al).toFixed(3)})` : `rgba(255,255,255,${(0.85 * al).toFixed(3)})`; }
-      // a segment from where it was at the last frame: continuous streaks along the streamlines
-      if (P.fresh[i] || Math.hypot(P.x[i] - P.px[i], P.y[i] - P.py[i]) > 6) { P.fresh[i] = 0; t.fillRect(sx - r, sy - r, 2 * r, 2 * r); }
-      else { const [qx, qy] = scr(P.px[i], P.py[i]); t.strokeStyle = t.fillStyle; t.lineWidth = 2 * r; t.beginPath(); t.moveTo(qx, qy); t.lineTo(sx, sy); t.stroke(); }
+      else t.fillStyle = `rgba(255,255,255,${(0.75 * al).toFixed(3)})`;      // tracers: always white, never dark
+      // a segment from where it was at the last frame: continuous streaks along the streamlines. A new or jumping tracer
+      // only records its position (its streak starts next frame); smoke puffs in as a dot
+      if (P.fresh[i] || Math.hypot(P.x[i] - P.px[i], P.y[i] - P.py[i]) > 6) { P.fresh[i] = 0; if (smoke) t.fillRect(sx - r, sy - r, 2 * r, 2 * r); }
+      else {
+        const [qx, qy] = scr(P.px[i], P.py[i]);
+        t.strokeStyle = t.fillStyle; t.lineWidth = 2 * r; t.beginPath(); t.moveTo(qx, qy); t.lineTo(sx, sy); t.stroke(); }
       P.px[i] = P.x[i]; P.py[i] = P.y[i];
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 0.9; g.drawImage(VIB.trail, 0, 0); g.restore();
