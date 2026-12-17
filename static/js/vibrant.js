@@ -28,6 +28,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.kind = new Uint8Array(n); this.u = new Float32Array(n); this.v = new Float32Array(n); this.u2 = new Float32Array(n); this.v2 = new Float32Array(n);
       this.T = new Float32Array(n); this.T2 = new Float32Array(n); this.p = new Float32Array(n); this.w = new Float32Array(n); this.div = new Float32Array(n); this.src = new Float32Array(n);
       this.pFix = new Float32Array(n).fill(NaN);          // open edges: fixed pressure
+      // inlet velocity setting (live): multiplies the speed at inlets and moving walls, and the driving pressure at
+      // pressure-driven openings, so flows driven either way speed up or slow down together
+      this.inScale = opt && isFinite(+opt.inlet) ? Math.max(0, Math.min(3, +opt.inlet)) : 1;
       this.uIn = new Float32Array(n); this.vIn = new Float32Array(n); this.inl = new Uint8Array(n);
       this.Tfix = new Float32Array(n).fill(NaN); this.Tadd = new Float32Array(n); this.Trel = new Float32Array(n); this.Tinf = new Float32Array(n);
       this.time = 0; this.touches = new Map();
@@ -230,7 +233,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let k = 0; k < K.length; k++) {
         if (K[k] !== FLUID) { u[k] = 0; v[k] = 0; continue; }
         if (g) { u[k] -= gd[0] * g * T[k] * dt; v[k] -= gd[1] * g * T[k] * dt; }
-        if (this.inl[k]) { u[k] = this.uIn[k]; v[k] = this.vIn[k]; }
+        if (this.inl[k]) { u[k] = this.uIn[k] * this.inScale; v[k] = this.vIn[k] * this.inScale; }
       }
       // advect velocity (semi-Lagrangian, grid units)
       const u2 = this.u2, v2 = this.v2;
@@ -251,7 +254,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         }
       }
       u.set(u2); v.set(v2);
-      for (let k = 0; k < K.length; k++) if (this.inl[k]) { u[k] = this.uIn[k]; v[k] = this.vIn[k]; }
+      for (let k = 0; k < K.length; k++) if (this.inl[k]) { u[k] = this.uIn[k] * this.inScale; v[k] = this.vIn[k] * this.inScale; }
       this.fillOpen();
       // pressure projection: ∇²p = ∇·u − source, walls Neumann, open edges fixed
       const p = this.p, div = this.div, pf = this.pFix;
@@ -262,12 +265,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       // Gauss-Seidel with over-relaxation, starting from the last step's pressure: the pressure needed to drive
       // the flow along a long channel builds up over the frames instead of being lost every step (from zero, a few
       // dozen sweeps reach only a few dozen cells, and the inflow would vanish before the outlet)
-      for (let k = 0; k < K.length; k++) if (K[k] === OPEN) p[k] = pf[k]; else if (K[k] !== FLUID) p[k] = 0;
+      for (let k = 0; k < K.length; k++) if (K[k] === OPEN) p[k] = pf[k] * this.inScale; else if (K[k] !== FLUID) p[k] = 0;
       const it = o.iterations || 40, om = 1.7;
       for (let n = 0; n < it; n++) {
         for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
           const k = j * NX + i; if (K[k] !== FLUID) continue;
-          if (!isNaN(pf[k])) { p[k] = pf[k]; continue; }
+          if (!isNaN(pf[k])) { p[k] = pf[k] * this.inScale; continue; }
           let s = 0, c = 0;
           const nb = [k - 1, k + 1, k - NX, k + NX];
           for (let q = 0; q < 4; q++) { const m = nb[q]; if (K[m] === FLUID || K[m] === OPEN) { s += p[m]; c++; } }

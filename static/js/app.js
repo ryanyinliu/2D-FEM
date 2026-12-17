@@ -3667,12 +3667,12 @@
      any error or a device that cannot keep up also ends it. Nothing else can capture the screen. */
   const VIB_TOOLS = [["heat", "Heat"], ["cold", "Cold"], ["suction", "Suction (−p)"], ["push", "Push (+p)"], ["stir", "Stir"]];
   const VIB_FIELDS = [["T", "Temperature"], ["speed", "Speed"], ["vort", "Swirl"], ["p", "Pressure"]];
-  const vibSet = () => Object.assign({ tool: "heat", field: "T", strength: 1, brush: 0.06, cmap: "fireice", glow: true, gravity: true, inflow: true, res: 140, speed: 1, particles: "off", pcount: 3000, trail: "medium" }, LS.get("fsm.vib", {}));
+  const vibSet = () => Object.assign({ tool: "heat", field: "T", strength: 1, brush: 0.06, cmap: "fireice", glow: true, gravity: true, inflow: true, res: 140, speed: 1, inlet: 1, particles: "off", pcount: 3000, trail: "medium" }, LS.get("fsm.vib", {}));
   const VIB_PARTS = [["off", "Off"], ["tracers", "Tracers (everywhere)"], ["smoke", "Smoke (inlets & finger)"]];
   // after a solve, vibrant mode follows the solved flow (steady result or the frame on screen)
   // fields shown with a colour scale per part in the Results view (the user's choice, else the example's)
   const vibGuide = () => { const s = st.solver; return s && s.flow && s.U && !s.compressible && !s.structural && !s.magnetic && s.sk === st.sk ? s : null; };
-  const vibNewSim = () => { const S = VIB.S, sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); return sim; };
+  const vibNewSim = () => { const S = VIB.S, sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, inlet: S.inlet, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); return sim; };
   function vibrantSheet() {
     const V0 = vibSet(), save = () => LS.set("fsm.vib", V0);
     openSheet(`<h2>Super vibrant mode</h2><div class="sub">Full screen and interactive: touch the flow to add heat or cold, suck or push fluid, or stir it. A fast real-time solver runs on this model's geometry: for exploring and showing, not for engineering numbers.<br><b>To leave:</b> swipe up from the bottom edge and tap Exit, or press Back, or Esc on a keyboard.</div>
@@ -3688,12 +3688,14 @@
       <h3>Physics</h3>
       <label class="switch">Gravity (warm fluid rises)<input type="checkbox" id="vg" ${V0.gravity ? "checked" : ""}></label>
       <label class="switch">Inlets and moving walls drive the flow<input type="checkbox" id="vin" ${V0.inflow ? "checked" : ""}></label>
+      <h3>Inlet velocity</h3>${chipRow("vil", [[0.25, "¼×"], [0.5, "½×"], [1, "1× (model)"], [2, "2×"], [3, "3×"]], V0.inlet)}
+      <div class="sub">How fast fluid enters through the model's inlets, moving walls and pressure-driven openings, relative to the model's own settings. Also adjustable live from the menu inside vibrant mode.</div>
       <label class="switch">Glow<input type="checkbox" id="vgl" ${V0.glow ? "checked" : ""}></label>
       <h3>Speed of time</h3>${chipRow("vsp", [[0.5, "Slow"], [1, "Normal"], [2, "Fast"]], V0.speed)}
       <h3>Detail</h3>${chipRow("vr", [[90, "Fast (older phones)"], [140, "Balanced"], [200, "Fine"]], V0.res)}
       <div class="btnrow"><button class="btn" id="vClose">Close</button><button class="btn primary" id="vGo">Launch ▶</button></div>`, (root) => {
       const chip = (grp, key, numeric) => root.querySelectorAll(`[data-${grp}]`).forEach((b) => b.onclick = () => { V0[key] = numeric ? +b.dataset[grp] : b.dataset[grp]; save(); root.querySelectorAll(`[data-${grp}]`).forEach((x) => x.classList.toggle("on", x === b)); });
-      chip("vpt", "particles"); chip("vpn", "pcount", true); chip("vtr", "trail"); chip("vt", "tool"); chip("vs", "strength", true); chip("vbz", "brush", true); chip("vf", "field"); chip("vc", "cmap"); chip("vsp", "speed", true); chip("vr", "res", true);
+      chip("vpt", "particles"); chip("vpn", "pcount", true); chip("vtr", "trail"); chip("vt", "tool"); chip("vs", "strength", true); chip("vbz", "brush", true); chip("vf", "field"); chip("vc", "cmap"); chip("vsp", "speed", true); chip("vr", "res", true); chip("vil", "inlet", true);
       root.querySelector("#vg").onchange = (e) => { V0.gravity = e.target.checked; save(); };
       root.querySelector("#vin").onchange = (e) => { V0.inflow = e.target.checked; save(); };
       root.querySelector("#vgl").onchange = (e) => { V0.glow = e.target.checked; save(); };
@@ -3707,7 +3709,7 @@
     if (!st.sk.entities.length) return toast("Draw or open a model first", true);
     const S = vibSet();
     let sim;
-    try { sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); }
+    try { sim = new FS.VibrantSim(st.sk, { res: S.res, gravity: S.gravity, inflow: S.inflow, inlet: S.inlet, guide: vibGuide() }); sim.setParticles(S.particles, S.pcount); }
     catch (e) { return toast("Vibrant mode cannot start: " + e.message, true); }
     if (!sim.kind.some((k) => k === 1)) return toast("Vibrant mode needs a fluid area", true);
     Object.assign(VIB, { on: true, S, sim, paused: false, raf: 0, slow: 0, lastT: 0, range: 1, pointers: new Map(), swipe: null, histPushed: false });
@@ -3923,6 +3925,15 @@
     $("vfields").innerHTML = VIB_FIELDS.map(([k, l]) => `<button class="vb ${VIB.S.field === k ? "on" : ""}" data-vfield="${k}">${l}</button>`).join("");
     $("vparts").innerHTML = VIB_PARTS.map(([k, l]) => `<button class="vb ${VIB.S.particles === k ? "on" : ""}" data-vpart="${k}">${k === "off" ? "No particles" : l.split(" (")[0]}</button>`).join("");
     $("vparts").querySelectorAll("[data-vpart]").forEach((b) => b.onclick = () => { VIB.S.particles = b.dataset.vpart; LS.set("fsm.vib", VIB.S); VIB.sim.setParticles(VIB.S.particles, VIB.S.pcount); if (VIB.trailCtx) VIB.trailCtx.clearRect(0, 0, VIB.trail.width, VIB.trail.height); vibPanelBuild(); });
+    // inlet velocity: a live slider, ×0 (inlets closed) to ×3 the model's inlet speed
+    const il = $("vinlet");
+    if (il) {
+      const on = VIB.S.inflow !== false && VIB.sim && (VIB.sim.inl.some((x) => x) || (VIB.sim.pFix && VIB.sim.pFix.some((x) => x !== 0 && !isNaN(x)))), m = VIB.sim ? VIB.sim.inScale : 1;
+      il.innerHTML = on ? `<span class="vlab">Inlet velocity</span><input type="range" id="vinR" min="0" max="3" step="0.05" value="${m}" aria-label="Inlet velocity"><span class="vval" id="vinV">${m.toFixed(2)}×</span>` : "";
+      il.classList.toggle("hidden", !on);
+      const r = $("vinR");
+      if (r) r.oninput = () => { const x = Math.max(0, Math.min(3, +r.value)); VIB.sim.inScale = x; VIB.S.inlet = x; $("vinV").textContent = x.toFixed(2) + "×"; VIB.range = 1; LS.set("fsm.vib", VIB.S); };
+    }
     $("vPause").textContent = VIB.paused ? "Resume" : "Pause";
     $("vtools").querySelectorAll("[data-vtool]").forEach((b) => b.onclick = () => { VIB.S.tool = b.dataset.vtool; LS.set("fsm.vib", VIB.S); vibPanelBuild(); });
     $("vfields").querySelectorAll("[data-vfield]").forEach((b) => b.onclick = () => { VIB.S.field = b.dataset.vfield; VIB.range = 1; LS.set("fsm.vib", VIB.S); vibPanelBuild(); });
