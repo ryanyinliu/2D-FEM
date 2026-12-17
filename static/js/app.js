@@ -4114,12 +4114,26 @@
   // home screen (every launch unless chosen in Settings): Simulation, Play Mode, Learning, Teachers
   let helpDue = firstRun;
   const FUN = FS.FunMode ? FS.FunMode({ LS, toast, vibrant: (sk, S, cb) => vibEnter(sk, S, cb),
-    engineering: () => { render(); if (helpDue) { helpDue = false; LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); } } }) : null;
+    engineering: () => { render(); if (helpDue) { helpDue = false; LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); } },
+    toSim: (cb) => teachBridge(cb) }) : null;
   if (FUN) FUN.boot(); else if (firstRun) { LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); }
   window.__fun = FUN;
 
   // Android hardware back: close sheet -> stop drawing -> previous tab -> leave the app
   const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+  /* Teachers: build and solve a model here, then send the result back to the lesson being edited */
+  function teachBridge(cb) {
+    let bar = $("teachBar"); if (bar) bar.remove();
+    bar = document.createElement("div"); bar.id = "teachBar"; document.body.appendChild(bar);
+    bar.innerHTML = `<span class="tb-t"><b>For your lesson</b><i id="tbMsg"></i></span><button id="tbUse" class="tb-go">Use this result</button><button id="tbCancel">Cancel</button>`;
+    const upd = () => { const ok = !!(st.solver && st.mesh && !current); $("tbUse").disabled = !ok; $("tbMsg").textContent = ok ? "Solved. Use it, or change the model and solve again." : "Open an example or sketch a model, then solve it."; };
+    const iv = setInterval(() => { if (!document.body.contains(bar)) { clearInterval(iv); return; } upd(); }, 400); upd();
+    const end = (r) => { clearInterval(iv); bar.remove(); window.__teachBridge = null; cb(r); };
+    $("tbUse").onclick = () => { if (!st.solver) return; end({ fe: st.mesh, s: st.solver, sk: st.sk, field: st.field, title: st.docName || (st.sk.meta && st.sk.meta.title) || "My study" }); };
+    $("tbCancel").onclick = () => end(null);
+    window.__teachBridge = { cancel: () => end(null) };
+    render();
+  }
   function onBack() {
     if (VIB.on) { vibExit(); return; }                       // Back always leaves vibrant mode
     if (window.__fun && window.__fun.back()) return;         // fun mode: scene -> scenes -> start screen
@@ -4129,10 +4143,11 @@
     if (st.meshPlace) { st.meshPlace = null; buildToolbar(); render(); return; }
     const order = ["sketch", "bc", "mesh", "solve", "results"], i = order.indexOf(st.tab);
     if (i > 0) { setTab(order[i - 1]); return; }
+    if (window.__teachBridge) { window.__teachBridge.cancel(); return; }   // back to the lesson editor
     if (window.__fun && window.__fun.showStart && !window.__skipChecks) { window.__fun.showStart(); return; }   // Simulation -> home screen
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { airfoilSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { teachBridge, airfoilSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 

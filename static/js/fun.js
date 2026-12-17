@@ -117,7 +117,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     // a short message on the fun screens (the app's own toasts sit underneath them)
     const learn = FS.FunLearn ? FS.FunLearn({ root, LS, note: (m) => note(m), openHub: () => openHub(),
-      stopPlay: () => stopPlay(), playScene: (cat, id, back) => { const sc = (SCENES[cat] || []).find((x) => x.id === id); if (!sc) return; F.ret = back; playScene(cat, sc); } }) : null;
+      stopPlay: () => stopPlay(),
+      // teachers: build a study in the Simulation screen, then come back with the solved model
+      toSim: H.toSim ? (cb) => { root.classList.add("hidden"); F.on = false; H.toSim((r) => { F.on = true; root.classList.remove("hidden"); cb(r); }); } : null,
+      playScene: (cat, id, back) => { const sc = (SCENES[cat] || []).find((x) => x.id === id); if (!sc) return; F.ret = back; playScene(cat, sc); } }) : null;
     F.learn = learn;
     function note(msg) { let h = $("funHint"); if (!h) { h = el("div", "fun-hint gone"); h.id = "funHint"; root.appendChild(h); } h.textContent = msg; h.classList.remove("gone"); clearTimeout(F.noteT); F.noteT = setTimeout(() => h.classList.add("gone"), 2600); }
     /* ---------- start screen: Simulation, Play Mode, Learning, Teachers */

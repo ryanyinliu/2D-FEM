@@ -499,3 +499,47 @@ body.hl-on #scrim { background: transparent; }
 /* narrow phones (≤ 380 px): tab numbers go, data tables tighten so nothing runs off the screen */
 @media (max-width: 380px) { #tabs button b { display: none; } #tabs button { font-size: 12.5px; }
   .fl-given { font-size: 13px; } .fl-given th, .fl-given td { padding: 5px 4px; } .fl-given .fl-sym { width: auto; } .fl-card2, .fe-sec { padding-left: 12px; padding-right: 12px; } .fl-body { padding-left: 10px; padding-right: 10px; } }
+
+/* ---------- teacher simulation editor (simedit.js) and simulation pictures in problems */
+.se { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-bottom: 24px; }
+@media (min-width: 900px) { .se { grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); align-items: start; } .se-view { position: sticky; top: 0; } }
+.se-stage { position: relative; border-radius: 16px; overflow: hidden; aspect-ratio: 16 / 10; max-height: 58vh; width: 100%; background: #04060c; box-shadow: 0 8px 26px rgba(0,0,0,.45); }
+.se-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.se-empty { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,.6); font: 600 14px system-ui; pointer-events: none; }
+.se-info { margin-top: 6px; font-size: 12px; color: rgba(255,255,255,.6); line-height: 1.35; overflow-wrap: anywhere; }
+.se-tip { margin-top: 4px; font-size: 12px; color: #b9d7ff; }
+.se-side { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.se-side .fe-sec { margin: 0; }
+.se-tpls { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
+.se-tpl { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; min-height: 48px; border-radius: 12px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); color: #fff; text-align: left; font: 600 13px system-ui; min-width: 0; }
+.se-tpl b { font-weight: 700; overflow-wrap: anywhere; } .se-tpl i { font-style: normal; font-size: 11px; color: rgba(255,255,255,.55); }
+.se-tpl.on { border-color: #7cc4ff; background: rgba(124,196,255,.16); } .se-tpl.app { border-style: dashed; }
+.se-pars { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+.se-par { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; align-items: center; font-size: 12px; color: rgba(255,255,255,.75); min-width: 0; }
+.se-par span { grid-column: 1 / -1; } .se-par input { min-width: 0; width: 100%; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); color: #fff; font: 600 15px system-ui; }
+.se-par em { font-style: normal; color: rgba(255,255,255,.6); }
+.se-solve { width: 100%; min-height: 44px; }
+.se-labs { display: flex; flex-direction: column; gap: 8px; }
+.se-lab { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); min-width: 0; }
+.se-lab.ans { border-color: rgba(255,210,127,.6); background: rgba(255,210,127,.07); }
+.se-what { grid-column: 1 / -1; font: 600 11px system-ui; text-transform: uppercase; letter-spacing: .04em; color: rgba(255,255,255,.55); }
+.se-lab input { min-width: 0; padding: 7px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14); background: rgba(0,0,0,.2); color: #fff; font: 14px system-ui; }
+.se-lv { font: 700 14px system-ui; color: #fff; align-self: center; overflow-wrap: anywhere; } .se-lab.ans .se-lv { color: #ffd27f; }
+.se-la { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
+.se-la button { min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05); color: #fff; font: 600 12px system-ui; }
+.se-lab.ans .se-la button:first-child { color: #ffd27f; border-color: rgba(255,210,127,.5); }
+.se-adj { display: grid; grid-template-columns: 1fr minmax(90px, 140px) auto; gap: 8px; align-items: center; font-size: 14px; }
+.se-adj input { min-width: 0; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,210,127,.5); background: rgba(0,0,0,.2); color: #ffd27f; font: 700 16px system-ui; }
+.se-adj em { font-style: normal; color: rgba(255,255,255,.7); }
+.se-k { margin-top: 8px; font-size: 13px; line-height: 1.45; color: rgba(255,255,255,.8); } .se-k.warn { color: #ffb4a8; }
+.se-hand { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; overflow-x: auto; }
+.te-simbtn { align-self: flex-start; }
+.fe-simrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.fl-anim { margin: 10px 0 12px; } .fl-anim .fl-stage { height: auto; aspect-ratio: 16 / 10; max-height: 52vh; max-width: calc(52vh * 1.6); margin: 0 auto; }
+.fl-anim .fl-readout { margin-top: 6px; }
+.fl-anim.mini .fl-stage { max-height: 30vh; }
+#teachBar { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 62px); z-index: 40; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 20px);
+  padding: 8px 8px 8px 14px; border-radius: 16px; background: rgba(20,24,44,.95); border: 1px solid rgba(179,136,255,.55); box-shadow: 0 8px 24px rgba(0,0,0,.35); color: #fff; }
+#teachBar { flex-wrap: wrap; width: max-content; } #teachBar .tb-t { display: flex; flex-direction: column; min-width: 0; flex: 1 1 180px; } @media (max-width: 520px) { #teachBar { width: calc(100% - 20px); } } #teachBar .tb-t b { font: 700 13px system-ui; color: #d6c2ff; } #teachBar .tb-t i { font: 12px system-ui; font-style: normal; color: rgba(255,255,255,.75); }
+#teachBar button { min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #fff; font: 600 13px system-ui; white-space: nowrap; }
+#teachBar .tb-go { background: #7c3aed; border-color: #7c3aed; } #teachBar .tb-go:disabled { opacity: .45; }
