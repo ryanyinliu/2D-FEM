@@ -4126,7 +4126,8 @@
     let bar = $("teachBar"); if (bar) bar.remove();
     bar = document.createElement("div"); bar.id = "teachBar"; document.body.appendChild(bar);
     bar.innerHTML = `<span class="tb-t"><b>For your lesson</b><i id="tbMsg"></i></span><button id="tbUse" class="tb-go">Use this result</button><button id="tbCancel">Cancel</button>`;
-    const upd = () => { const ok = !!(st.solver && st.mesh && !current); $("tbUse").disabled = !ok; $("tbMsg").textContent = ok ? "Solved. Use it, or change the model and solve again." : "Open an example or sketch a model, then solve it."; };
+    const upd = () => { const t = $("tabs"), r = t && t.getBoundingClientRect(); if (r && r.height) bar.style.top = Math.round(r.bottom + 8) + "px";   // just under the step tabs, so they stay usable
+      const ok = !!(st.solver && st.mesh && !current); $("tbUse").disabled = !ok; $("tbMsg").textContent = ok ? "Solved. Use it, or change the model and solve again." : "Open an example or sketch a model, then solve it."; };
     const iv = setInterval(() => { if (!document.body.contains(bar)) { clearInterval(iv); return; } upd(); }, 400); upd();
     const end = (r) => { clearInterval(iv); bar.remove(); window.__teachBridge = null; cb(r); };
     $("tbUse").onclick = () => { if (!st.solver) return; end({ fe: st.mesh, s: st.solver, sk: st.sk, field: st.field, title: st.docName || (st.sk.meta && st.sk.meta.title) || "My study" }); };
