@@ -527,7 +527,7 @@ body.hl-on #scrim { background: transparent; }
 .se-lv { font: 700 14px system-ui; color: #fff; align-self: center; overflow-wrap: anywhere; } .se-lab.ans .se-lv { color: #ffd27f; }
 .se-la { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
 .se-la button { min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05); color: #fff; font: 600 12px system-ui; }
-.se-lab.ans .se-la button:first-child { color: #ffd27f; border-color: rgba(255,210,127,.5); }
+.se-lab.ans .se-la button[data-la] { color: #ffd27f; border-color: rgba(255,210,127,.5); }
 .se-adj { display: grid; grid-template-columns: 1fr minmax(90px, 140px) auto; gap: 8px; align-items: center; font-size: 14px; }
 .se-adj input { min-width: 0; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,210,127,.5); background: rgba(0,0,0,.2); color: #ffd27f; font: 700 16px system-ui; }
 .se-adj em { font-style: normal; color: rgba(255,255,255,.7); }
@@ -543,3 +543,22 @@ body.hl-on #scrim { background: transparent; }
 #teachBar { flex-wrap: wrap; width: max-content; } #teachBar .tb-t { display: flex; flex-direction: column; min-width: 0; flex: 1 1 180px; } @media (max-width: 520px) { #teachBar { width: calc(100% - 20px); } } #teachBar .tb-t b { font: 700 13px system-ui; color: #d6c2ff; } #teachBar .tb-t i { font: 12px system-ui; font-style: normal; color: rgba(255,255,255,.75); }
 #teachBar button { min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #fff; font: 600 13px system-ui; white-space: nowrap; }
 #teachBar .tb-go { background: #7c3aed; border-color: #7c3aed; } #teachBar .tb-go:disabled { opacity: .45; }
+/* simulation editor: folding sections, style, units, notes, student sliders, my studies */
+.se-sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; min-height: 36px; }
+.se-sec > summary::-webkit-details-marker { display: none; }
+.se-sec > summary h4 { margin: 0; flex: 1; } .se-sec > summary::after { content: "▾"; color: rgba(255,255,255,.5); transition: transform .15s; }
+.se-sec:not([open]) > summary::after { transform: rotate(-90deg); } .se-sec[open] > summary { margin-bottom: 8px; }
+.se-maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.se-map { display: flex; flex-direction: column; gap: 4px; padding: 6px; min-height: 44px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); color: #fff; font: 600 12px system-ui; text-align: left; }
+.se-map span { display: block; height: 10px; border-radius: 5px; } .se-map.on { border-color: #7cc4ff; background: rgba(124,196,255,.16); }
+.se-range, .se-slr, .se-save { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.se-range input, .se-slr input, .se-save input { min-width: 0; width: 92px; flex: 1 1 80px; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.2); color: #fff; font: 600 14px system-ui; }
+.se-range span, .se-slr span { font-size: 12px; color: rgba(255,255,255,.6); } .se-slr em { font-style: normal; font-size: 12px; color: rgba(255,255,255,.6); }
+.se-slr { margin-top: 8px; padding: 8px; border-radius: 10px; background: rgba(255,255,255,.04); } .se-slr b { flex: 1 1 100%; font-size: 13px; }
+.se-save { margin-top: 10px; } .se-save input { flex: 1 1 160px; width: auto; }
+.se-cols { display: inline-flex; gap: 4px; align-items: center; margin-right: auto; }
+.se-col, .se-la .se-col { width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; border: 2px solid rgba(0,0,0,.5); }
+.se-col.on, .se-la .se-col.on { outline: 2px solid #fff; outline-offset: 1px; }
+.se-note input { grid-column: 1 / -1; }
+.se-my { position: relative; display: flex; } .se-my .se-tpl { flex: 1; padding-right: 34px; } .se-tpl.mine { border-color: rgba(179,136,255,.55); }
+.se-myx { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 8px; border: 0; background: rgba(255,255,255,.08); color: #fff; }

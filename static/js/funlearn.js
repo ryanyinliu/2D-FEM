@@ -56,12 +56,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     L.editSim = editSim;
     const animName = (an) => { const A = FS.animOf(an); return A ? (an.type === "sim" ? "Simulation: " + A.name : A.name) : "No animation"; };
     // an animation inside a page (problem statement or solution): canvas, optional slider, readout; runs until the page closes
-    const animHTML = (an, id, cls) => { const A = FS.animOf(an); if (!A) return ""; const sp = an.slider ? A.params.find((x) => x.k === an.slider) : null;
-      return `<div class="fl-anim ${cls || ""}" id="${id}"><div class="fl-stage"><canvas></canvas></div>${sp ? `<div class="fl-slider"><label>${esc(sp.label)}</label><input type="range" min="${sp.min}" max="${sp.max}" step="${sp.step}"><output></output></div>` : ""}<div class="fl-readout"></div></div>`; };
+    // the values a student may change: a simulation can have several, a built-in animation one
+    const slidersOf = (an, A) => { if (!an || !A) return []; if (an.type === "sim") return FS.simSliders(an); const sp = an.slider ? A.params.find((x) => x.k === an.slider) : null; return sp ? [Object.assign({}, sp, an.range || {})] : []; };
+    const fmtSl = (x, v) => `${+(+v).toFixed(4)} ${x.unit || ""}`;
+    const slidersHTML = (list, P, ids) => list.map((x, j) => `<div class="fl-slider"><label>${esc(x.label)}</label><input type="range" ${ids ? `id="flSl${j || ""}"` : ""} data-k="${esc(x.k)}" min="${x.min}" max="${x.max}" step="${x.step}" value="${P ? P[x.k] : x.def}"><output ${ids ? `id="flSv${j || ""}"` : ""}></output></div>`).join("");
+    const bindSliders = (host, list, P, ro) => host.querySelectorAll(".fl-slider input[type=range]").forEach((el, j) => { const x = list[j]; if (!x) return; el.value = P[x.k]; const out = el.parentNode.querySelector("output"); out.textContent = fmtSl(x, P[x.k]); el.oninput = () => { P[x.k] = +el.value; out.textContent = fmtSl(x, P[x.k]); ro(); }; });
+    const animHTML = (an, id, cls) => { const A = FS.animOf(an); if (!A) return "";
+      return `<div class="fl-anim ${cls || ""}" id="${id}"><div class="fl-stage"><canvas></canvas></div>${slidersHTML(slidersOf(an, A))}<div class="fl-readout"></div></div>`; };
     function runAnim(host, an) {
-      const A = FS.animOf(an); if (!A || !host) return; const P = FS.animParamsOf(an), cv = host.querySelector("canvas"), g = cv.getContext("2d"), sl = host.querySelector("input[type=range]"), sp = an.slider ? A.params.find((x) => x.k === an.slider) : null, t0 = performance.now();
-      const ro = () => { host.querySelector(".fl-readout").innerHTML = X(A.readout(P), true); if (sl) host.querySelector("output").textContent = `${+(+P[sp.k]).toFixed(4)} ${sp.unit || ""}`; };
-      if (sl) { sl.value = P[sp.k]; sl.oninput = () => { P[sp.k] = +sl.value; ro(); }; }
+      const A = FS.animOf(an); if (!A || !host) return; const P = FS.animParamsOf(an), cv = host.querySelector("canvas"), g = cv.getContext("2d"), t0 = performance.now();
+      const ro = () => { host.querySelector(".fl-readout").innerHTML = X(A.readout(P), true); };
+      bindSliders(host, slidersOf(an, A), P, ro);
       ro();
       const frame = (now) => { if (!document.body.contains(cv)) return; const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(10, r.width), Hh = Math.max(10, r.height);
         if (r.width > 0) { if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
@@ -257,11 +262,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (p) worksheet($("flWs"), Object.assign({ cat: lesson.cat, level: lesson.level }, p), { embedded: true, back: { label: "Lesson", fn: () => playLesson(lesson, i, fromEditor) } }); else $("flWs").textContent = "The linked problem is missing.";
       } else {
         const A = FS.animOf(s.anim), P = A ? FS.animParamsOf(s.anim) : null;
-        const sp = A && s.anim.slider ? A.params.find((x) => x.k === s.anim.slider) : null;
-        const sl = sp ? Object.assign({}, sp, s.anim.range || {}) : null;
+        const sls = slidersOf(s.anim, A);
         b.innerHTML = `<div class="fl-lesson ${A ? "" : "noanim"}">${A ? `<div class="fl-stage"><canvas id="flCv"></canvas></div>` : ""}
           <div class="fl-card2"><div class="fl-stepT">${esc(s.title || "")}</div><div class="fl-text">${M(s.text || "")}</div>
-          ${sl ? `<div class="fl-slider"><label>${esc(sl.label)}</label><input type="range" id="flSl" min="${sl.min}" max="${sl.max}" step="${sl.step}" value="${P[sl.k]}"><output id="flSv"></output></div>` : ""}
+          ${slidersHTML(sls, P, true)}
           ${A ? `<div class="fl-readout" id="flRo"></div>` : ""}
           ${s.formula && s.formula.tex ? `<div class="fl-formula">${X(s.formula.tex, true)}${(s.formula.vars || []).length ? `<div class="fl-where">where</div><table class="fl-vars">${s.formula.vars.map((v) => `<tr><td>${X(v[0])}</td><td>${M(v[1])}</td><td>${v[2] ? X(v[2]) : "<span class='fl-dim'>dimensionless</span>"}</td></tr>`).join("")}</table>` : ""}</div>` : ""}
           ${s.table && s.table.length ? `<table class="fl-given">${s.table.map((r) => `<tr><td>${M(r[0])}</td><td class="fl-sym">${r[1] ? X(r[1]) : ""}</td><td class="fl-val">${X(r[2] || "")}${r[3] ? X("\\ " + r[3]) : ""}</td></tr>`).join("")}</table>` : ""}
@@ -269,9 +273,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           </div>${nav}</div>`;
         if (A) {
           const cv = $("flCv"), g = cv.getContext("2d");
-          const ro = () => { $("flRo").innerHTML = X(A.readout(P), true); if (sl) $("flSv").textContent = `${+(+P[sl.k]).toFixed(4)} ${sl.unit || ""}`; };
-          ro();
-          if (sl) $("flSl").oninput = (e) => { P[sl.k] = +e.target.value; ro(); };
+          const ro = () => { $("flRo").innerHTML = X(A.readout(P), true); };
+          ro(); bindSliders(b, sls, P, ro);
           const t0 = performance.now();
           const frame = (now) => { const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(10, r.width), Hh = Math.max(10, r.height);
             if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
