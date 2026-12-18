@@ -141,6 +141,33 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       probes: (P) => ({ "mid-wall": [P.r * Math.SQRT1_2, P.r * Math.SQRT1_2], "bore": [(P.r - P.t / 2) * Math.SQRT1_2 + 0.01, (P.r - P.t / 2) * Math.SQRT1_2 + 0.01] }),
       hand: (P) => ({ probe: "mid-wall", field: "hoop", value: P.p * P.r / P.t, unit: "MPa", tex: "\\sigma_h = \\frac{p\\,r}{t}" }),
       model: (P) => `Plane strain, quarter of a ${solidName(P.mat).toLowerCase()} pipe wall (symmetry rollers), mean radius ${P.r} mm, wall ${P.t} mm, ${P.p} MPa inside.` },
+    vessel: { name: "Closed pressure vessel", cat: "struct", about: "A closed cylinder with round ends (or a sphere) under internal pressure: hoop stress, axial stress and the end caps.",
+      params: [{ k: "p", label: "Pressure p", min: 0.2, max: 20, step: 0.1, def: 2, unit: "MPa" }, { k: "r", label: "Mean radius r", min: 10, max: 200, step: 1, def: 50, unit: "mm" }, { k: "t", label: "Wall thickness t", min: 0.5, max: 20, step: 0.1, def: 2, unit: "mm" },
+        { k: "shape", label: "Shape", choice: [["cyl", "Cylinder with round ends"], ["sph", "Sphere"]], def: "cyl" }, { k: "mat", label: "Material", choice: SOLIDS.slice(1), def: "steel" }],
+      // axisymmetric about the x axis (y = radius): half of the vessel, cut at its middle plane (symmetry: roller)
+      build(P) { const sk = newSk(solid(P.mat)), ri = (P.r - P.t / 2) / 1000, ro = (P.r + P.t / 2) / 1000, Lc = P.shape === "sph" ? 0 : 1.5 * P.r / 1000, Lx = (a, b) => sk.add(new FS.Line(a, b)), pr = (e) => { e.bc.sbc = "pressure"; e.bc.sval = [P.p * MPa, 0]; };
+        Lx([0, ri], [0, ro]).bc.sbc = "roller"; if (Lc > 0) { Lx([0, ro], [Lc, ro]); pr(Lx([Lc, ri], [0, ri])); }
+        sk.add(new FS.Arc([Lc, 0], ro, 0, Math.PI / 2)); pr(sk.add(new FS.Arc([Lc, 0], ri, 0, Math.PI / 2))); Lx([Lc + ri, 0], [Lc + ro, 0]);
+        sk.physics.struct = { on: true, model: "axisym" }; return { sk, h: Math.max((ro - ri) / 2, ro / 45) }; },
+      fields: [{ key: "hoop", label: "Hoop stress σθ", unit: "MPa", f: (n, v) => n.at("stt", v) / MPa }, { key: "sxx", label: "Axial stress σx" }, "vm", "disp"], lu: "mm",
+      probes: (P) => P.shape === "sph" ? { "wall": [P.r * Math.SQRT1_2, P.r * Math.SQRT1_2] } : { "cylinder wall": [0.25 * P.r, P.r], "end cap": [1.5 * P.r + P.r * Math.SQRT1_2, P.r * Math.SQRT1_2] },
+      hand: (P) => P.shape === "sph" ? { probe: "wall", field: "hoop", value: P.p * P.r / (2 * P.t), unit: "MPa", tex: "\\sigma = \\frac{p\\,r}{2t}" } : { probe: "cylinder wall", field: "hoop", value: P.p * P.r / P.t, unit: "MPa", tex: "\\sigma_h = \\frac{p\\,r}{t}" },
+      model: (P) => `Axisymmetric, ${solidName(P.mat).toLowerCase()} ${P.shape === "sph" ? "sphere" : "cylinder with hemispherical ends"}, mean radius ${P.r} mm, wall ${P.t} mm, ${P.p} MPa inside. Half is shown, cut at the middle (symmetry).` },
+    offset: { name: "Bar with an offset load", cat: "struct", about: "A hanger loaded through a bracket to one side: it is stretched and bent at the same time (combined stress).",
+      params: [{ k: "F", label: "Load F", min: 0.2, max: 20, step: 0.1, def: 4, unit: "kN" }, { k: "e", label: "Offset e", min: 0, max: 100, step: 1, def: 50, unit: "mm" }, { k: "h", label: "Section depth h", min: 10, max: 80, step: 1, def: 40, unit: "mm" },
+        { k: "b", label: "Section width b", min: 5, max: 60, step: 1, def: 20, unit: "mm" }, { k: "mat", label: "Material", choice: SOLIDS.slice(1), def: "steel" }],
+      // a vertical bar held at the top; at the bottom a bracket carries the load on a short pad centred at the offset e
+      build(P) { const sk = newSk(solid(P.mat)), h = P.h / 1000, e = P.e / 1000, w = h / 2, a = h, Lb = Math.max(0.2, 5 * h, 2.5 * e);
+        const pts = e + w / 2 > h / 2 + 1e-9 ? [[-h / 2, 0], [e - w / 2, 0], [e + w / 2, 0], [e + w / 2, a], [h / 2, a], [h / 2, Lb], [-h / 2, Lb]] : [[-h / 2, 0], [e - w / 2, 0], [e + w / 2, 0], [h / 2, 0], [h / 2, Lb], [-h / 2, Lb]];
+        const P2 = pts.filter((q, i) => { const r = pts[(i + pts.length - 1) % pts.length]; return Math.hypot(q[0] - r[0], q[1] - r[1]) > 1e-9; });
+        P2.forEach((q, i) => { const r = P2[(i + 1) % P2.length], ln = sk.add(new FS.Line(q, r));
+          if (Math.abs(q[1]) < 1e-12 && Math.abs(r[1]) < 1e-12 && Math.abs((q[0] + r[0]) / 2 - e) < 1e-9 && Math.abs(Math.abs(r[0] - q[0]) - w) < 1e-9) { ln.bc.sbc = "force"; ln.bc.sval = [0, -P.F * 1000]; }
+          if (Math.abs(q[1] - Lb) < 1e-12 && Math.abs(r[1] - Lb) < 1e-12) ln.bc.sbc = "fixed"; });
+        sk.physics.struct = { on: true, model: "stress", thickness: P.b / 1000 }; return { sk, h: Math.max(h / 4, Lb / 50) }; },
+      fields: [{ key: "syy", label: "Stress along the bar σ" }, "vm", "disp"], lu: "mm",
+      probes: (P) => { const Lb = Math.max(200, 5 * P.h, 2.5 * P.e); return { "load side, mid-height": [0.999 * P.h / 2, Lb / 2], "far side, mid-height": [-0.999 * P.h / 2, Lb / 2], "load pad": [P.e, 0.5] }; },
+      hand: (P) => ({ probe: "load side, mid-height", field: "syy", value: P.F * 1000 / (P.b * P.h) + P.F * 1000 * P.e * (P.h / 2) / (P.b * P.h ** 3 / 12), unit: "MPa", tex: "\\sigma_\\text{max} = \\frac{F}{A} + \\frac{F e\\,c}{I}" }),
+      model: (P) => `Plane stress, ${solidName(P.mat).toLowerCase()} bar ${P.b} × ${P.h} mm held at the top, ${P.F} kN hung ${P.e} mm off its centre line through a bracket.` },
     hole: { name: "Plate with a hole", cat: "struct", about: "A plate pulled at its ends: the stress piles up beside the hole (stress concentration).",
       params: [{ k: "s", label: "Applied stress σ", min: 5, max: 300, step: 1, def: 50, unit: "MPa" }, { k: "a", label: "Hole radius a", min: 2, max: 20, step: 0.5, def: 5, unit: "mm" },
         { k: "mat", label: "Material", choice: SOLIDS.slice(1), def: "steel" }, { k: "load", label: "Load", choice: [["pull", "Pulled (tension)"], ["push", "Pushed (compression)"]], def: "pull" }],
@@ -398,7 +425,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return { k, base, raw, rawShow: cf * raw + co, unit: FS.simUnit(spec, u0), show, inv: (d) => base + ((d - co) / cf - base) / k };
   };
   FS.simLabelText = function (spec, snap, L, sc) {
-    const fk = fieldOf(spec, snap), p = ptOf(spec, snap, L, fk), u = sc.unit, [lo, hi] = FS.simRange(snap, fk);
+    // (a label may read another field of the result, e.g. the tip deflection on a stress picture: plain values, no answer scaling)
+    if (L.field && L.field !== fieldOf(spec, snap) && snap.f[L.field]) { const u0 = snap.fl[L.field].unit, [cf, co] = convOf(spec, u0); sc = { unit: FS.simUnit(spec, u0), show: (v) => cf * v + co }; }
+    const fk = L.field && snap.f[L.field] ? L.field : fieldOf(spec, snap), p = ptOf(spec, snap, L, fk), u = sc.unit, [lo, hi] = FS.simRange(snap, fk);
     let v = p ? sc.show(FS.simValue(snap, fk, p[0], p[1])) : NaN; if (Math.abs(v) < 1e-4 * Math.max(Math.abs(sc.show(lo)), Math.abs(sc.show(hi)))) v = 0;   // numerical noise on a zero
     const val = `${fmtV(v)}${u ? " " + u : ""}`;
     return L.text ? (L.text.includes("{v}") ? L.text.replace("{v}", val) : L.text) : `${FS.simLabelName(L)}: ${val}`;
@@ -493,7 +522,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (text) box = boxAt(A[0] - ux * (w / 2 + 2), A[1] - uy * (h / 2 + 2));
         segs.push(...clipOut(A[0], A[1], B[0] - ux * 6, B[1] - uy * 6, box)); heads.push([B[0], B[1], Math.atan2(uy, ux)]); }
       else if (n.type === "dim") { const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, nx = -uy * 6, ny = ux * 6;
-        if (text) box = boxAt((A[0] + B[0]) / 2, (A[1] + B[1]) / 2);
+        // (text in a gap of the line; a short dimension gets its text beside the line instead)
+        const along = Math.abs(ux) * w + Math.abs(uy) * h, off = along > L - 28 ? Math.abs(uy) * w / 2 + Math.abs(ux) * h / 2 + 8 : 0;
+        if (text) box = boxAt((A[0] + B[0]) / 2 - nx / 6 * off, (A[1] + B[1]) / 2 - ny / 6 * off);
         segs.push(...clipOut(A[0] + ux * 6, A[1] + uy * 6, B[0] - ux * 6, B[1] - uy * 6, box), [A[0] - nx, A[1] - ny, A[0] + nx, A[1] + ny], [B[0] - nx, B[1] - ny, B[0] + nx, B[1] + ny]);
         heads.push([B[0], B[1], Math.atan2(uy, ux)], [A[0], A[1], Math.atan2(-uy, -ux)]); }
       else if (n.type === "box") { const x0 = Math.min(A[0], B[0]), x1 = Math.max(A[0], B[0]), y0 = Math.min(A[1], B[1]), y1 = Math.max(A[1], B[1]);
@@ -525,7 +556,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.simPlaceLabels = function (spec, snap, g, W, H, M, R, reserved, segs) {
     const fk = fieldOf(spec, snap), sc = FS.simScale(spec, snap), st = FS.simStyle(spec), fs = Math.round(W < 360 ? 11 * Math.min(1, st.fs || 1) : 12 * (st.fs || 1)), items = [];
     segs = segs || [];
-    const pts = (spec.labels || []).map((L) => { const p = ptOf(spec, snap, L, fk); if (!p) return null; const x = M.X(p[0]), y = M.Y(p[1]); return x >= M.box[0] - 2 && x <= M.box[2] + 2 && y >= M.box[1] - 2 && y <= M.box[3] + 2 ? [x, y] : null; });
+    const pts = (spec.labels || []).map((L) => { const p = ptOf(spec, snap, L, L.field && snap.f[L.field] ? L.field : fk); if (!p) return null; const x = M.X(p[0]), y = M.Y(p[1]); return x >= M.box[0] - 2 && x <= M.box[2] + 2 && y >= M.box[1] - 2 && y <= M.box[3] + 2 ? [x, y] : null; });
     g.font = `600 ${fs}px system-ui`;
     (spec.labels || []).forEach((L, i) => {
       if (!pts[i]) return;
@@ -559,6 +590,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (const q of items) if (q.L.dx != null && q.L.dy != null) { const [x, y] = fit(q, q.px + q.L.dx * W - q.w / 2, q.py + q.L.dy * H - q.h / 2); q.b = [x, y, x + q.w, y + q.h]; q.lead = leadOf(q.b, q.px, q.py); q.fixed = true; }
     for (const q of items) if (!q.fixed) place(q);
     for (let pass = 0; pass < 2; pass++) for (const q of items) if (!q.fixed && cost(q, q.b[0], q.b[1], 0) >= 30) place(q);
+    // a label that must stay (the answer) and still sits on something: smaller text until it fits
+    for (const q of items) while (!q.fixed && q.ans && q.size > 8 && cost(q, q.b[0], q.b[1], 0) >= 100) { const k = Math.max(8, q.size * 0.85) / q.size; q.size *= k; q.w = (q.w - 12) * k + 12; q.h = q.size + 10; place(q); }
     // a small picture that still cannot fit a label cleanly leaves it out (never the answer or a dragged one)
     if (W < 360) for (const q of items.slice()) if (!q.fixed && !q.ans && cost(q, q.b[0], q.b[1], 0) >= 30) items.splice(items.indexOf(q), 1);
     return items.map((q) => ({ i: q.i, b: q.b, text: q.text, size: q.size, px: q.px, py: q.py, lead: q.lead, col: q.col }));
@@ -688,6 +721,39 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (!L) { const [lo, hi] = FS.simRange(snap, fk); return `\\text{${esc(snap.fl[fk].label)}: ${esc(fmtV(sc.show(lo)))} to ${esc(fmtV(sc.show(hi)))}${sc.unit ? " " + esc(sc.unit) : ""}}`; }
         return `\\text{${esc(FS.simLabelText(spec, snap, L, sc))}}`; } };
     animCache.set(spec, a); return a;
+  };
+  /* built-in lesson animations that show a simulation result (the structural ones): the animation's values are turned
+     into a ready-made study (A.fem.P), solved on a lesson mesh and drawn like a teacher's simulation, with the
+     animation's own labels. Each set of values is solved once (newest request first) and kept for a while; while a
+     new result is on its way the last one stays on screen with "solving…". */
+  const femDone = new Map(), femQ = []; let femBusy = false;
+  const femKey = (A, P) => A.fem.tpl + JSON.stringify(A.fem.P(P));
+  const femSpec = (A, P, snap) => ({ type: "sim", snap, field: A.fem.field, labels: A.fem.labels(P), style: Object.assign({ title: false }, A.fem.style || {}) });
+  async function femRun() {
+    if (femBusy) return; femBusy = true;
+    try { while (femQ.length) { const q = femQ.pop(); femQ.splice(0, femQ.length, ...femQ.filter((x) => x.wait)); if (femDone.has(q.key)) { for (const f of q.wait || []) f(); continue; }   // (the newest request first; older ones only if someone waits for them)
+      try { const snap = await FS.runLessonSim(q.A.fem.tpl, q.A.fem.P(q.P)); femDone.set(q.key, { spec: femSpec(q.A, q.P, snap) }); }
+      catch (e) { femDone.set(q.key, { err: e.message }); }
+      if (femDone.size > 40) femDone.delete(femDone.keys().next().value);
+      for (const f of q.wait || []) f(); } }
+    finally { femBusy = false; }
+  }
+  const femGet = (A, P) => { const key = femKey(A, P), d = femDone.get(key); if (d) return d; if (!femQ.some((q) => q.key === key)) { femQ.push({ key, A, P: Object.assign({}, P) }); setTimeout(femRun, 0); } return null; };
+  FS.femAnimReady = (A, P) => new Promise((res) => { const key = femKey(A, P); if (femDone.has(key)) return res(); femQ.push({ key, A, P: Object.assign({}, P), wait: [res] }); femRun(); });
+  FS.femAnimValue = (A, P, i) => { const d = femDone.get(femKey(A, P)); if (!d || !d.spec) return null; const sp = d.spec, L = sp.labels[i || 0]; return L ? FS.simLabelText(sp, sp.snap, L, FS.simScale(sp, sp.snap)) : null; };
+  const femWait = new WeakMap();   // canvas -> the result it is waiting for (a picture drawn once, e.g. a thumbnail, is redrawn when it lands)
+  FS.femAnimDraw = function (A, g, W, H, t, P) {
+    const d = femGet(A, P);
+    if (!d && g.canvas && femWait.get(g.canvas) !== femKey(A, P)) { const key = femKey(A, P), m = g.getTransform(), Pc = Object.assign({}, P); femWait.set(g.canvas, key);
+      FS.femAnimReady(A, Pc).then(() => { if (femWait.get(g.canvas) !== key) return; femWait.delete(g.canvas); g.save(); g.setTransform(m); try { FS.femAnimDraw(A, g, W, H, t, Pc); } catch (e) { /* only a picture */ } g.restore(); }); }
+    if (d && d.spec) A._last = d.spec;
+    const sp = d && d.spec ? d.spec : A._last;
+    if (sp) { let labs = A.fem.labels(P); if (P && P._quiz) labs = labs.map((L) => L.text ? Object.assign({}, L, { text: L.text.replace("{v}", "?") }) : L);   // (a quick check: values hidden until answered)
+      const lk = JSON.stringify(labs); if (sp._lk !== lk) { sp.labels = labs; sp._lk = lk; }
+      FS.simDraw(sp, g, W, H, t, null);
+      if (!d) { g.font = "600 11px system-ui"; g.textAlign = "right"; g.textBaseline = "middle"; g.fillStyle = "#ffd27f"; g.fillText("solving…", W - 8, 12); } return; }
+    g.fillStyle = "#04060c"; g.fillRect(0, 0, W, H); g.textAlign = "center"; g.textBaseline = "middle"; g.font = `600 ${Math.max(10, Math.min(14, W / 26))}px system-ui`;
+    g.fillStyle = d && d.err ? "#ff8a7a" : "rgba(255,255,255,.75)"; g.fillText(d && d.err ? "This case can't be solved: " + d.err : "Solving the simulation…", W / 2, H / 2);
   };
   // any lesson animation: a built-in one by type, or a simulation
   FS.animOf = (an) => !an ? null : an.type === "sim" ? (an.snap ? FS.simAnim(an) : null) : FS.LESSON_ANIMS[an.type] || null;

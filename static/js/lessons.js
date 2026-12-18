@@ -178,6 +178,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const machFromNu = (nu) => { let lo = 1, hi = 50; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (nuPM(m) < nu) lo = m; else hi = m; } return (lo + hi) / 2; };
   const areaRatio = (M) => (1 / M) * ((2 / 2.4) * (1 + 0.2 * M * M)) ** 3;
   const machFromArea = (r, sup) => { let lo = sup ? 1 : 1e-3, hi = sup ? 20 : 1; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2, a = areaRatio(m); if ((a > r) === sup) hi = m; else lo = m; } return (lo + hi) / 2; };
+  const nf = (x, d) => { if (!isFinite(x)) return "∞"; const a = Math.abs(x); return a !== 0 && (a >= 1e5 || a < 1e-3) ? x.toExponential((d || 3) - 1) : String(+x.toPrecision(d || 3)); };
+  const qz = (P, v) => P && P._quiz ? "?" : v;   // a quick check hides the result values until it is answered
   const rnd = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
   /* ------------------------------------------------------------ the animation library */
@@ -197,8 +199,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         for (let xx = x0; xx < x3; xx += 3) { acc += 3 / (v(xx) / vmax * 40); if (acc >= tgt) { x = xx; break; } x = xx; }
         const y = cy + lane * R(x) * 0.85; g.fillStyle = lut(0.25 + 0.7 * v(x) / vmax); g.beginPath(); g.arc(x, y, 2.6, 0, 7); g.fill();
       }
-      arrow(g, x0 + 10, cy - R(x0) - 22, x0 + 10 + 40 * P.v1 / vmax + 14, cy - R(x0) - 22, C.ice, 2); label(g, "v₁", x0 + 10, cy - R(x0) - 38, C.ice, 13, "left");
-      const v2 = P.v1 * (P.d1 / P.d2) ** 2; arrow(g, x2 + 20, cy - R(x3) - 22, x2 + 20 + 60 * v2 / vmax + 14, cy - R(x3) - 22, C.warm, 2.5); label(g, "v₂", x2 + 20, cy - R(x3) - 38, C.warm, 13, "left");
+      arrow(g, x0 + 10, cy - R(x0) - 22, x0 + 10 + 40 * P.v1 / vmax + 14, cy - R(x0) - 22, C.ice, 2); label(g, `v₁ = ${nf(P.v1)} m/s`, x0 + 10, cy - R(x0) - 38, C.ice, 13, "left"); label(g, `d₁ = ${nf(P.d1)} cm`, (x0 + x1) / 2, cy + R(x0) + 16, C.dim, 12);
+      const v2 = P.v1 * (P.d1 / P.d2) ** 2; arrow(g, x2 + 20, cy - R(x3) - 22, x2 + 20 + 60 * v2 / vmax + 14, cy - R(x3) - 22, C.warm, 2.5); label(g, `v₂ = ${qz(P, nf(v2))} m/s`, x2 + 20, cy - R(x3) - 38, C.warm, 13, "left"); label(g, `d₂ = ${nf(P.d2)} cm`, (x2 + x3) / 2, cy + R(x3) + 16, C.dim, 12);
     },
     readout: (P) => T`v_2 = v_1\left(\frac{d_1}{d_2}\right)^2 = ${fmt(P.v1)}\left(\frac{${fmt(P.d1)}}{${fmt(P.d2)}}\right)^2 = ${fmt(P.v1 * (P.d1 / P.d2) ** 2)}\ \mathrm{m/s}` };
   A.venturi = { name: "Venturi tube (Bernoulli)", cat: "flow",
@@ -217,23 +219,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       for (let i = 0; i < 80; i++) { const lane = rnd(i) * 2 - 1, ph = (rnd(i + 3) + t * 0.08 * P.v1) % 1; let acc = 0, x = x0; for (let xx = x0; xx < x3; xx += 3) { acc += 3 / v(xx); if (acc >= ph * 300 / P.v1) { x = xx; break; } x = xx; }
         g.fillStyle = lut(0.25 + 0.6 * (v(x) / (P.v1 * P.ratio))); g.beginPath(); g.arc(x, cy + lane * R(x) * 0.85, 2.4, 0, 7); g.fill(); }
-      label(g, "faster → lower pressure", xm, cy + s + 22, C.dim, 12);
+      label(g, `v₁ = ${nf(P.v1)} m/s`, W * 0.16, cy + s + 18, C.ice, 12); label(g, `throat: v₂ = ${qz(P, nf(P.v1 * P.ratio))} m/s, p₁ − p₂ = ${qz(P, nf(500 * ((P.v1 * P.ratio) ** 2 - P.v1 * P.v1) / 1000))} kPa`, xm, cy + s + 22, C.warm, 12);
+      label(g, "faster → lower pressure (water)", xm, H * 0.05, C.dim, 12);
     },
     readout: (P) => { const v2 = P.v1 * P.ratio; return T`p_1 - p_2 = \tfrac12\rho\left(v_2^2 - v_1^2\right) = \tfrac12(1000)\left(${fmt(v2)}^2 - ${fmt(P.v1)}^2\right) = ${fmt(500 * (v2 * v2 - P.v1 * P.v1))}\ \mathrm{Pa}`; } };
   A.vortex = { name: "Vortex street behind a cylinder", cat: "flow",
     params: [{ k: "U", label: "Flow speed U", min: 1, max: 20, step: 0.5, def: 10, unit: "m/s" }, { k: "D", label: "Diameter D", min: 0.02, max: 0.3, step: 0.01, def: 0.1, unit: "m" }],
     draw(g, W, H, t, P) {
       bg(g, W, H); const cy = H / 2, r = Math.min(H * 0.1, 12 + P.D * 120), cx = W * 0.2, speed = 30 + P.U * 6, f = 0.2 * P.U / P.D, fv = Math.min(3, 0.15 + f / 60);   // visual frequency
-      for (let i = 0; i < 14; i++) { const y = cy + (i - 6.5) * H * 0.07; g.strokeStyle = "rgba(127,231,255,.12)"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+      for (let i = 2; i < 12; i++) { const y = cy + (i - 6.5) * H * 0.07; g.strokeStyle = "rgba(127,231,255,.12)"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
       const n = 16, period = 1 / fv;
       for (let k = 0; k < n; k++) {
         const age = ((t % period) + k * period / 2); const x = cx + r + age * speed; if (x > W + 40) continue;
         const up = (Math.floor(t / (period / 2)) - k) % 2 === 0, y = cy + (up ? -1 : 1) * r * 0.7 * (1 + age * 0.1), rr = r * (0.5 + age * 0.25), rot = (up ? 1 : -1) * t * 4;
         g.strokeStyle = up ? C.hot : C.cold; g.lineWidth = 2; g.globalAlpha = Math.max(0.15, 1 - age * 0.12); g.beginPath();
-        for (let a = 0; a < 4 * Math.PI; a += 0.15) { const q = rr * a / (4 * Math.PI); g.lineTo(x + q * Math.cos(a + rot), y + q * Math.sin(a + rot)); } g.stroke(); g.globalAlpha = 1;
+        for (let a = 0; a < 4 * Math.PI; a += 0.15) { const q = rr * a / (4 * Math.PI); g[a ? "lineTo" : "moveTo"](x + q * Math.cos(a + rot), y + q * Math.sin(a + rot)); } g.stroke(); g.globalAlpha = 1;
       }
-      g.fillStyle = "#cfd8e3"; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill(); arrow(g, 14, cy, cx - r - 10, cy, C.ice, 2.5); label(g, "U", 22, cy - 14, C.ice, 13);
-      label(g, `${fmt(f)} vortex pairs per second`.replace(/\\times10\^\{(-?\d+)\}/, "e$1"), W - 12, 18, C.dim, 12, "right");
+      g.fillStyle = "#cfd8e3"; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill(); arrow(g, 14, cy, cx - r - 10, cy, C.ice, 2.5); label(g, `U = ${nf(P.U)} m/s, D = ${nf(P.D * 100)} cm`, 10, H * 0.06, C.ice, 12, "left");
+      label(g, `f = St·U/D = ${qz(P, nf(f))} Hz (St ≈ 0.2)`, W - 10, H * 0.13, C.dim, 12, "right");
     },
     readout: (P) => T`f = \mathrm{St}\,\frac{U}{D} = 0.2 \times \frac{${fmt(P.U)}}{${fmt(P.D)}} = ${fmt(0.2 * P.U / P.D)}\ \mathrm{Hz}` };
   A.conduction = { name: "Conduction along a bar", cat: "flow",
@@ -245,8 +248,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let x = x0; x < x1; x += 2) { g.fillStyle = heat(1 - (x - x0) / len); g.fillRect(x, cy - h / 2, 3, h); }
       const Q = P.k * P.A * 1e-4 * P.dT / (P.L / 100), rate = Math.min(1.5, 0.1 + Q / 80);
       for (let i = 0; i < 40; i++) { const u = (rnd(i) + t * rate * 0.3) % 1, x = x0 + u * len, y = cy + (rnd(i + 5) - 0.5) * h * 0.8; g.fillStyle = "rgba(255,255,255,.85)"; g.beginPath(); g.arc(x, y, 2, 0, 7); g.fill(); }
-      arrow(g, W / 2 - 40, cy + h + 26, W / 2 + 40, cy + h + 26, C.warm, 3); label(g, `Q = ${Q.toFixed(1)} W`, W / 2, cy + h + 46, C.warm, 13);
-      g.strokeStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.moveTo(x0, cy - h - 30); g.lineTo(x1, cy - h - 30); g.stroke(); label(g, "L", W / 2, cy - h - 40, C.dim, 12);
+      arrow(g, W / 2 - 40, cy + h + 26, W / 2 + 40, cy + h + 26, C.warm, 3); label(g, `Q = ${qz(P, Q.toFixed(1))} W`, W / 2, cy + h + 46, C.warm, 13);
+      g.strokeStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.moveTo(x0, cy - h - 30); g.lineTo(x1, cy - h - 30); g.stroke(); label(g, `L = ${nf(P.L)} cm, A = ${nf(P.A)} cm², k = ${nf(P.k)} W/(m·K)`, W / 2, cy - h - 40, C.dim, 12); label(g, `ΔT = ${nf(P.dT)} K`, W / 2, H * 0.06, C.ink, 12);
     },
     readout: (P) => T`Q = \frac{k A \Delta T}{L} = \frac{${fmt(P.k)} \times ${fmt(P.A * 1e-4)} \times ${fmt(P.dT)}}{${fmt(P.L / 100)}} = ${fmt(P.k * P.A * 1e-4 * P.dT / (P.L / 100))}\ \mathrm{W}` };
   A.convection = { name: "Convection rolls (heated from below)", cat: "flow",
@@ -260,7 +263,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let c = 0; c < n; c++) { const cx = x0 + cw * (c + 0.5), cyy = (y0 + y1) / 2, dir = c % 2 ? 1 : -1;
         for (let i = 0; i < 26; i++) { const rr = 0.25 + 0.7 * rnd(i + c * 31), a = rnd(i + 9 + c) * 6.283 + dir * t * sp * 2 / rr, x = cx + Math.cos(a) * rr * cw * 0.45, y = cyy + Math.sin(a) * rr * hh * 0.42;
           g.fillStyle = on ? heat(0.5 - 0.5 * Math.sin(a) * dir * 0 - (y - cyy) / hh) : "rgba(255,255,255,.5)"; g.beginPath(); g.arc(on ? x : cx + (rnd(i + c) - 0.5) * cw, on ? y : cyy + (rnd(i * 3 + c) - 0.5) * hh * 0.8, 2.4, 0, 7); g.fill(); } }
-      label(g, on ? "convection: warm fluid rises, cool fluid sinks" : "too gentle: heat only conducts (Ra < 1708)", W / 2, H * 0.08, on ? C.warm : C.dim, 13);
+      label(g, on ? "convection: warm fluid rises, cool fluid sinks" : "too gentle: heat only conducts (Ra < 1708)", W / 2, H * 0.06, on ? C.warm : C.dim, 13);
+      label(g, `air layer L = ${nf(P.L)} cm, ΔT = ${nf(P.dT)} K: Ra = ${qz(P, nf(Ra))}`, W / 2, H * 0.93, C.ink, 12);
     },
     readout: (P) => { const Ra = 9.81 / 300 * P.dT * (P.L / 100) ** 3 / (1.6e-5 * 2.2e-5); return T`\mathrm{Ra} = \frac{g\beta\Delta T L^3}{\nu\alpha} = ${fmt(Ra)} \;${Ra > 1708 ? ">" : "<"}\; 1708`; } };
   A.boundary = { name: "Boundary layer on a plate", cat: "flow",
@@ -272,41 +276,31 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (const xf of [0.15, 0.4, 0.7, 0.95]) { const x = xf * L, X = x0 + x * scale, dd = d(x) * sy;
         for (let k = 0; k <= 8; k++) { const yy = (k / 8) * Math.max(dd * 1.4, 20), eta = yy / Math.max(dd, 1e-6), u = eta >= 1 ? 1 : 2 * eta - 2 * eta ** 3 + eta ** 4; arrow(g, X, y0 - yy, X + u * 46, y0 - yy, lut(0.3 + 0.6 * u), 1.6, 6); } }
       for (let i = 0; i < 40; i++) { const yy = rnd(i) * H * 0.6, x = (rnd(i + 2) * (x1 - x0) + t * 60 * Math.min(1, yy / (d(0.5) * sy + 1))) % (x1 - x0); g.fillStyle = "rgba(255,255,255,.4)"; g.fillRect(x0 + x, y0 - yy - 2, 2, 2); }
-      label(g, "boundary-layer edge δ(x)", x1 - 4, y0 - dmax * sy - 14, C.warm, 12, "right");
+      label(g, `boundary-layer edge δ(x): ${qz(P, nf(dmax * 1000))} mm at x = 1 m`, x1 - 4, y0 - dmax * sy - 14, C.warm, 12, "right"); label(g, `U = ${nf(P.U)} m/s, ν = ${nf(P.nu)}×10⁻⁶ m²/s: Re = ${nf(P.U / (P.nu * 1e-6))} at 1 m`, x0, y0 + 22, C.dim, 12, "left");
     },
     readout: (P) => T`\delta(x) \approx \frac{5x}{\sqrt{\mathrm{Re}_x}}, \quad \mathrm{Re}_x = \frac{U x}{\nu} \;\Rightarrow\; \delta(1\,\mathrm{m}) = ${fmt(5 * Math.sqrt(P.nu * 1e-6 / P.U) * 1000)}\ \mathrm{mm}` };
   /* ---- structures */
+  // The structural animations show a real simulation result (lessonsim.js solves the matching ready-made study for the
+  // animation's values and draws it with labels); without the simulation package only a note is drawn.
+  const femDraw = (id) => (g, W, H, t, P) => { if (FS.femAnimDraw) return FS.femAnimDraw(A[id], g, W, H, t, P); bg(g, W, H); g.fillStyle = C.dim; g.font = "600 13px system-ui"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("simulation result", W / 2, H / 2); };
+  const texT = (s) => String(s).replace(/[\\{}$&#^_%~]/g, (m) => ({ "\\": "\\backslash ", "~": "\\sim " }[m] || "\\" + m));
+  const femTail = (id, P, i) => { const v = FS.femAnimValue && FS.femAnimValue(A[id], P, i); return v ? T`\quad \text{simulation: }` + `\\text{${texT(v)}}` : ""; };
   A.cantilever = { name: "Cantilever beam", cat: "struct",
     params: [{ k: "F", label: "Tip load F", min: 0, max: 2000, step: 10, def: 700, unit: "N" }, { k: "L", label: "Length L", min: 0.5, max: 3, step: 0.05, def: 2, unit: "m" }, { k: "h", label: "Thickness h", min: 10, max: 100, step: 1, def: 40, unit: "mm" }],
-    draw(g, W, H, t, P) {
-      bg(g, W, H); const x0 = W * 0.12, len = W * 0.72 * P.L / 3, y0 = H * 0.42, th = Math.max(8, P.h * 0.3), E = 10e9, b = 0.5, I = b * (P.h / 1000) ** 3 / 12;
-      const dTip = P.F * P.L ** 3 / (3 * E * I), vis = Math.min(H * 0.35, dTip * 600 + (P.F ? 6 : 0)), wob = 1 + 0.04 * Math.sin(t * 3);
-      const yAt = (u) => y0 + vis * wob * u * u * (3 - u) / 2;   // deflected shape (exaggerated)
-      g.fillStyle = "#2a3346"; g.fillRect(x0 - 26, y0 - 60, 26, 120); for (let i = 0; i < 8; i++) { g.strokeStyle = "rgba(255,255,255,.25)"; g.beginPath(); g.moveTo(x0 - 26, y0 - 60 + i * 15); g.lineTo(x0 - 6, y0 - 45 + i * 15); g.stroke(); }
-      const sig = 6 * P.F * P.L / (b * (P.h / 1000) ** 2), sMax = Math.max(sig, 1);
-      for (let i = 0; i < 120; i++) { const u0 = i / 120, u1 = (i + 1) / 120, xa = x0 + u0 * len, xb = x0 + u1 * len, m = 1 - u0;
-        g.fillStyle = lut(0.15 + 0.85 * m * sig / Math.max(sMax, 2e7)); g.beginPath(); g.moveTo(xa, yAt(u0) - th / 2); g.lineTo(xb, yAt(u1) - th / 2); g.lineTo(xb, yAt(u1) + th / 2); g.lineTo(xa, yAt(u0) + th / 2); g.fill(); }
-      if (P.F > 0) { const yt = yAt(1); arrow(g, x0 + len, yt - th / 2 - 60, x0 + len, yt - th / 2 - 4, C.hot, 3); label(g, `F = ${P.F} N`, x0 + len, yt - th / 2 - 72, C.hot, 13); }
-      label(g, "tension on top", x0 + 60, y0 - th - 20, C.warm, 12, "left"); label(g, "compression underneath", x0 + 60, y0 + th + 22, C.cold, 12, "left");
-      graph(g, W * 0.6, H * 0.74, W * 0.35, H * 0.2, (u) => 1 - u, 0, 1, null, C.warm, "bending moment M(x)");
-    },
-    readout: (P) => { const I = 0.5 * (P.h / 1000) ** 3 / 12; return T`M = F L = ${fmt(P.F * P.L)}\ \mathrm{N\,m}, \quad \sigma = \frac{Mc}{I} = ${fmt(P.F * P.L * P.h / 2000 / I / 1e6)}\ \mathrm{MPa}, \quad \delta = \frac{FL^3}{3EI} = ${fmt(P.F * P.L ** 3 / (3 * 10e9 * I) * 1000)}\ \mathrm{mm}`; } };
+    // a 0.5 m wide fibreglass board (E = 10 GPa), clamped at the left: bending stress along the board from the simulation
+    fem: { tpl: "beam", field: "sxx", P: (P) => ({ F: Math.max(P.F, 1e-6), L: P.L, h: P.h, b: 0.5, mat: "glass", load: "tip", mesh: "std" }),
+      labels: (P) => [{ probe: "clamp, top surface", text: "top at the clamp (tension): {v}" }, { at: [0.03 * P.L, -0.97 * P.h / 2000], text: "underneath (compression): {v}" },
+        { probe: "tip", field: "disp", text: `F = ${P.F} N here: the tip moves {v}` }] },
+    draw: femDraw("cantilever"),
+    readout: (P) => { const I = 0.5 * (P.h / 1000) ** 3 / 12; return T`M = F L = ${fmt(P.F * P.L)}\ \mathrm{N\,m}, \quad \sigma = \frac{Mc}{I} = ${fmt(P.F * P.L * P.h / 2000 / I / 1e6)}\ \mathrm{MPa}, \quad \delta = \frac{FL^3}{3EI} = ${fmt(P.F * P.L ** 3 / (3 * 10e9 * I) * 1000)}\ \mathrm{mm}` + femTail("cantilever", P, 0); } };
   A.vessel = { name: "Pressure vessel (hoop stress)", cat: "struct",
-    params: [{ k: "p", label: "Pressure p", min: 0, max: 10, step: 0.1, def: 2, unit: "MPa" }, { k: "r", label: "Radius r", min: 10, max: 200, step: 1, def: 50, unit: "mm" }, { k: "t", label: "Wall thickness t", min: 0.5, max: 20, step: 0.1, def: 2, unit: "mm" }, { k: "sphere", label: "Shape (0 = cylinder, 1 = sphere)", min: 0, max: 1, step: 1, def: 0, unit: "" }],
-    draw(g, W, H, t, P) {
-      bg(g, W, H); const cx = W * 0.34, cy = H / 2, R = Math.min(W * 0.26, H * 0.36) * (0.55 + 0.45 * P.r / 200), tw = Math.max(5, Math.min(R * 0.35, P.t / P.r * R * 3));
-      const sh = P.p * P.r / P.t / (P.sphere ? 2 : 1), pulse = 1 + 0.06 * Math.sin(t * 4) * Math.min(1, P.p / 3);
-      g.fillStyle = "#0e2a4a"; g.beginPath(); g.arc(cx, cy, R * pulse, 0, 7); g.fill();
-      for (let i = 0; i < 18; i++) { const a = i / 18 * 6.283, L0 = Math.max(R * 0.35, 17), L1 = R * pulse - 6; if (P.p > 0) arrow(g, cx + Math.cos(a) * L0, cy + Math.sin(a) * L0, cx + Math.cos(a) * (L0 + (L1 - L0) * Math.min(1, 0.4 + P.p / 6)), cy + Math.sin(a) * (L0 + (L1 - L0) * Math.min(1, 0.4 + P.p / 6)), C.ice, 1.6, 7); }
-      g.strokeStyle = lut(0.2 + 0.8 * Math.min(1, sh / 300)); g.lineWidth = tw; g.beginPath(); g.arc(cx, cy, R * pulse + tw / 2, 0, 7); g.stroke();
-      for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283 + 0.2, rr = R * pulse + tw + 12, tx = -Math.sin(a), ty = Math.cos(a), L = 10 + Math.min(26, sh / 8);
-        const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr; arrow(g, px, py, px + tx * L, py + ty * L, C.warm, 2, 7); arrow(g, px, py, px - tx * L, py - ty * L, C.warm, 2, 7); }
-      label(g, "p", cx, cy, C.ice, 18); label(g, P.sphere ? "sphere: wall stretched in every direction" : "cylinder: hoop stress around the circumference", W / 2, 16, C.dim, 12);
-      const bx = W * 0.68, bw = W * 0.26, by = H * 0.2, bh = H * 0.6, smax = Math.max(400, 1.3 * P.p * P.r / P.t / (P.sphere ? 2 : 1)); g.strokeStyle = "rgba(255,255,255,.3)"; g.strokeRect(bx, by, bw, bh);
-      const bars = [["σh", P.p * P.r / P.t / (P.sphere ? 2 : 1), C.warm], ["σa", P.p * P.r / (2 * P.t), C.cold]];
-      bars.forEach(([nm, v, col], i) => { const hh = Math.min(bh, bh * v / smax); g.fillStyle = col; g.fillRect(bx + 14 + i * (bw / 2), by + bh - hh, bw / 2 - 28, hh); label(g, nm, bx + i * (bw / 2) + bw / 4, by + bh + 14, col, 14); label(g, v >= 1e4 ? v.toExponential(1) : v.toFixed(0), bx + i * (bw / 2) + bw / 4, by + bh - hh - 12, "#fff", 12); }); label(g, "stress, MPa", bx + bw / 2, by - 10, C.dim, 11);
-    },
-    readout: (P) => P.sphere ? T`\sigma = \frac{p r}{2t} = \frac{${fmt(P.p)} \times ${fmt(P.r)}}{2 \times ${fmt(P.t)}} = ${fmt(P.p * P.r / (2 * P.t))}\ \mathrm{MPa}` : T`\sigma_h = \frac{p r}{t} = \frac{${fmt(P.p)} \times ${fmt(P.r)}}{${fmt(P.t)}} = ${fmt(P.p * P.r / P.t)}\ \mathrm{MPa}, \quad \sigma_a = \frac{pr}{2t} = ${fmt(P.p * P.r / (2 * P.t))}\ \mathrm{MPa}` };
+    params: [{ k: "p", label: "Pressure p", min: 0.2, max: 10, step: 0.1, def: 2, unit: "MPa" }, { k: "r", label: "Radius r", min: 10, max: 200, step: 1, def: 50, unit: "mm" }, { k: "t", label: "Wall thickness t", min: 0.5, max: 20, step: 0.1, def: 2, unit: "mm" }, { k: "sphere", label: "Shape (0 = cylinder, 1 = sphere)", min: 0, max: 1, step: 1, def: 0, unit: "" }],
+    // a closed steel vessel (axisymmetric simulation, half shown): hoop stress in colour, hoop and axial stress labelled
+    fem: { tpl: "vessel", field: "hoop", style: { deform: 0.2 }, P: (P) => ({ p: P.p, r: P.r, t: Math.min(P.t, 0.8 * P.r), shape: P.sphere >= 0.5 ? "sph" : "cyl", mat: "steel", mesh: "std" }),
+      labels: (P) => P.sphere >= 0.5 ? [{ probe: "wall", text: "wall: {v} in every direction" }, { at: [0.3 * P.r, 0.3 * P.r], text: `p = ${P.p} MPa inside` }]
+        : [{ probe: "cylinder wall", text: "hoop σh = {v}" }, { probe: "cylinder wall", field: "sxx", text: "axial σa = {v}" }, { probe: "end cap", text: "round end: {v}" }, { at: [0.6 * P.r, 0.35 * P.r], text: `p = ${P.p} MPa inside` }] },
+    draw: femDraw("vessel"),
+    readout: (P) => (P.sphere >= 0.5 ? T`\sigma = \frac{p r}{2t} = \frac{${fmt(P.p)} \times ${fmt(P.r)}}{2 \times ${fmt(P.t)}} = ${fmt(P.p * P.r / (2 * P.t))}\ \mathrm{MPa}` : T`\sigma_h = \frac{p r}{t} = \frac{${fmt(P.p)} \times ${fmt(P.r)}}{${fmt(P.t)}} = ${fmt(P.p * P.r / P.t)}\ \mathrm{MPa}, \quad \sigma_a = \frac{pr}{2t} = ${fmt(P.p * P.r / (2 * P.t))}\ \mathrm{MPa}`) + femTail("vessel", P, 0) };
   A.vesselcut = { name: "Free-body diagram of half a pipe", cat: "struct",
     params: [{ k: "p", label: "Pressure p", min: 0.5, max: 10, step: 0.1, def: 2, unit: "MPa" }, { k: "r", label: "Radius r", min: 10, max: 200, step: 1, def: 50, unit: "mm" }, { k: "t", label: "Wall thickness t", min: 0.5, max: 20, step: 0.1, def: 2, unit: "mm" }],
     draw(g, W, H, t, P) {
@@ -315,28 +309,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       g.fillStyle = "#0e2a4a"; g.beginPath(); g.arc(cx, cy, R, Math.PI, 2 * Math.PI); g.fill();
       for (let i = 1; i < 14; i++) { const a = Math.PI + i / 14 * Math.PI, x = cx + Math.cos(a) * R, y = cy + Math.sin(a) * R; arrow(g, x - Math.cos(a) * 26, y - Math.sin(a) * 26, x - 2 * Math.cos(a), y - 2 * Math.sin(a), C.ice, 1.6, 6); }
       if (ph > 1) { for (let i = 0; i < 9; i++) { const x = cx - R + (i + 0.5) * 2 * R / 9; arrow(g, x, cy - 8, x, cy - 8 - 30, "rgba(127,231,255,.85)", 2, 7); } label(g, "net push = p · 2r · ℓ", cx, cy - 60, C.ice, 13); }
-      for (const sg of [-1, 1]) { const x = cx + sg * (R + tw / 2); arrow(g, x, cy - 4, x, cy + 46, C.warm, 3); label(g, "σh · t · ℓ", x, cy + 60, C.warm, 12); }
+      for (const sg of [-1, 1]) { const x = cx + sg * (R + tw / 2); arrow(g, x, cy - 4, x, cy + 46, C.warm, 3); label(g, `σh · t · ℓ (σh = ${qz(P, nf(P.p * P.r / P.t))} MPa)`, x, cy + 60, C.warm, 12); }
+      label(g, `p = ${nf(P.p)} MPa, r = ${nf(P.r)} mm, t = ${nf(P.t)} mm`, cx, cy - R * 0.45, C.ice, 12);
       g.strokeStyle = "rgba(255,255,255,.4)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(cx - R - tw - 20, cy); g.lineTo(cx + R + tw + 20, cy); g.stroke(); g.setLineDash([]);
       label(g, "cut", cx + R + tw + 8, cy - 12, C.dim, 12, "left"); label(g, ph > 1 ? "balance: 2 σh t ℓ = p · 2r · ℓ" : "pressure pushes on the inside of the half pipe", cx, 18, C.ink, 13);
     },
     readout: (P) => T`2\,\sigma_h\,t\,\ell = p\,(2r)\,\ell \;\Rightarrow\; \sigma_h = \frac{p r}{t} = ${fmt(P.p * P.r / P.t)}\ \mathrm{MPa}` };
   A.eccentric = { name: "Offset load: combined stress", cat: "struct",
-    params: [{ k: "F", label: "Load F", min: 0, max: 10, step: 0.1, def: 4, unit: "kN" }, { k: "e", label: "Offset e", min: 0, max: 100, step: 1, def: 50, unit: "mm" }, { k: "h", label: "Section depth h", min: 10, max: 80, step: 1, def: 40, unit: "mm" }],
-    draw(g, W, H, t, P) {
-      bg(g, W, H); const b = 20, A_ = b * P.h, I = b * P.h ** 3 / 12, sa = P.F * 1000 / A_, sb = P.F * 1000 * P.e * (P.h / 2) / I, stage = Math.floor((t / 2.2) % 3);
-      const bx = W * 0.2, bw = Math.max(18, P.h * 1.1), top = H * 0.1, bot = H * 0.62;
-      g.fillStyle = "#2a3346"; g.fillRect(bx - bw, top - 14, bw * 3, 14); g.fillStyle = C.steel; g.fillRect(bx - bw / 2, top, bw, bot - top);
-      const ex = bx + Math.min(W * 0.18, bw / 2 + P.e * 1.2); g.fillRect(bx - bw / 2, bot, ex - bx + bw / 2 + 6, 12);
-      arrow(g, ex, bot + 12, ex, bot + 70, C.hot, 3); label(g, "F", ex + 12, bot + 50, C.hot, 14, "left");
-      g.strokeStyle = "rgba(255,255,255,.5)"; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(bx, top); g.lineTo(bx, bot + 70); g.stroke(); g.setLineDash([]); label(g, "e", (bx + ex) / 2, bot + 30, C.dim, 12);
-      const px = W * 0.5, pw = W * 0.44, py = H * 0.24, phh = H * 0.42, zero = py + phh / 2, smax = Math.max(1, sa + sb) * 1.15;
-      g.strokeStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.moveTo(px, zero); g.lineTo(px + pw, zero); g.stroke(); label(g, "stress across the section", px + pw / 2, py - 16, C.ink, 13);
-      const parts = [[sa, sa, C.cold, "axial F/A"], [-sb, sb, C.warm, "bending Mc/I"], [sa - sb, sa + sb, C.good, "combined"]];
-      parts.forEach(([s0, s1, col, nm], i) => { if (i > stage) return; const alpha = i === stage ? 1 : 0.35; g.globalAlpha = alpha; g.fillStyle = col; g.beginPath(); g.moveTo(px, zero); g.lineTo(px, zero - s0 / smax * phh / 2); g.lineTo(px + pw, zero - s1 / smax * phh / 2); g.lineTo(px + pw, zero); g.closePath(); g.fill(); g.globalAlpha = 1;
-        label(g, nm, px + pw - 4, py + phh + 16 + i * 16, col, 12, "right"); });
-      label(g, `${(sa + sb).toFixed(1)} MPa`, px + pw, zero - (sa + sb) / smax * phh / 2 - 12, "#fff", 12, "right"); label(g, "far side", px, py + phh + 16, C.dim, 11, "left"); label(g, "load side", px + pw, py + phh + 64, C.dim, 11, "right");
-    },
-    readout: (P) => { const A_ = 20 * P.h, I = 20 * P.h ** 3 / 12, sa = P.F * 1000 / A_, sb = P.F * 1000 * P.e * (P.h / 2) / I; return T`\sigma_\mathrm{max} = \frac{F}{A} + \frac{(F e)\,c}{I} = ${fmt(sa)} + ${fmt(sb)} = ${fmt(sa + sb)}\ \mathrm{MPa}`; } };
+    params: [{ k: "F", label: "Load F", min: 0.2, max: 10, step: 0.1, def: 4, unit: "kN" }, { k: "e", label: "Offset e", min: 0, max: 100, step: 1, def: 50, unit: "mm" }, { k: "h", label: "Section depth h", min: 10, max: 80, step: 1, def: 40, unit: "mm" }],
+    // a 20 mm wide steel hanger held at the top, loaded through a bracket at offset e: stress along the bar from the simulation
+    fem: { tpl: "offset", field: "syy", style: { deform: 0.5 }, P: (P) => ({ F: P.F, e: P.e, h: P.h, b: 20, mat: "steel", mesh: "std" }),
+      labels: (P) => [{ probe: "load side, mid-height", text: "load side: {v}" }, { probe: "far side, mid-height", text: "far side: {v}" }, { probe: "load pad", text: `F = ${P.F} kN, e = ${P.e} mm` }] },
+    draw: femDraw("eccentric"),
+    readout: (P) => { const A_ = 20 * P.h, I = 20 * P.h ** 3 / 12, sa = P.F * 1000 / A_, sb = P.F * 1000 * P.e * (P.h / 2) / I; return T`\sigma_\mathrm{max} = \frac{F}{A} + \frac{(F e)\,c}{I} = ${fmt(sa)} + ${fmt(sb)} = ${fmt(sa + sb)}\ \mathrm{MPa}` + femTail("eccentric", P, 0); } };
   A.mohr = { name: "Mohr's circle", cat: "struct",
     params: [{ k: "sx", label: "σx", min: -100, max: 150, step: 1, def: 80, unit: "MPa" }, { k: "sy", label: "σy", min: -100, max: 150, step: 1, def: 20, unit: "MPa" }, { k: "txy", label: "τxy", min: -80, max: 80, step: 1, def: 30, unit: "MPa" }],
     draw(g, W, H, t, P) {
@@ -353,33 +338,75 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       g.strokeStyle = C.mag; g.lineWidth = 2; g.beginPath(); g.arc(mx + Cc * ms, my, R * ms, 0, 7); g.stroke();
       const X = mx + sxp * ms, Y = my - tp * ms, X2 = mx + syp * ms, Y2 = my + tp * ms; g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(X, Y); g.lineTo(X2, Y2); g.stroke();
       g.fillStyle = C.warm; g.beginPath(); g.arc(X, Y, 5, 0, 7); g.fill(); g.fillStyle = C.cold; g.beginPath(); g.arc(X2, Y2, 5, 0, 7); g.fill();
-      for (const [v, nm] of [[Cc + R, "σ₁"], [Cc - R, "σ₂"]]) { g.fillStyle = "#fff"; g.beginPath(); g.arc(mx + v * ms, my, 3.5, 0, 7); g.fill(); label(g, nm, mx + v * ms + (v > Cc ? 12 : -12), my + 14, "#fff", 12); }
+      for (const [v, nm] of [[Cc + R, "σ₁"], [Cc - R, "σ₂"]]) { g.fillStyle = "#fff"; g.beginPath(); g.arc(mx + v * ms, my, 3.5, 0, 7); g.fill(); label(g, `${nm} = ${qz(P, nf(v))}`, mx + v * ms + (v > Cc ? 12 : -12), my + 14, "#fff", 12); }
+      label(g, `circle: centre ${nf(Cc)}, R = τ_max = ${qz(P, nf(R))} MPa`, ex, ey + es + 72, C.mag, 12); label(g, `σx = ${nf(P.sx)}, σy = ${nf(P.sy)}, τxy = ${nf(P.txy)} MPa`, ex, ey - es - 50, C.ink, 12);
     },
     readout: (P) => { const Cc = (P.sx + P.sy) / 2, R = Math.hypot((P.sx - P.sy) / 2, P.txy); return T`C = ${fmt(Cc)},\; R = ${fmt(R)}\ \Rightarrow\ \sigma_1 = ${fmt(Cc + R)}\ \mathrm{MPa},\ \sigma_2 = ${fmt(Cc - R)}\ \mathrm{MPa},\ \theta_p = ${fmt(0.5 * Math.atan2(2 * P.txy, P.sx - P.sy) * 180 / Math.PI)}^\circ`; } };
+  /* Column buckling by finite elements: Euler-Bernoulli beam elements with the geometric (load) stiffness. The
+     critical load is the lowest eigenvalue of K φ = P Kg φ (inverse iteration); below it the column's small initial
+     crookedness (L/1000 in the buckling shape) grows as (K - P Kg) w = P Kg w0. */
+  const ENDS = [["fixed base, free top", 2], ["pinned at both ends", 1], ["fixed base, pinned top", 0.7], ["fixed at both ends", 0.5]];
+  const buckleFE = (() => { const memo = new Map(); return (L, EI, ends) => {
+    const key = [L, EI, ends].join("|"); if (memo.has(key)) return memo.get(key);
+    const n = 32, l = L / n, N = 2 * (n + 1), K = Array.from({ length: N }, () => new Float64Array(N)), G = Array.from({ length: N }, () => new Float64Array(N));
+    const ke = [[12, 6 * l, -12, 6 * l], [6 * l, 4 * l * l, -6 * l, 2 * l * l], [-12, -6 * l, 12, -6 * l], [6 * l, 2 * l * l, -6 * l, 4 * l * l]], kg = [[36, 3 * l, -36, 3 * l], [3 * l, 4 * l * l, -3 * l, -l * l], [-36, -3 * l, 36, -3 * l], [3 * l, -l * l, -3 * l, 4 * l * l]];
+    for (let e = 0; e < n; e++) for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { K[2 * e + i][2 * e + j] += EI / l ** 3 * ke[i][j]; G[2 * e + i][2 * e + j] += kg[i][j] / (30 * l); }
+    const fix = new Set([0]); if (ends !== 1) fix.add(1); if (ends >= 1) fix.add(2 * n); if (ends === 3) fix.add(2 * n + 1);   // dof 2i = sideways w, 2i+1 = slope
+    const free = [...Array(N).keys()].filter((i) => !fix.has(i)), m = free.length, sub = (M) => free.map((i) => Float64Array.from(free, (j) => M[i][j]));
+    const Kr = sub(K), Gr = sub(G);
+    const solve = (A0, b) => { const A1 = A0.map((r) => Float64Array.from(r)), x = Float64Array.from(b);   // Gaussian elimination with pivoting
+      for (let c = 0; c < m; c++) { let p = c; for (let r = c + 1; r < m; r++) if (Math.abs(A1[r][c]) > Math.abs(A1[p][c])) p = r; [A1[c], A1[p]] = [A1[p], A1[c]]; [x[c], x[p]] = [x[p], x[c]];
+        for (let r = c + 1; r < m; r++) { const f = A1[r][c] / A1[c][c]; if (!f) continue; for (let k = c; k < m; k++) A1[r][k] -= f * A1[c][k]; x[r] -= f * x[c]; } }
+      for (let r = m - 1; r >= 0; r--) { let s = x[r]; for (let k = r + 1; k < m; k++) s -= A1[r][k] * x[k]; x[r] = s / A1[r][r]; } return x; };
+    const mul = (M, v) => Float64Array.from(M, (r) => r.reduce((s, a, j) => s + a * v[j], 0)), dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+    let x = Float64Array.from(free, (i) => i % 2 ? 0 : Math.sin(Math.PI * (i / 2) / n) + 0.3 * (i / 2) / n), lam = 0;
+    for (let it = 0; it < 80; it++) { const y = solve(Kr, mul(Gr, x)), nm = Math.max(...y.map(Math.abs)); x = y.map((v) => v / nm); const l2 = dot(x, mul(Kr, x)) / dot(x, mul(Gr, x)); if (Math.abs(l2 - lam) < 1e-10 * l2) { lam = l2; break; } lam = l2; }
+    const full = (v) => { const w = new Float64Array(N); free.forEach((i, k) => { w[i] = v[k]; }); return w; };
+    let mode = full(x); const mx = Math.max(...[...Array(n + 1).keys()].map((i) => Math.abs(mode[2 * i]))); mode = mode.map((v) => v / mx); if ([...Array(n + 1).keys()].reduce((s, i) => s + mode[2 * i], 0) < 0) mode = mode.map((v) => -v);
+    const out = { Pcr: lam, n, l, mode, ends,
+      // sideways shape under load P (N) for an initial crookedness w0 = a0 · mode: below P_cr the linear answer; above it the buckled mode
+      shape: (P, a0) => { if (P >= 0.999 * lam) return null; const w0 = Float64Array.from(free, (i) => a0 * mode[i]), w = solve(Kr.map((r, i) => r.map((a, j) => a - P * Gr[i][j])), mul(Gr, w0).map((v) => v * P)); return full(w).map((v, i) => v + a0 * mode[i]); } };
+    memo.set(key, out); return out; }; })();
+  FS.buckleFE = buckleFE;
   A.buckling = { name: "Column buckling", cat: "struct",
-    params: [{ k: "load", label: "Load P / P_cr", min: 0, max: 1.5, step: 0.01, def: 0.6, unit: "" }, { k: "K", label: "End factor K (0.5, 0.7, 1, 2)", min: 0.5, max: 2, step: 0.1, def: 2, unit: "" }],
+    params: [{ k: "P", label: "Load P", min: 0, max: 60, step: 0.1, def: 11.8, unit: "kN" }, { k: "L", label: "Length L", min: 1, max: 10, step: 0.1, def: 5, unit: "m" }, { k: "I", label: "Second moment of area I (×10⁻⁶)", min: 0.1, max: 5, step: 0.05, def: 1, unit: "m⁴" },
+      { k: "ends", label: "Ends (0 fixed–free, 1 pinned–pinned, 2 fixed–pinned, 3 fixed–fixed)", min: 0, max: 3, step: 1, def: 0, unit: "" }],
     draw(g, W, H, t, P) {
-      bg(g, W, H); const x = W * 0.35, y0 = H * 0.88, y1 = H * 0.16, L = y0 - y1, amp = P.load < 1 ? 3 * P.load / (1 - P.load + 0.05) : Math.min(W * 0.2, 30 + (P.load - 1) * 200), wig = amp * (0.92 + 0.08 * Math.sin(t * 3));
-      const shape = (u) => P.K >= 1.5 ? 1 - Math.cos(u * Math.PI / 2) : P.K >= 0.9 ? Math.sin(u * Math.PI) : P.K >= 0.65 ? Math.sin(u * 4.49) * 0.7 + u * 0.3 * 0 : 0.5 - 0.5 * Math.cos(u * 2 * Math.PI);
-      g.fillStyle = "#2a3346"; g.fillRect(x - 40, y0, 80, 12); g.strokeStyle = lut(0.3 + 0.7 * Math.min(1, P.load)); g.lineWidth = 10; g.lineCap = "round"; g.beginPath();
-      for (let i = 0; i <= 60; i++) { const u = i / 60; g.lineTo(x + wig * shape(u), y0 - u * L); } g.stroke();
-      arrow(g, x + wig * shape(1), y1 - 70, x + wig * shape(1), y1 - 8, C.hot, 3); label(g, `P = ${(P.load * 100).toFixed(0)} % of P_cr`, x + 60, y1 - 50, C.hot, 13, "left");
-      label(g, P.load >= 1 ? "BUCKLED: the column bows sideways" : "straight and stable", W * 0.7, H * 0.5, P.load >= 1 ? C.hot : C.good, 14);
-      label(g, `K = ${P.K.toFixed(1)}  →  effective length ${P.K.toFixed(1)} L`, W * 0.7, H * 0.58, C.dim, 12);
+      bg(g, W, H); const ends = Math.max(0, Math.min(3, Math.round(P.ends))), EI = 200e9 * P.I * 1e-6, F = buckleFE(P.L, EI, ends), Pn = P.P * 1000, ratio = Pn / F.Pcr, a0 = P.L / 1000;
+      const x0 = W * 0.3, y0 = H * 0.86, y1 = H * 0.16, Lp = y0 - y1, n = F.n, wob = 0.96 + 0.04 * Math.sin(t * 3);
+      const lin = F.shape(Pn, a0), buck = !lin, EX = 20;                       // sideways movement drawn 20 times larger (up to the buckle)
+      const w = (i) => buck ? F.mode[2 * i] * Math.min(W * 0.2, Lp * 0.06 + (ratio - 1) * Lp * 0.9) * wob : Math.max(-W * 0.2, Math.min(W * 0.2, lin[2 * i] * EX * Lp / P.L));
+      const Mof = (i) => { const k = Math.min(n - 1, Math.max(0, i)); return buck ? null : Math.abs(EI * (lin[2 * k + 3] - lin[2 * k + 1]) / F.l); };
+      let Mmax = 0; if (!buck) for (let i = 0; i < n; i++) Mmax = Math.max(Mmax, Mof(i));
+      // supports
+      g.fillStyle = "#2a3346"; if (ends === 1) { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 - 14, y0 + 18); g.lineTo(x0 + 14, y0 + 18); g.fill(); } else g.fillRect(x0 - 40, y0, 80, 14);
+      if (ends >= 1) { const xt = x0 + w(n); g.strokeStyle = C.steel; g.lineWidth = 3; for (const s of [-1, 1]) { g.beginPath(); g.moveTo(x0 + s * 16, y1 - 22); g.lineTo(x0 + s * 16, y1 + 22); g.stroke(); } if (ends === 3) { g.fillStyle = "#2a3346"; g.fillRect(x0 - 16, y1 - 6, 32, 6); } void xt; }
+      // the column, coloured by its bending moment from the simulation
+      g.lineWidth = 9; g.lineCap = "round";
+      for (let i = 0; i < n; i++) { g.strokeStyle = buck ? C.hot : lut(0.25 + 0.7 * (Mmax > 0 ? Mof(i) / Mmax : 0) * Math.min(1, ratio * 1.5)); g.beginPath(); g.moveTo(x0 + w(i), y0 - i / n * Lp); g.lineTo(x0 + w(i + 1), y0 - (i + 1) / n * Lp); g.stroke(); }
+      if (Pn > 0) { const xt = x0 + w(n); arrow(g, xt, y1 - 74, xt, y1 - 8, C.hot, 3); label(g, `P = ${+P.P.toFixed(1)} kN`, xt + 14, y1 - 56, C.hot, 13, "left"); }
+      label(g, `L = ${+P.L.toFixed(2)} m`, x0 - 34, (y0 + y1) / 2, C.dim, 12, "right");
+      label(g, `P_cr = ${qz(P, (F.Pcr / 1000).toFixed(F.Pcr < 1e4 ? 2 : 1))} kN (finite elements)`, W * 0.72, H * 0.2, C.ink, 13);
+      label(g, `${ENDS[ends][0]}: K = ${ENDS[ends][1]}`, W * 0.72, H * 0.3, C.dim, 12);
+      label(g, buck ? "P ≥ P_cr: BUCKLED, the column bows sideways" : P._quiz ? "straight and stable" : `P = ${Math.round(ratio * 100)} % of P_cr: straight and stable`, W * 0.72, H * 0.4, buck ? C.hot : C.good, 13);
+      if (!buck) label(g, `max bending moment ${(Mmax / 1000).toPrecision(2)} kN·m (sideways drawn ×${EX})`, W * 0.72, H * 0.5, C.warm, 11);
+      if (W >= 380) graph(g, W * 0.52, H * 0.66, W * 0.42, H * 0.2, (s) => -0.9 + 1.8 * Math.min(1, s < 1 ? 1 / (1 - s) / 12 : 1), 0, 1.2, Math.min(1.2, ratio), C.warm, "sideways bow vs P / P_cr");
     },
-    readout: (P) => T`P_\mathrm{cr} = \frac{\pi^2 E I}{(K L)^2}\ \text{with}\ K = ${fmt(P.K, 1)}: \quad P/P_\mathrm{cr} = ${fmt(P.load)}` };
+    readout: (P) => { const ends = Math.max(0, Math.min(3, Math.round(P.ends))), EI = 200e9 * P.I * 1e-6, K = ENDS[ends][1], F = buckleFE(P.L, EI, ends), eu = Math.PI ** 2 * EI / (K * P.L) ** 2;
+      return T`P_\mathrm{cr} = \frac{\pi^2 E I}{(K L)^2} = \frac{\pi^2 \times 200\times10^{9} \times ${fmt(P.I * 1e-6)}}{(${fmt(K)} \times ${fmt(P.L)})^2} = ${fmt(eu / 1000)}\ \mathrm{kN} \quad \text{(finite elements: ${(F.Pcr / 1000).toFixed(2)} kN)}, \quad P/P_\mathrm{cr} = ${fmt(P.P * 1000 / F.Pcr, 3)}`; } };
   /* ---- magnets */
   A.wirefield = { name: "Field around a wire", cat: "mag",
     params: [{ k: "I", label: "Current I (+ out of screen)", min: -20, max: 20, step: 0.5, def: 10, unit: "A" }, { k: "r", label: "Probe distance r", min: 0.5, max: 10, step: 0.1, def: 2, unit: "cm" }],
     draw(g, W, H, t, P) {
       bg(g, W, H); const cx = W / 2, cy = H / 2, sc = Math.min(W, H) * 0.045, dir = Math.sign(P.I) || 1, n = Math.round(4 + Math.abs(P.I) / 2.2);
-      for (let k = 1; k <= n; k++) { const rr = sc * 10 * Math.sqrt(k / n) * 0.95; g.strokeStyle = `rgba(127,231,255,${0.15 + 0.5 * (1 - k / (n + 1))})`; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, rr, 0, 7); g.stroke();
-        const a = -dir * t * 0.9 / Math.sqrt(k) + k; const x = cx + rr * Math.cos(a), y = cy + rr * Math.sin(a); arrow(g, x, y, x - dir * Math.sin(a) * 10, y + dir * Math.cos(a) * 10, C.field, 1.6, 7); }
+      // field lines drawn with equal flux between them: B ∝ 1/r, so the radii grow in a fixed ratio (denser near the wire)
+      for (let k = 1; k <= n; k++) { const rr = 22 * Math.pow(sc * 9.5 / 22, (k - 0.5) / n); g.strokeStyle = `rgba(127,231,255,${0.15 + 0.5 * (1 - k / (n + 1))})`; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, rr, 0, 7); g.stroke();
+        const a = -dir * t * 0.9 / Math.sqrt(k) + k; const x = cx + rr * Math.cos(a), y = cy + rr * Math.sin(a); arrow(g, x, y, x + dir * Math.sin(a) * 10, y - dir * Math.cos(a) * 10, C.field, 1.6, 7); }   // anticlockwise on screen for a current out of the screen
       g.fillStyle = "#c77a2c"; g.beginPath(); g.arc(cx, cy, 14, 0, 7); g.fill(); g.strokeStyle = "#fff"; g.fillStyle = "#fff";
       if (P.I >= 0) { g.beginPath(); g.arc(cx, cy, 4, 0, 7); g.fill(); } else { g.lineWidth = 2.5; g.beginPath(); g.moveTo(cx - 6, cy - 6); g.lineTo(cx + 6, cy + 6); g.moveTo(cx + 6, cy - 6); g.lineTo(cx - 6, cy + 6); g.stroke(); }
       const pr = P.r * sc, pxx = cx + pr; g.strokeStyle = C.warm; g.lineWidth = 1; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(cx, cy); g.lineTo(pxx, cy); g.stroke(); g.setLineDash([]);
       g.save(); g.translate(pxx, cy); g.rotate(dir > 0 ? -Math.PI / 2 : Math.PI / 2); g.fillStyle = C.N; g.beginPath(); g.moveTo(16, 0); g.lineTo(0, -5); g.lineTo(0, 5); g.fill(); g.fillStyle = "#ddd"; g.beginPath(); g.moveTo(-16, 0); g.lineTo(0, -5); g.lineTo(0, 5); g.fill(); g.restore();
-      label(g, "compass: red tip points along B", pxx, cy + 30, C.warm, 12); label(g, "right-hand grip rule: thumb along I, fingers curl along B", W / 2, 16, C.dim, 12);
+      label(g, `compass at r = ${nf(P.r)} cm: B = ${qz(P, nf(2e-7 * Math.abs(P.I) / (P.r / 100) * 1000))} mT (red tip along B)`, pxx, cy + 30, C.warm, 12); label(g, `I = ${nf(Math.abs(P.I))} A ${P.I >= 0 ? "out of" : "into"} the screen`, cx, cy - 26, "#c77a2c", 12); label(g, "right-hand grip rule: thumb along I, fingers curl along B", W / 2, 16, C.dim, 12);
     },
     readout: (P) => T`B = \frac{\mu_0 I}{2\pi r} = \frac{4\pi\times10^{-7} \times ${fmt(Math.abs(P.I))}}{2\pi \times ${fmt(P.r / 100)}} = ${fmt(2e-7 * Math.abs(P.I) / (P.r / 100) * 1000, 3)}\ \mathrm{mT}` };
   A.solenoid = { name: "Solenoid (coil)", cat: "mag",
@@ -392,34 +419,51 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const rr = (hh * 2.6 + Math.abs(y - cy) * 1.2) / 2; g.strokeStyle = "rgba(127,231,255,.18)"; g.beginPath(); g.ellipse((x0 + x1) / 2, cy, (x1 - x0) / 2 + 30, rr, 0, Math.PI, 2 * Math.PI); g.stroke(); }
       for (let i = 0; i < nt; i++) { const x = x0 + (i + 0.5) * (x1 - x0) / nt; for (const [y, out] of [[cy - hh, 1], [cy + hh, 0]]) { g.fillStyle = "#c77a2c"; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); g.strokeStyle = g.fillStyle = "#fff";
         if (out) { g.beginPath(); g.arc(x, y, 2.5, 0, 7); g.fill(); } else { g.lineWidth = 1.8; g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); } } }
-      label(g, "N", x1 + 44, cy, C.N, 16); label(g, "S", x0 - 44, cy, C.S, 16); label(g, `uniform field inside: B = ${(B * 1000).toFixed(B < 0.01 ? 2 : 0)} mT`, W / 2, H * 0.08, C.ink, 13);
+      label(g, "N", x1 + 44, cy, C.N, 16); label(g, "S", x0 - 44, cy, C.S, 16); label(g, `uniform field inside: B = ${qz(P, nf(B * 1000))} mT`, W / 2, H * 0.08, C.ink, 13); label(g, `n = ${nf(P.n)} turns/m, I = ${nf(P.I)} A${P.mur > 1 ? `, iron core μr = ${nf(P.mur)}` : ", air core"}`, W / 2, H * 0.92, "#c77a2c", 12);
     },
     readout: (P) => T`B = \mu_0\mu_r n I = 4\pi\times10^{-7} \times ${fmt(P.mur)} \times ${fmt(P.n)} \times ${fmt(P.I)} = ${fmt(4e-7 * Math.PI * P.n * P.I * P.mur * 1000, 3)}\ \mathrm{mT}` };
   A.motorloop = { name: "Current loop in a field (motor)", cat: "mag",
     params: [{ k: "B", label: "Field B", min: 0, max: 1, step: 0.01, def: 0.4, unit: "T" }, { k: "I", label: "Current I", min: 0, max: 5, step: 0.1, def: 2, unit: "A" }, { k: "N", label: "Turns N", min: 1, max: 200, step: 1, def: 50, unit: "" }, { k: "A", label: "Area A", min: 10, max: 400, step: 5, def: 100, unit: "cm²" }],
+    // seen end-on, looking along the axle: the loop is a line, its two sides are wires carrying current out of (⊙) and
+    // into (⊗) the screen. F = N I ℓ × B pushes them up and down; a commutator flips the current every half turn so the
+    // torque always turns the loop the same way: τ = N B I A |cos φ| (φ = angle of the loop's plane from the field)
     draw(g, W, H, t, P) {
-      bg(g, W, H); const cx = W * 0.36, cy = H * 0.48, R = Math.min(W * 0.2, H * 0.3), th = (t * 1.2) % (2 * Math.PI);
-      g.fillStyle = C.N; g.fillRect(cx - R - 70, cy - R * 0.8, 40, R * 1.6); g.fillStyle = C.S; g.fillRect(cx + R + 30, cy - R * 0.8, 40, R * 1.6); label(g, "N", cx - R - 50, cy, "#fff", 18); label(g, "S", cx + R + 50, cy, "#fff", 18);
-      for (let k = -3; k <= 3; k++) arrow(g, cx - R - 26, cy + k * R * 0.22, cx + R + 26, cy + k * R * 0.22, "rgba(127,231,255,.25)", 1.2, 6);
-      const w = R * Math.abs(Math.cos(th)); g.strokeStyle = C.warm; g.lineWidth = 5; g.strokeRect(cx - w, cy - R * 0.7, 2 * w, R * 1.4);
-      const F = P.B * P.I * P.N * 0.05, fl = Math.min(60, 8 + F * 12), sg = Math.cos(th) >= 0 ? 1 : -1;
-      if (P.B > 0 && P.I > 0) { arrow(g, cx - w, cy, cx - w, cy - sg * fl, C.hot, 3); arrow(g, cx + w, cy, cx + w, cy + sg * fl, C.hot, 3); }
-      const tau = P.N * P.B * P.I * P.A * 1e-4; graph(g, W * 0.56, H * 0.79, W * 0.4, H * 0.15, (s) => Math.abs(Math.sin(s)) * Math.sign(Math.sin(s)) , 0, 2 * Math.PI, th, C.good, "torque τ(θ) ∝ sin θ");
-      label(g, `τ_max = ${tau.toFixed(2)} N·m`, W * 0.81, H * 0.58, C.good, 13);
+      bg(g, W, H); const cx = W * 0.34, cy = H * 0.5, R = Math.min(W * 0.2, H * 0.3), ph = (t * 1.2) % (2 * Math.PI), c = Math.cos(ph), s = Math.sin(ph);
+      g.fillStyle = C.N; g.fillRect(cx - R - 70, cy - R * 0.9, 40, R * 1.8); g.fillStyle = C.S; g.fillRect(cx + R + 30, cy - R * 0.9, 40, R * 1.8); label(g, "N", cx - R - 50, cy, "#fff", 18); label(g, "S", cx + R + 50, cy, "#fff", 18);
+      for (let k = -3; k <= 3; k++) arrow(g, cx - R - 26, cy + k * R * 0.26, cx + R + 26, cy + k * R * 0.26, "rgba(127,231,255,.25)", 1.2, 6);
+      label(g, `B = ${P.B} T`, cx, cy - R - 14, C.ice, 12);
+      const ends = [[cx + R * c, cy - R * s], [cx - R * c, cy + R * s]], right = c >= 0 ? 0 : 1;   // the side on the right carries current out of the screen
+      g.strokeStyle = C.warm; g.lineWidth = 4; g.beginPath(); g.moveTo(ends[0][0], ends[0][1]); g.lineTo(ends[1][0], ends[1][1]); g.stroke();
+      g.fillStyle = "#c77a2c"; g.beginPath(); g.arc(cx, cy, 5, 0, 7); g.fill();
+      const ell = Math.sqrt(P.A) / 100, F = P.N * P.B * P.I * ell, fl = Math.min(R * 0.9, 10 + F * 30);
+      ends.forEach(([x, y], i) => { const out = i === right; g.fillStyle = "#c77a2c"; g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill(); g.strokeStyle = g.fillStyle = "#fff";
+        if (out) { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); } else { g.lineWidth = 2; g.beginPath(); g.moveTo(x - 5, y - 5); g.lineTo(x + 5, y + 5); g.moveTo(x + 5, y - 5); g.lineTo(x - 5, y + 5); g.stroke(); }
+        if (P.B > 0 && P.I > 0) arrow(g, x, y + (out ? -12 : 12), x, y + (out ? -12 - fl : 12 + fl), C.hot, 3); });
+      const tau = P.N * P.B * P.I * P.A * 1e-4; graph(g, W * 0.56, H * 0.74, W * 0.4, H * 0.17, (q) => Math.abs(Math.cos(q)), 0, 2 * Math.PI, ph, C.good, "torque τ as it turns");
+      const nar = W < 480, tx = nar ? W / 2 : W * 0.8;   // (a narrow picture keeps the numbers above the magnets)
+      label(g, `F = N B I ℓ = ${qz(P, F.toPrecision(3))} N on each side`, nar ? W / 2 : cx, nar ? H * 0.17 : cy + R + 22, C.hot, 12);
+      label(g, `τ now = ${qz(P, (tau * Math.abs(c)).toFixed(2))} N·m`, tx, nar ? H * 0.05 : H * 0.4, C.good, 13); label(g, `τ_max = N B I A = ${qz(P, tau.toFixed(2))} N·m`, tx, nar ? H * 0.11 : H * 0.5, C.good, 12);
+      if (!nar) label(g, "loop seen end-on: ⊙ current out, ⊗ current in", W * 0.8, H * 0.12, C.dim, 11);
     },
     readout: (P) => T`\tau = N B I A \sin\theta, \quad \tau_\mathrm{max} = ${fmt(P.N)} \times ${fmt(P.B)} \times ${fmt(P.I)} \times ${fmt(P.A * 1e-4)} = ${fmt(P.N * P.B * P.I * P.A * 1e-4, 3)}\ \mathrm{N\,m}` };
+  // a bar magnet moves in and out of a coil of radius a; the flux of its (dipole) field through each turn is
+  // Φ ∝ a² / (a² + z²)^{3/2} (z = magnet to coil centre), and the voltage is ε = −N dΦ/dt = −N (dΦ/dz)(dz/dt)
+  const indEmf = (ph, speed, N) => { const z = -1.7 + 1.7 * Math.sin(ph), dz = 1.7 * Math.cos(ph) * speed; return N * 3 * z / (1 + z * z) ** 2.5 * dz; };
+  const IND0 = (() => { let m = 0; for (let i = 0; i < 400; i++) m = Math.max(m, Math.abs(indEmf(i / 400 * 2 * Math.PI, 1, 200))); return m; })();
   A.induction = { name: "Magnet and coil (induction)", cat: "mag",
     params: [{ k: "speed", label: "Magnet speed", min: 0.2, max: 3, step: 0.1, def: 1, unit: "×" }, { k: "N", label: "Turns N", min: 10, max: 500, step: 10, def: 200, unit: "" }],
     draw(g, W, H, t, P) {
-      bg(g, W, H); const cy = H * 0.42, cx = W * 0.55, ph = t * P.speed * 1.6, xm = cx - W * 0.32 + W * 0.2 * (1 + Math.sin(ph));
-      for (let i = 0; i < 10; i++) { const x = cx - 40 + i * 9; g.strokeStyle = "#c77a2c"; g.lineWidth = 4; g.beginPath(); g.ellipse(x, cy, 6, H * 0.14, 0, 0, 7); g.stroke(); }
-      g.fillStyle = C.N; g.fillRect(xm + 30, cy - 16, 40, 32); g.fillStyle = C.S; g.fillRect(xm - 10, cy - 16, 40, 32); label(g, "N", xm + 50, cy - H * 0.14 - 14, C.N, 14); label(g, "S", xm + 10, cy - H * 0.14 - 14, C.S, 14);
-      const emf = Math.cos(ph) * P.speed * P.N / 200, mx = W * 0.85, my = H * 0.42;
-      g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 2; g.beginPath(); g.arc(mx, my, 34, Math.PI, 2 * Math.PI); g.stroke(); const na = -Math.PI / 2 + Math.max(-1.3, Math.min(1.3, emf * 0.9));
+      bg(g, W, H); const cy = H * 0.4, cx = W * 0.55, a = Math.min(H * 0.14, W * 0.085), ph = t * P.speed * 1.6, z = -1.7 + 1.7 * Math.sin(ph), xm = cx + z * a * 1.6;
+      for (let i = 0; i < 10; i++) { const x = cx - 40 + i * 9; g.strokeStyle = "#c77a2c"; g.lineWidth = 4; g.beginPath(); g.ellipse(x, cy, 6, a, 0, 0, 7); g.stroke(); }
+      g.fillStyle = C.S; g.fillRect(xm - 40, cy - 14, 40, 28); g.fillStyle = C.N; g.fillRect(xm, cy - 14, 40, 28); g.fillStyle = "#fff"; g.font = "700 13px system-ui"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("S", xm - 20, cy); g.fillText("N", xm + 20, cy);
+      const e = indEmf(ph, P.speed, P.N) / IND0, mx = W * 0.86, my = H * 0.4;
+      g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 2; g.beginPath(); g.arc(mx, my, 34, Math.PI, 2 * Math.PI); g.stroke(); const na = -Math.PI / 2 + Math.max(-1.3, Math.min(1.3, e * 0.5));
       arrow(g, mx, my, mx + 30 * Math.cos(na), my + 30 * Math.sin(na), C.warm, 2.5, 8); label(g, "V", mx, my + 14, C.dim, 13);
-      graph(g, W * 0.1, H * 0.7, W * 0.8, H * 0.22, (s) => Math.max(-1, Math.min(1, Math.cos(s) * P.speed * P.N / 400)), ph - 6, ph, ph, C.warm, "induced voltage ε(t) = −N dΦ/dt");
+      label(g, `N = ${P.N} turns`, cx, cy + a + 16, "#c77a2c", 12);
+      label(g, Math.abs(e) < 0.08 ? "flux not changing: no voltage" : (Math.cos(ph) > 0 ? "magnet coming in: flux rising" : "magnet leaving: flux falling"), W / 2, 16, C.ink, 13);
+      graph(g, W * 0.1, H * 0.72, W * 0.8, H * 0.2, (s) => Math.max(-1, Math.min(1, indEmf(s, P.speed, P.N) / IND0 / 2)), ph - 6, ph, ph, C.warm, `induced voltage ε = −N dΦ/dt`);
     },
-    readout: (P) => T`\mathcal{E} = -N\frac{d\Phi}{dt}: \quad N = ${fmt(P.N)},\ \text{speed} \times ${fmt(P.speed)} \;\Rightarrow\; \mathcal{E} \propto N \times \text{speed}` };
+    readout: (P) => T`\mathcal{E} = -N\frac{d\Phi}{dt}: \quad N = ${fmt(P.N)},\ \text{speed} \times ${fmt(P.speed)} \;\Rightarrow\; \mathcal{E} \propto N \times \text{speed} = ${fmt(P.N * P.speed / 200, 3)} \times \text{(the voltage at speed 1, 200 turns)}` };
   /* ---- supersonic */
   A.machcone = { name: "Sound waves and the Mach cone", cat: "gas",
     params: [{ k: "M", label: "Mach number M", min: 0.3, max: 3, step: 0.05, def: 2, unit: "" }],
@@ -429,9 +473,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const scale = Math.min(1, W * 0.8 / (P.M * c * span)), sx = (tau) => W * 0.08 + P.M * c * tau * scale; void xs;
       for (let k = 0; k * period <= tt; k++) { const te = k * period, r = (tt - te) * c * scale; g.strokeStyle = `rgba(127,231,255,${Math.max(0.12, 0.7 - (tt - te) * 0.12)})`; g.lineWidth = 1.5; g.beginPath(); g.arc(sx(te), cy, r, 0, 7); g.stroke(); }
       const X = sx(tt); g.fillStyle = C.warm; g.beginPath(); g.moveTo(X + 12, cy); g.lineTo(X - 10, cy - 7); g.lineTo(X - 10, cy + 7); g.fill();
-      if (P.M > 1) { const mu = Math.asin(1 / P.M), L = W; g.strokeStyle = C.hot; g.lineWidth = 2.5; g.beginPath(); g.moveTo(X, cy); g.lineTo(X - L * Math.cos(mu), cy - L * Math.sin(mu)); g.moveTo(X, cy); g.lineTo(X - L * Math.cos(mu), cy + L * Math.sin(mu)); g.stroke();
-        label(g, `Mach cone, μ = ${(mu * 180 / Math.PI).toFixed(1)}°`, W - 12, 18, C.hot, 13, "right"); }
-      else label(g, P.M === 1 ? "M = 1: the waves pile up into a wall (sound barrier)" : "subsonic: sound runs ahead of the source", W - 12, 18, C.dim, 13, "right");
+      label(g, `M = ${nf(P.M)}`, X, cy + 22, C.warm, 13);
+      if (P.M > 1.02) { const mu = Math.asin(1 / P.M), L = W; g.strokeStyle = C.hot; g.lineWidth = 2.5; g.beginPath(); g.moveTo(X, cy); g.lineTo(X - L * Math.cos(mu), cy - L * Math.sin(mu)); g.moveTo(X, cy); g.lineTo(X - L * Math.cos(mu), cy + L * Math.sin(mu)); g.stroke();
+        label(g, `Mach cone, μ = ${qz(P, (mu * 180 / Math.PI).toFixed(1))}°`, W - 12, 18, C.hot, 13, "right"); }
+      else label(g, Math.abs(P.M - 1) < 0.02 ? "M = 1: the waves pile up into a wall (sound barrier)" : "subsonic: sound runs ahead of the source", W - 12, 18, C.dim, 13, "right");
     },
     readout: (P) => P.M > 1 ? T`\sin\mu = \frac{1}{M} = \frac{1}{${fmt(P.M)}} \;\Rightarrow\; \mu = ${fmt(Math.asin(1 / P.M) * 180 / Math.PI, 1)}^\circ` : T`M = ${fmt(P.M)} < 1:\ \text{no Mach cone}` };
   A.oblique = { name: "Oblique shock on a wedge", cat: "gas",
@@ -442,11 +487,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         g.strokeStyle = C.hot; g.lineWidth = 3; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + L * Math.cos(b) * 2, y0 - L * Math.sin(b) * 2); g.stroke();
         for (let k = 1; k <= 7; k++) { const y = y0 - k * H * 0.09; const xs = x0 + (y0 - y) / Math.tan(b); g.strokeStyle = "rgba(127,231,255,.6)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, y); g.lineTo(xs, y); g.lineTo(W, y - (W - xs) * Math.tan(th)); g.stroke();
           const ph = (t * 0.25 + k * 0.17) % 1, xx = ph * W; const yy = xx < xs ? y : y - (xx - xs) * Math.tan(th); g.fillStyle = "#fff"; g.beginPath(); g.arc(xx, yy, 2.5, 0, 7); g.fill(); }
-        label(g, `β = ${(b * 180 / Math.PI).toFixed(1)}°   p₂/p₁ = ${p21.toFixed(2)}`, W - 12, 18, C.hot, 13, "right"); }
+        const Mn2 = Math.sqrt((1 + 0.2 * Mn * Mn) / (1.4 * Mn * Mn - 0.2)), M2 = Mn2 / Math.sin(b - th);
+        label(g, `β = ${qz(P, (b * 180 / Math.PI).toFixed(1))}°   p₂/p₁ = ${qz(P, p21.toFixed(2))}   M₂ = ${qz(P, M2.toFixed(2))}`, W - 12, 18, C.hot, 13, "right"); label(g, `θ = ${nf(P.th)}°`, x0 + 60, y0 - 12, C.steel, 12, "left"); }
       else { g.strokeStyle = C.hot; g.lineWidth = 3; g.beginPath(); for (let y = -H; y <= H; y += 6) { const xx = x0 - 30 - (y / H) ** 2 * 90; if (y === -H) g.moveTo(xx, y0 - y * 0.5 - H * 0.5 + y0 * 0); g.lineTo(xx, y0 + y); } g.stroke();
         label(g, "θ too large: the shock detaches (bow shock)", W - 12, 18, C.hot, 13, "right"); }
       g.fillStyle = C.steel; g.beginPath(); g.moveTo(x0, y0); g.lineTo(W, y0 - (W - x0) * Math.tan(th)); g.lineTo(W, y0 + 20); g.lineTo(x0, y0 + 20); g.fill(); g.fillRect(0, y0, x0, 20);
-      label(g, `M₁ = ${P.M.toFixed(2)}`, 14, 18, C.ice, 13, "left");
+      label(g, `M₁ = ${P.M.toFixed(2)} →`, 10, y0 + 10, C.ice, 12, "left");
     },
     readout: (P) => { const th = P.th * Math.PI / 180, b = betaOf(P.M, th); if (!b) return T`\theta > \theta_\mathrm{max}(M_1):\ \text{detached bow shock}`; const Mn = P.M * Math.sin(b); return T`M_{n1} = M_1\sin\beta = ${fmt(P.M)}\sin ${fmt(b * 180 / Math.PI, 1)}^\circ = ${fmt(Mn, 3)}, \quad \frac{p_2}{p_1} = 1 + \frac{2\gamma}{\gamma+1}(M_{n1}^2 - 1) = ${fmt(1 + 2.8 / 2.4 * (Mn * Mn - 1), 3)}`; } };
   A.expansion = { name: "Expansion fan at a corner", cat: "gas",
@@ -457,7 +503,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let k = 0; k <= 8; k++) { const a = mu1 + (mu2 - th - mu1) * k / 8, Lr = H; g.strokeStyle = `rgba(51,181,255,${0.25 + 0.5 * (1 - k / 8)})`; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + Lr * Math.cos(a), y0 - Lr * Math.sin(a)); g.stroke(); }
       for (let k = 1; k <= 6; k++) { const h0 = k * H * 0.08, y = y0 - h0; g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1.4; g.beginPath(); g.moveTo(0, y); const xa = x0 + h0 / Math.tan(mu1); g.lineTo(xa, y);
         const xb = x0 + h0 * 1.25 / Math.tan(mu2 - th); g.quadraticCurveTo((xa + xb) / 2, y, xb, y + (xb - xa) * Math.tan(th) * 0.5); g.lineTo(W, y + (xb - xa) * Math.tan(th) * 0.5 + (W - xb) * Math.tan(th)); g.stroke(); }
-      label(g, `M₁ = ${P.M.toFixed(2)}  →  M₂ = ${M2.toFixed(2)}`, W - 12, 18, C.cold, 13, "right"); label(g, "gradual, loss-free acceleration", W - 12, 36, C.dim, 12, "right");
+      label(g, `M₁ = ${P.M.toFixed(2)}  →  M₂ = ${qz(P, M2.toFixed(2))}`, W - 12, 18, C.cold, 13, "right"); label(g, "gradual, loss-free acceleration", W - 12, 36, C.dim, 12, "right");
     },
     readout: (P) => { const th = P.th * Math.PI / 180, nu1 = nuPM(P.M), M2 = machFromNu(nu1 + th); return T`\nu(M_2) = \nu(M_1) + \Delta\theta = ${fmt(nu1 * 180 / Math.PI, 2)}^\circ + ${fmt(P.th, 1)}^\circ \;\Rightarrow\; M_2 = ${fmt(M2, 3)}`; } };
   A.nozzle = { name: "Converging–diverging nozzle", cat: "gas",
@@ -469,11 +515,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let x = x0; x < x1; x += 3) { g.fillStyle = lut(Math.min(1, M(x) / Math.max(2, P.Me))); g.fillRect(x, cy - R(x), 4, 2 * R(x)); }
       g.strokeStyle = C.steel; g.lineWidth = 4; for (const sg of [-1, 1]) { g.beginPath(); for (let x = x0; x <= x1; x += 4) g.lineTo(x, cy + sg * R(x)); g.stroke(); }
       for (let i = 0; i < 50; i++) { const ph = (rnd(i) + t * 0.15) % 1; let acc = 0, x = x0; for (let xx = x0; xx < x1; xx += 3) { acc += 3 / Math.max(0.15, M(xx)); if (acc > ph * 600) { x = xx; break; } x = xx; } g.fillStyle = "rgba(255,255,255,.8)"; g.beginPath(); g.arc(x, cy + (rnd(i + 4) - 0.5) * 1.6 * R(x), 2, 0, 7); g.fill(); }
-      label(g, "M < 1", (x0 + xt) / 2, cy + ri + 26, C.cold, 13); label(g, "throat: M = 1", xt, cy - rt - 22, "#fff", 13); label(g, `M → ${P.Me.toFixed(2)}`, (xt + x1) / 2 + 40, cy + re + 22, C.warm, 13);
+      label(g, "M < 1", (x0 + xt) / 2, cy + ri + 26, C.cold, 13); label(g, "throat: M = 1", xt, cy - rt - 22, "#fff", 13); label(g, `exit: Mₑ = ${P.Me.toFixed(2)}, Aₑ/A* = ${qz(P, nf(ARe))}`, (xt + x1) / 2 + 40, cy + re + 22, C.warm, 13);
     },
     readout: (P) => T`\frac{A_e}{A^*} = \frac{1}{M_e}\left[\frac{2}{\gamma+1}\left(1 + \frac{\gamma-1}{2}M_e^2\right)\right]^{\frac{\gamma+1}{2(\gamma-1)}} = ${fmt(areaRatio(P.Me), 3)}` };
   // every animation draws its labels last, framed and clear of each other
-  for (const an of Object.values(A)) { const draw = an.draw; an.draw = (g, W, H, t, P) => frame(draw, g, W, H, t, P); }
+  for (const an of Object.values(A)) { if (an.fem) continue; const draw = an.draw; an.draw = (g, W, H, t, P) => frame(draw, g, W, H, t, P); }
   FS.LESSON_ANIMS = A;
   FS.animDefaults = (type) => { const a = A[type]; const o = {}; if (a) a.params.forEach((p) => { o[p.k] = p.def; }); return o; };
 
@@ -511,16 +557,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       st("Hoop stress", "Balancing the forces on the half pipe gives the hoop stress.", an("vesselcut", {}, "t"), { formula: { tex: T`2\,\sigma_h\,t\,\ell = p\,(2r)\,\ell \quad\Rightarrow\quad \sigma_h = \frac{p\,r}{t}`, vars: [[T`\sigma_h`, "hoop stress", T`\mathrm{Pa}`], ["p", "internal gauge pressure", T`\mathrm{Pa}`], ["r", "mean radius", T`\mathrm{m}`], ["t", "wall thickness", T`\mathrm{m}`], [T`\ell`, "length of the piece (cancels out)", T`\mathrm{m}`]] } }),
       st("Axial stress is half", "The end caps pull the pipe lengthwise too, but that stress is only half the hoop stress. That's why a frozen water pipe splits along its length.", an("vessel", {}, "r"), { formula: { tex: T`\sigma_a = \frac{p\,r}{2\,t} = \tfrac12\,\sigma_h`, vars: [[T`\sigma_a`, "axial (longitudinal) stress", T`\mathrm{Pa}`]] } }),
       st("Spheres are twice as good", "A sphere is stretched equally in every direction, so its stress is half that of a cylinder with the same radius and wall. Switch the shape to 1.", an("vessel", { sphere: 1 }, "sphere"), { formula: { tex: T`\sigma_\text{sphere} = \frac{p\,r}{2\,t}`, vars: [[T`\sigma_\text{sphere}`, "wall stress in a sphere", T`\mathrm{Pa}`]] } }),
-      st("Quick check", "Use the hoop stress formula.", an("vessel", { p: 2, r: 50, t: 2 }), { check: { q: T`A pipe of mean radius $r = 50\ \mathrm{mm}$ and wall $t = 2\ \mathrm{mm}$ holds $p = 4\ \mathrm{MPa}$. Find $\sigma_h$ in MPa.`, answer: 100, unit: "MPa", tol: 0.02 } }),
+      st("Quick check", "Use the hoop stress formula.", an("vessel", { p: 4, r: 50, t: 2 }), { check: { q: T`A pipe of mean radius $r = 50\ \mathrm{mm}$ and wall $t = 2\ \mathrm{mm}$ holds $p = 4\ \mathrm{MPa}$. Find $\sigma_h$ in MPa.`, answer: 100, unit: "MPa", tol: 0.02 } }),
       { title: "Solution", solution: { problem: "s-hs-hoop" } }] });
   L.push({ id: "L-bending", cat: "struct", level: "hs", title: "Bending and combined stress", summary: "Moments, bending stress, and what happens when a load is off-centre.",
     steps: [
       st("Bending", "Load the tip of a cantilever. The top stretches and the bottom squashes. The colour shows the stress: largest at the clamp, where the moment is largest.", an("cantilever", {}, "F")),
       st("The bending moment", "The moment at a section is the load times its lever arm. At the clamp it is $F L$.", an("cantilever", {}, "L"), { formula: { tex: T`M(x) = F\,(L - x), \qquad M_\mathrm{max} = F L`, vars: [["M", "bending moment", T`\mathrm{N\,m}`], ["F", "tip load", T`\mathrm{N}`], ["L", "length", T`\mathrm{m}`], ["x", "distance from the clamp", T`\mathrm{m}`]] } }),
       st("Bending stress", "Stress grows linearly from zero at the middle of the section (the neutral axis) to a maximum at the surfaces. A thicker beam is much stronger.", an("cantilever", {}, "h"), { formula: { tex: T`\sigma = \frac{M\,c}{I}, \qquad I = \frac{b\,h^3}{12}, \quad c = \frac{h}{2}`, vars: [[T`\sigma`, "bending stress at the surface", T`\mathrm{Pa}`], ["c", "distance from the neutral axis to the surface", T`\mathrm{m}`], ["I", "second moment of area", T`\mathrm{m^4}`], ["b", "width", T`\mathrm{m}`], ["h", "depth", T`\mathrm{m}`]] } }),
-      st("An off-centre load", "Hang a load to one side of a bar and it is pulled AND bent. The animation builds the stress in three stages: uniform tension, linear bending, then their sum.", an("eccentric", {}, "e")),
+      st("An off-centre load", "Hang a load to one side of a bar and it is pulled AND bent. The simulation shows the stress along the bar: highest on the load side, lowest on the far side (here it even turns to compression). Move the offset to zero and it becomes a plain, uniform tension.", an("eccentric", {}, "e")),
       st("Superposition", "Stresses from different loads simply add (in the elastic range).", an("eccentric", {}, "F"), { formula: { tex: T`\sigma_\mathrm{max,min} = \frac{F}{A} \pm \frac{(F e)\,c}{I}`, vars: [["F", "load", T`\mathrm{N}`], ["A", "cross-section area", T`\mathrm{m^2}`], ["e", "offset of the load", T`\mathrm{m}`], ["c", "distance to the outer edge", T`\mathrm{m}`], ["I", "second moment of area", T`\mathrm{m^4}`]] } }),
-      st("Quick check", "Use the moment formula.", an("cantilever", { F: 500, L: 2 }), { check: { q: T`A $500\ \mathrm{N}$ load hangs at the tip of a $3\ \mathrm{m}$ cantilever. Find the moment at the clamp in N·m.`, answer: 1500, unit: "N·m", tol: 0.02 } }),
+      st("Quick check", "Use the moment formula.", an("cantilever", { F: 500, L: 3 }), { check: { q: T`A $500\ \mathrm{N}$ load hangs at the tip of a $3\ \mathrm{m}$ cantilever. Find the moment at the clamp in N·m.`, answer: 1500, unit: "N·m", tol: 0.02 } }),
       { title: "Solution", solution: { problem: "s-hs-bracket" } }] });
   L.push({ id: "L-mohr", cat: "struct", level: "uni", title: "Stress at a point: Mohr's circle", summary: "Rotating a stress element, principal stresses and maximum shear.",
     steps: [
@@ -531,8 +577,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       { title: "Solution", solution: { problem: "s-uni-mohr" } }] });
   L.push({ id: "L-buckling", cat: "struct", level: "uni", title: "Buckling of columns", summary: "Why slender columns fail sideways long before they crush.",
     steps: [
-      st("Straight, then suddenly not", "Push down on a slender column. Below the critical load it stays straight; at the critical load the straight shape is no longer stable and it bows sideways.", an("buckling", {}, "load")),
-      st("End conditions matter", "How the ends are held changes the buckled shape and the effective length $K L$. A free top (K = 2) is the weakest; both ends clamped (K = 0.5) is 16 times stronger.", an("buckling", { load: 1.1 }, "K"), { formula: { tex: T`P_\mathrm{cr} = \frac{\pi^2 E I}{(K L)^2}`, vars: [[T`P_\mathrm{cr}`, "critical buckling load", T`\mathrm{N}`], ["E", "Young's modulus", T`\mathrm{Pa}`], ["I", "smallest second moment of area", T`\mathrm{m^4}`], ["K", "effective-length factor", ""], ["L", "column length", T`\mathrm{m}`]] } }),
+      st("Straight, then suddenly not", "Push down on a slender column: here a 5 m steel mast ($I = 1.0\times10^{-6}\ \mathrm{m^4}$) fixed at the base and free at the top. Below the critical load it stays (almost) straight; at the critical load the straight shape is no longer stable and it bows sideways. Raise the load until it buckles.", an("buckling", {}, "P")),
+      st("End conditions matter", "How the ends are held changes the buckled shape and the effective length $K L$. A free top (K = 2) is the weakest; both ends clamped (K = 0.5) is 16 times stronger. The mast now carries 21.7 kN and has buckled: hold its top too (move the ends slider) and it is safe again.", an("buckling", { P: 21.7 }, "ends"), { formula: { tex: T`P_\mathrm{cr} = \frac{\pi^2 E I}{(K L)^2}`, vars: [[T`P_\mathrm{cr}`, "critical buckling load", T`\mathrm{N}`], ["E", "Young's modulus", T`\mathrm{Pa}`], ["I", "smallest second moment of area", T`\mathrm{m^4}`], ["K", "effective-length factor", ""], ["L", "column length", T`\mathrm{m}`]] } }),
       { title: "Solution", solution: { problem: "s-uni-buckling" } }] });
   L.push({ id: "L-fields", cat: "mag", level: "hs", title: "Magnetic fields from currents", summary: "Field lines around wires and inside coils.",
     steps: [

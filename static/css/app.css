@@ -573,3 +573,13 @@ body.hl-on #scrim { background: transparent; }
 .sd-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
 .sd-warn { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,107,107,.12); color: #ffb4a8; font-size: 13px; }
 .sd-ok { margin-top: 8px; font-size: 13px; color: #9dffa8; }
+
+/* ---------- teacher's own animations (animedit.js) */
+.ae-tl { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .ae-tl input[type=range] { flex: 1; min-width: 0; } .ae-tl output { font: 600 13px system-ui; color: rgba(255,255,255,.75); min-width: 56px; text-align: right; }
+.ae .fl-readout { margin-top: 8px; }
+.ae-what { margin: 0 0 8px; color: rgba(255,255,255,.8); font-size: 14px; }
+.ae-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-bottom: 8px; } .ae-grid .wide { grid-column: span 2; }
+.ae-q { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; min-width: 0; } .ae-q label { font: 600 12px system-ui; color: rgba(255,255,255,.7); } .ae-q label em { font-style: normal; color: rgba(255,255,255,.45); font-weight: 500; }
+.ae-q input, .ae-q select { min-width: 0; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: #0b1222; color: #fff; font: 600 14px system-ui; }
+.ae-cols { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; } .ae-col { width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,.2); padding: 0; } .ae-col.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
+.ae-var { padding: 8px; border-radius: 12px; background: rgba(255,255,255,.04); margin-bottom: 8px; }
