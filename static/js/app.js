@@ -4115,21 +4115,26 @@
   let helpDue = firstRun;
   const FUN = FS.FunMode ? FS.FunMode({ LS, toast, vibrant: (sk, S, cb) => vibEnter(sk, S, cb),
     engineering: () => { render(); if (helpDue) { helpDue = false; LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); } },
-    toSim: (cb) => teachBridge(cb) }) : null;
+    toSim: (cb, skj) => teachBridge(cb, skj) }) : null;
   if (FUN) FUN.boot(); else if (firstRun) { LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); }
   window.__fun = FUN;
 
   // Android hardware back: close sheet -> stop drawing -> previous tab -> leave the app
   const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   /* Teachers: build and solve a model here, then send the result back to the lesson being edited */
-  function teachBridge(cb) {
+  function teachBridge(cb, skj) {
     let bar = $("teachBar"); if (bar) bar.remove();
+    // a lesson model to edit here: the user's own sketch is put back afterwards
+    let prev = null;
+    if (skj) { try { const sk = FS.Sketch.fromJSON(JSON.parse(JSON.stringify(skj))); prev = { j: st.sk.toJSON(), name: st.docName }; loadSketch(sk, null); } catch (e) { prev = null; toast("That lesson model could not be opened here: " + e.message, true, 5000); } }
     bar = document.createElement("div"); bar.id = "teachBar"; document.body.appendChild(bar);
     bar.innerHTML = `<span class="tb-t"><b>For your lesson</b><i id="tbMsg"></i></span><button id="tbUse" class="tb-go">Use this result</button><button id="tbCancel">Cancel</button>`;
     const upd = () => { const t = $("tabs"), r = t && t.getBoundingClientRect(); if (r && r.height) bar.style.top = Math.round(r.bottom + 8) + "px";   // just under the step tabs, so they stay usable
       const ok = !!(st.solver && st.mesh && !current); $("tbUse").disabled = !ok; $("tbMsg").textContent = ok ? "Solved. Use it, or change the model and solve again." : "Open an example or sketch a model, then solve it."; };
     const iv = setInterval(() => { if (!document.body.contains(bar)) { clearInterval(iv); return; } upd(); }, 400); upd();
-    const end = (r) => { clearInterval(iv); bar.remove(); window.__teachBridge = null; cb(r); };
+    const end = (r) => { clearInterval(iv); bar.remove(); window.__teachBridge = null;
+      if (prev) { const p0 = prev; prev = null; setTimeout(() => { try { loadSketch(FS.Sketch.fromJSON(p0.j), p0.name); } catch (e) { /* keep the lesson model */ } }, 0); }
+      cb(r); };
     $("tbUse").onclick = () => { if (!st.solver) return; end({ fe: st.mesh, s: st.solver, sk: st.sk, field: st.field, title: st.docName || (st.sk.meta && st.sk.meta.title) || "My study" }); };
     $("tbCancel").onclick = () => end(null);
     window.__teachBridge = { cancel: () => end(null) };

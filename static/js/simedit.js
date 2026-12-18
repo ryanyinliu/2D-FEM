@@ -36,7 +36,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (sk2.physics.transient) sk2.physics.transient.on = false;
       const r = await FS.quickSolve(sk2, h, log); fe = r.fe; s = r.s;
     }
-    return FS.simSnapshot(fe, s, sk, kind, { fields, main, title: title || "My study", lu, model: "Solved in the Simulation screen of this app." });
+    const snap = FS.simSnapshot(fe, s, sk, kind, { fields, main, title: title || "My study", lu, model: "Solved in the Simulation screen of this app." });
+    try { const j = sk.toJSON(); if (JSON.stringify(j).length < 80000) snap.skj = j; } catch (e) { /* shown as solved, not editable */ }   // so it can be opened and changed again
+    return snap;
   };
 
   // "my studies": saved setups (values, labels, style, student options) shown first in the study list
@@ -50,7 +52,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const S = spec0 ? JSON.parse(JSON.stringify(spec0)) : { type: "sim", snap: null, field: null, title: "", labels: [], adjust: null };
     if (!S.sliders) S.sliders = S.slider ? [{ k: S.slider }] : []; delete S.slider;
     S.style = S.style || {}; S.units = S.units || {}; S.notes = S.notes || [];
-    let tpl = S.snap && S.snap.tpl ? S.snap.tpl : (S.snap ? null : "beam"), P = Object.assign(FS.simDefaults(tpl || "beam"), S.snap && S.snap.P || {});
+    let tpl = S.snap && S.snap.tpl ? S.snap.tpl : (S.snap ? null : "beam"), P = JSON.parse(JSON.stringify(Object.assign(FS.simDefaults(tpl || "beam", S.snap && S.snap.P), S.snap && S.snap.P || {})));
+    // the quick sketcher for a teacher's own drawn model (simdraw.js); draw = showing the drawing instead of the result
+    let draw = false;
+    const SK = FS.simSketcher ? FS.simSketcher({ model: () => P.m, changed: (rebuild, why) => {
+      for (const k of Object.keys(P)) if (/^e\d/.test(k)) delete P[k];   // edge values follow the drawing
+      if (why === "phys") { P.mat = FS.SIM_CUSTOM_MATS[P.m.phys][0][0]; }
+      if (rebuild) setTimeout(() => keepScroll(paint)); } }) : null;   // (a change event fires on blur, while the page may be rebuilt)
     let tapMode = false, noteMode = null, zoomMode = false, solving = false, info = "", raf = 0, drag = null, mine = null;
     const open = new Set(["study", "show", "labels", "answer", "students"]);
     FS.simEditor.cur = S;   // (for test drivers)
@@ -68,9 +76,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         else { if (!snap.f[S.field]) S.field = snap.main; S.labels = S.labels.filter((L) => !L.probe || snap.probes[L.probe]); if (S.adjust && !S.labels[S.adjust.label]) S.adjust = null;
           // an answer taken from the hand calculation follows the new values
           if (S.adjust && S.adjust.auto && snap.hand && S.labels[S.adjust.label].probe === snap.hand.probe) { const u = S.units; S.units = {}; S.adjust.answer = r3(snap.hand.value); FS.simSetUnits(S, u); } }
-        const nums = FS.simParams(tpl).filter((p) => !p.choice).map((p) => p.k); S.sliders = S.sliders.filter((x) => nums.includes(x.k));
+        const nums = FS.simParams(tpl, P).filter((p) => !p.choice).map((p) => p.k); S.sliders = S.sliders.filter((x) => nums.includes(x.k)); draw = false;
         info = `Solved in ${Math.round(performance.now() - t0)} ms · ${snap.nt} triangles · ${(JSON.stringify(snap).length / 1024).toFixed(0)} kB in the lesson`;
-      } catch (e) { info = "Could not solve: " + e.message; }
+      } catch (e) { info = "Could not solve: " + e.message; if (tpl === "custom") draw = true; }
       solving = false; keepScroll(paint);
     }
     const out = () => JSON.parse(JSON.stringify({ type: "sim", snap: S.snap, field: S.field, title: S.title || S.snap.title, labels: S.labels, adjust: S.adjust, sliders: S.sliders, style: S.style, units: S.units, notes: S.notes }));
@@ -80,19 +88,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function paint() {
       cancelAnimationFrame(raf);
       const b = env.page("Simulation", { label: "Cancel", fn: () => quit(null) }, `<button class="fun-pill go" id="seDone" ${S.snap ? "" : "disabled"}>Use it ✓</button>`);
-      const T = tpl && FS.LESSON_SIMS[tpl], snap = S.snap, fk = snap && (snap.f[S.field] ? S.field : snap.main), st = FS.simStyle(S);
+      const T = tpl && FS.simTpl(tpl, P), snap = S.snap, fk = snap && (snap.f[S.field] ? S.field : snap.main), st = FS.simStyle(S);
       const sc = snap ? FS.simScale(S, snap) : null, unit = sc ? sc.unit : "";
       const adjL = S.adjust && S.labels[S.adjust.label], my = FS.mySims();
-      const pars = T ? FS.simParams(tpl) : [];
-      const tip = !snap ? "" : noteMode ? (noteMode === "text" ? "<b>Tap the picture</b> where the text goes." : `<b>Drag on the picture</b> from start to end of the ${NOTE_T[noteMode].toLowerCase()}.`) : zoomMode ? "<b>Drag a box</b> round the part to show." : tapMode ? "<b>Tap the model</b> to pin a label there." : "Drag a label or a note to move it. Tap <b>+ Point</b>, then the model, to pin a new one.";
+      const pars = T ? FS.simParams(tpl, P).filter((p) => !(T.custom && !p.choice)) : [];
+      const drawing = draw && T && T.custom && SK;
+      const tip = drawing ? SK.tip() : !snap ? "" : noteMode ? (noteMode === "text" ? "<b>Tap the picture</b> where the text goes." : `<b>Drag on the picture</b> from start to end of the ${NOTE_T[noteMode].toLowerCase()}.`) : zoomMode ? "<b>Drag a box</b> round the part to show." : tapMode ? "<b>Tap the model</b> to pin a label there." : "Drag a label or a note to move it. Tap <b>+ Point</b>, then the model, to pin a new one.";
       // ----- sections
       const sStudy = `${my.length ? `<label class="fe-sub">My studies</label><div class="se-tpls">${my.map((m) => `<span class="se-my"><button class="se-tpl mine ${S.myId === m.id ? "on" : ""}" data-my="${esc(m.id)}"><b>${esc(m.name)}</b><i>${esc((FS.LESSON_SIMS[m.spec.snap && m.spec.snap.tpl] || {}).name || "My model")}</i></button><button class="se-myx" data-myx="${esc(m.id)}" aria-label="Delete ${esc(m.name)}">✕</button></span>`).join("")}</div><label class="fe-sub">Ready-made studies</label>` : ""}
-        <div class="se-tpls">${Object.entries(FS.LESSON_SIMS).map(([k, t]) => `<button class="se-tpl ${tpl === k && !S.myId ? "on" : ""}" data-tpl="${k}"><b>${esc(t.name)}</b><i>${esc(CATN[t.cat] || "")}</i></button>`).join("")}
+        <div class="se-tpls">${SK ? `<button class="se-tpl draw ${tpl === "custom" && !S.myId ? "on" : ""}" data-tpl="custom"><b>✎ Draw my own</b><i>Any shape, holes, loads</i></button>` : ""}${Object.entries(FS.LESSON_SIMS).map(([k, t]) => `<button class="se-tpl ${tpl === k && !S.myId ? "on" : ""}" data-tpl="${k}"><b>${esc(t.name)}</b><i>${esc(CATN[t.cat] || "")}</i></button>`).join("")}
           ${env.toSim ? `<button class="se-tpl app ${!tpl && snap ? "on" : ""}" id="seApp"><b>${!tpl && snap ? esc(snap.title) : "My own model"}</b><i>From the Simulation screen</i></button>` : ""}</div>
-        ${T ? `<p class="fl-dim">${esc(T.about)}</p>
+        ${!tpl && snap && snap.skj && env.toSim ? `<div class="te-add"><button class="fun-chip" id="seAppEd">Change this model in the Simulation screen…</button></div>` : ""}
+        ${T && T.custom && SK ? `${snap && snap.tpl === "custom" ? `<div class="fun-row l se-view2"><button class="fun-chip ${draw ? "on" : ""}" id="seDrawV">✎ Drawing</button><button class="fun-chip ${draw ? "" : "on"}" id="seResV">Result</button></div>` : ""}
+          ${draw ? SK.panel() : `<p class="fl-dim">Press <b>✎ Drawing</b> to change the shape or the edges.</p>`}` : ""}
+        ${T ? `${T.custom ? "" : `<p class="fl-dim">${esc(T.about)}</p>`}
           ${pars.filter((p) => p.choice).map((p) => `<div class="fe-field"><label>${esc(p.label)}</label><div class="fun-row l">${p.choice.map(([v, l]) => `<button class="fun-chip ${String(P[p.k]) === String(v) ? "on" : ""}" data-pc="${p.k}" data-pv="${esc(v)}">${esc(l)}</button>`).join("")}</div></div>`).join("")}
           <div class="se-pars">${pars.filter((p) => !p.choice).map((p) => `<label class="se-par"><span>${esc(p.label)}</span><input type="number" data-pk="${p.k}" value="${P[p.k]}" min="${p.min}" max="${p.max}" step="${p.step}" inputmode="decimal"><em>${esc(p.unit || "")}</em></label>`).join("")}</div>
-          <button class="fun-chip go se-solve" id="seSolve" ${solving ? "disabled" : ""}>${solving ? "Solving…" : snap && snap.tpl === tpl ? "Solve again" : "Solve"}</button>` : ""}
+          <button class="fun-chip go se-solve" id="seSolve" ${solving ? "disabled" : ""}>${solving ? "Solving…" : snap && snap.tpl === tpl ? "Solve again" : "Solve"}</button>
+          ${T.custom && env.toSim ? `<div class="te-add"><button class="fun-chip" id="seFull">Open in the full Simulation screen…</button></div>` : ""}` : ""}
         ${snap ? `<div class="se-save"><input id="seSaveName" placeholder="Name, e.g. Week 3 beam" value="${esc(mine || "")}" aria-label="Name for this study"><button class="fun-chip" id="seSave">Save as my study</button></div>` : ""}`;
       let sRest = "";
       if (snap) {
@@ -126,7 +139,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             ${snap.hand && snap.hand.field === fk && adjL.probe === snap.hand.probe ? `<div class="se-hand">Hand calculation: ${FS.texHTML(snap.hand.tex)} = <b>${esc(FS.simFmt(snap.hand.value))} ${esc(snap.hand.unit)}</b> <button class="fun-chip" id="seHand">Use it</button></div>` : ""}
             <div class="te-add"><button class="fun-chip" id="seNoAdj">Show the simulation's own values</button></div>`
           : `<p class="fl-dim">Mark one label with ☆ answer, then type the value it should show (for example your worked answer). The whole picture is scaled to match.</p>`;
-        const nums = snap.tpl ? FS.simParams(snap.tpl).filter((p) => !p.choice) : [];
+        const nums = snap.tpl ? FS.simParams(snap.tpl, snap.P).filter((p) => !p.choice) : [];
         const sStud = nums.length ? `<div class="fun-row l">${nums.map((p) => { const on = S.sliders.some((x) => x.k === p.k); return `<button class="fun-chip ${on ? "on" : ""}" data-sl="${p.k}">${on ? "✓ " : ""}${esc(p.label)}</button>`; }).join("")}</div>
             ${S.sliders.map((x) => { const p = nums.find((q) => q.k === x.k); return p ? `<div class="se-slr"><b>${esc(p.label)}</b><span>from</span><input data-smin="${p.k}" inputmode="decimal" value="${x.min ?? p.min}" aria-label="Lowest ${esc(p.label)}"><span>to</span><input data-smax="${p.k}" inputmode="decimal" value="${x.max ?? p.max}" aria-label="Highest ${esc(p.label)}"><em>${esc(p.unit || "")}</em></div>` : ""; }).join("")}
             <p class="fl-dim">Each slider solves the study again on the student's device (about a second) when they move it. The answer scaling is kept.</p>` : `<p class="fl-dim">Studies from the Simulation screen are shown as solved.</p>`;
@@ -134,26 +147,35 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           + section("notes", "6 · Notes and dimensions", "", sNotes) + section("answer", "7 · The answer", "optional", sAns) + section("students", "8 · Students can change", "", sStud);
       }
       b.innerHTML = `<div class="se">
-        <div class="se-view"><div class="se-stage"><canvas id="seCv"></canvas>${snap ? "" : `<div class="se-empty">${solving ? "Solving…" : "Choose a study and press Solve"}</div>`}</div>
-          <div class="se-info">${esc(info || (snap ? snap.model : ""))}</div>${snap ? `<div class="se-tip">${tip}</div>` : ""}</div>
+        <div class="se-view"><div class="se-stage"><canvas id="seCv"></canvas>${snap || drawing ? "" : `<div class="se-empty">${solving ? "Solving…" : "Choose a study and press Solve"}</div>`}</div>
+          <div class="se-info">${esc(info || (snap ? snap.model : ""))}</div>${snap || drawing ? `<div class="se-tip">${tip}</div>` : ""}</div>
         <div class="se-side">${section("study", "1 · The study", "", sStudy)}${sRest}</div></div>`;
       // ----- bindings
       const on = (sel, ev, f) => b.querySelectorAll(sel).forEach((x) => x[ev] = (e) => f(x, e));
       const re = () => keepScroll(paint);
       const toPic = () => { re(); const st = document.querySelector(".se-stage"); if (st && (tapMode || noteMode || zoomMode)) st.scrollIntoView({ block: "nearest" }); };   // (the picture is where the next tap goes)
       on("details[data-sec]", "ontoggle", (x) => { if (x.open) open.add(x.dataset.sec); else open.delete(x.dataset.sec); });
-      on("[data-tpl]", "onclick", (x) => { if (tpl === x.dataset.tpl && !S.myId) return; tpl = x.dataset.tpl; delete S.myId; P = FS.simDefaults(tpl); S.labels = []; solve(); });
-      on("[data-my]", "onclick", (x) => { const m = FS.mySims().find((q) => q.id === x.dataset.my); if (!m) return; FS.simForget(S); const c = JSON.parse(JSON.stringify(m.spec));
-        Object.keys(S).forEach((k) => delete S[k]); Object.assign(S, { sliders: [], style: {}, units: {}, notes: [] }, c, { myId: m.id }); tpl = S.snap.tpl || null; P = Object.assign(FS.simDefaults(tpl || "beam"), S.snap.P || {}); mine = m.name; info = `“${m.name}” loaded`; re(); });
-      on("[data-myx]", "onclick", (x) => { const a = FS.mySims(), m = a.find((q) => q.id === x.dataset.myx); if (!m || !confirm(`Delete “${m.name}” from your studies?`)) return; FS.saveMySims(a.filter((q) => q !== m)); if (S.myId === m.id) delete S.myId; re(); });
-      if ($("seApp")) $("seApp").onclick = () => env.toSim(async (r) => {
+      on("[data-tpl]", "onclick", (x) => { if (tpl === x.dataset.tpl && !S.myId) { if (tpl === "custom" && !draw) { draw = true; re(); } return; } tpl = x.dataset.tpl; delete S.myId; S.labels = [];
+        if (tpl === "custom") { const m = FS.simCustomDefault(); P = Object.assign(FS.simDefaults("custom", { m }), { m }); draw = true; FS.simForget(S); S.snap = null; info = "Draw your part, then tap each edge to fix, load or heat it."; re(); return; }
+        P = FS.simDefaults(tpl); draw = false; solve(); });
+      if (drawing) SK.bind(b);
+      if ($("seDrawV")) $("seDrawV").onclick = () => { draw = true; re(); };
+      if ($("seResV")) $("seResV").onclick = () => { draw = false; re(); };
+      // the full Simulation screen: open the drawn model there, or change a model that came from there
+      const viaApp = (skj) => env.toSim(async (r) => {
         if (!r) { paint(); return; }
         info = "Preparing your study…"; solving = true; paint();
-        try { const snap = await FS.simFromApp(r.fe, r.s, r.sk, r.field, r.title); FS.simForget(S); tpl = null; delete S.myId; Object.assign(S, FS.simDefaultSpec(snap)); info = `${snap.nt} triangles · ${(JSON.stringify(snap).length / 1024).toFixed(0)} kB in the lesson`; }
+        try { const snap = await FS.simFromApp(r.fe, r.s, r.sk, r.field, r.title); FS.simForget(S); tpl = null; draw = false; delete S.myId; Object.assign(S, FS.simDefaultSpec(snap)); info = `${snap.nt} triangles · ${(JSON.stringify(snap).length / 1024).toFixed(0)} kB in the lesson`; }
         catch (e) { info = "Could not use that study: " + e.message; }
-        solving = false; paint(); });
-      on("[data-pc]", "onclick", (x) => { P[x.dataset.pc] = x.dataset.pv; solve(); });
-      on("[data-pk]", "onchange", (x) => { const p = FS.simParams(tpl).find((q) => q.k === x.dataset.pk), v = FS.parseAnswer ? FS.parseAnswer(x.value) : +x.value; P[p.k] = isFinite(v) ? Math.max(p.min, Math.min(p.max, v)) : p.def; x.value = P[p.k]; });
+        solving = false; paint(); }, skj);
+      if ($("seFull")) $("seFull").onclick = () => { const bad = FS.simCustomCheck(P.m); if (bad) { env.note(bad); return; } try { viaApp(FS.simTpl("custom", P).build(Object.assign(FS.simDefaults("custom", P), P)).sk.toJSON()); } catch (e) { env.note("Could not open it: " + e.message); } };
+      if ($("seAppEd")) $("seAppEd").onclick = () => viaApp(S.snap.skj);
+      on("[data-my]", "onclick", (x) => { const m = FS.mySims().find((q) => q.id === x.dataset.my); if (!m) return; FS.simForget(S); const c = JSON.parse(JSON.stringify(m.spec));
+        Object.keys(S).forEach((k) => delete S[k]); Object.assign(S, { sliders: [], style: {}, units: {}, notes: [] }, c, { myId: m.id }); tpl = S.snap.tpl || null; draw = false; P = JSON.parse(JSON.stringify(Object.assign(FS.simDefaults(tpl || "beam", S.snap.P), S.snap.P || {}))); mine = m.name; info = `“${m.name}” loaded`; re(); });
+      on("[data-myx]", "onclick", (x) => { const a = FS.mySims(), m = a.find((q) => q.id === x.dataset.myx); if (!m || !confirm(`Delete “${m.name}” from your studies?`)) return; FS.saveMySims(a.filter((q) => q !== m)); if (S.myId === m.id) delete S.myId; re(); });
+      if ($("seApp")) $("seApp").onclick = () => viaApp(null);
+      on("[data-pc]", "onclick", (x) => { P[x.dataset.pc] = x.dataset.pv; if (drawing) re(); else solve(); });
+      on("[data-pk]", "onchange", (x) => { const p = FS.simParams(tpl, P).find((q) => q.k === x.dataset.pk), v = FS.parseAnswer ? FS.parseAnswer(x.value) : +x.value; P[p.k] = isFinite(v) ? Math.max(p.min, Math.min(p.max, v)) : p.def; x.value = P[p.k]; });
       if ($("seSolve")) $("seSolve").onclick = solve;
       if ($("seSave")) $("seSave").onclick = () => { const name = ($("seSaveName").value || "").trim() || S.title || S.snap.title, a = FS.mySims(), old = a.find((q) => q.name === name), id = old ? old.id : "my" + Date.now().toString(36);
         const m = { id, name, spec: out() }; if (old) a[a.indexOf(old)] = m; else a.unshift(m);
@@ -199,7 +221,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if ($("seNoAdj")) $("seNoAdj").onclick = () => { S.adjust = null; re(); };
         // students
         on("[data-sl]", "onclick", (x) => { const k = x.dataset.sl, i = S.sliders.findIndex((q) => q.k === k); if (i >= 0) S.sliders.splice(i, 1); else S.sliders.push({ k }); re(); });
-        const lim = (x, w) => { const s0 = S.sliders.find((q) => q.k === x.dataset[w === "min" ? "smin" : "smax"]), p = FS.simParams(snap.tpl).find((q) => q.k === s0.k), v = FS.parseAnswer(x.value);
+        const lim = (x, w) => { const s0 = S.sliders.find((q) => q.k === x.dataset[w === "min" ? "smin" : "smax"]), p = FS.simParams(snap.tpl, snap.P).find((q) => q.k === s0.k), v = FS.parseAnswer(x.value);
           if (!isFinite(v)) { delete s0[w]; return; } s0[w] = Math.max(p.min, Math.min(p.max, v)); if (s0.min != null && s0.max != null && s0.min > s0.max) [s0.min, s0.max] = [s0.max, s0.min]; };
         on("[data-smin]", "onchange", (x) => { lim(x, "min"); setTimeout(re); });   // (change fires on blur, while the page may be rebuilt)
         on("[data-smax]", "onchange", (x) => { lim(x, "max"); setTimeout(re); });
@@ -213,7 +235,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const [W, H] = size(), dpr = Math.min(2, devicePixelRatio || 1);
         if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (S.snap) { try { FS.simDraw(S, g, W, H, (now - t0) / 1000, null);
+        if (drawing) { try { SK.draw(g, W, H); } catch (e) { /* keep the editor usable */ } }
+        else if (S.snap) { try { FS.simDraw(S, g, W, H, (now - t0) / 1000, null);
           if (drag && drag.zoom) { const [x0, y0, x1, y1] = drag.r; g.strokeStyle = "#7cc4ff"; g.lineWidth = 1.5; g.setLineDash([5, 4]); g.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); g.setLineDash([]); } } catch (e) { /* keep the editor usable */ } }
         else { g.fillStyle = "#04060c"; g.fillRect(0, 0, W, H); }
         if (document.body.contains(cv)) raf = requestAnimationFrame(frame);
@@ -222,6 +245,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const at = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
       const sig5 = (v) => +(+v).toPrecision(5);
       cv.onpointerdown = (e) => {
+        if (drawing) { const [x, y] = at(e); if (SK.down(x, y)) { try { cv.setPointerCapture(e.pointerId); } catch (er) { /* synthetic */ } e.preventDefault(); } return; }
         if (!S.snap) return; const [x, y] = at(e), labs = FS.simLabelsAt(S), M = FS.simMapper(S); if (!M) return;
         const cap = () => { try { cv.setPointerCapture(e.pointerId); } catch (er) { /* synthetic events */ } e.preventDefault(); };
         if (zoomMode) { drag = { zoom: true, r: [x, y, x, y] }; cap(); return; }
@@ -240,19 +264,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           S.labels.push({ at: [sig5(X), sig5(Y)], name: "point " + n }); tapMode = false; re();
         }
       };
-      cv.onpointermove = (e) => { if (!drag) return; const [x, y] = at(e), [W, H] = size(), M = FS.simMapper(S); if (!M) return;
+      cv.onpointermove = (e) => { if (drawing) { const [x, y] = at(e); SK.move(x, y); return; } if (!drag) return; const [x, y] = at(e), [W, H] = size(), M = FS.simMapper(S); if (!M) return;
         if (drag.zoom) { drag.r[2] = x; drag.r[3] = y; return; }
         if (drag.note != null) { const n = S.notes[drag.note];
           if (drag.make) n.b = [sig5(M.ix(x)), sig5(M.iy(y))];
           else { const dx = M.ix(x) - M.ix(drag.x0), dy = M.iy(y) - M.iy(drag.y0); n.a = [sig5(drag.a[0] + dx), sig5(drag.a[1] + dy)]; if (drag.b) n.b = [sig5(drag.b[0] + dx), sig5(drag.b[1] + dy)]; }
           redraw(); return; }
         const L = S.labels[drag.i]; L.dx = +((x - drag.ox - drag.px) / W).toFixed(4); L.dy = +((y - drag.oy - drag.py) / H).toFixed(4); };
-      cv.onpointerup = cv.onpointercancel = (e) => { if (!drag) return; const d = drag, M = FS.simMapper(S); drag = null;
+      cv.onpointerup = cv.onpointercancel = (e) => { if (drawing) { const [x, y] = at(e); SK.up(x, y); return; } if (!drag) return; const d = drag, M = FS.simMapper(S); drag = null;
         if (d.zoom) { const [x0, y0, x1, y1] = d.r; zoomMode = false;
           if (Math.abs(x1 - x0) > 12 && Math.abs(y1 - y0) > 12 && M) { const X0 = M.ix(Math.min(x0, x1)), X1 = M.ix(Math.max(x0, x1)), Y0 = M.iy(Math.max(y0, y1)), Y1 = M.iy(Math.min(y0, y1)); S.style.crop = [X0, Y0, X1, Y1].map(sig5); redraw(); } }
         if (d.make) { const n = S.notes[d.note], [x, y] = at(e); if (Math.hypot(x - d.x0, y - d.y0) < 10 && M) n.b = [sig5(M.ix(d.x0 + 60)), sig5(M.iy(d.y0 - (n.type === "box" ? 40 : 0)))]; noteMode = null; open.add("notes"); redraw(); }
         re(); };
     }
     if (!S.snap && tpl) solve(); else paint();
+    FS.simEditor.sk = SK;   // (for test drivers)
   };
 })();

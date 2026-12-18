@@ -216,23 +216,115 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       hand: (P) => { const o = FS.obliqueShock ? FS.obliqueShock(P.M, P.th * D2R) : null; return o && isFinite(o.M2) ? { probe: "behind the shock", field: "mach", value: o.M2, unit: "", tex: "M_2 \\text{ from the } \\theta\\text{–}\\beta\\text{–}M \\text{ relation}" } : null; },
       model: (P) => `2D Euler equations (finite volumes), Mach ${P.M} air over a ${P.th}° wedge.` },
   };
+  /* ------------------------------------------------------------------ a teacher's own drawn model ("custom")
+     P.m = { phys: "struct"|"heat"|"flow", unit: "mm"|"cm"|"m", thick (mm, structures), nid,
+             shapes: [{ id, t: "rect", x0, y0, x1, y1 | t: "circle", cx, cy, r | t: "poly", pts: [[x, y]...], hole }],
+             bcs: { "<shape id>_<edge>": { kind, v, v2, dir } } }   (the first shape that is not a hole is the part;
+     holes are cut out of it). Edge values can be changed by students: parameter "e<id>_<edge>" (and "e..b" for v2). */
+  const CUSTOM_MATS = { struct: SOLIDS, heat: [["al", "Aluminium"], ["cu", "Copper"], ["steel", "Steel"], ["ss304", "Stainless steel"], ["glass", "Glass"]], flow: FLUIDS };
+  FS.SIM_CUSTOM_MATS = CUSTOM_MATS;
+  // the conditions an edge can have: [kind, label, value label, unit, default, second value label, unit, default]
+  FS.SIM_EDGE_KINDS = {
+    struct: [["free", "Free"], ["fixed", "Fixed"], ["roller", "Roller (slides along)"], ["force", "Force", "Force F", "N", 1000], ["pressure", "Pressure", "Pressure p", "MPa", 10]],
+    heat: [["insulated", "Insulated"], ["temperature", "Temperature", "Temperature T", "°C", 80], ["convection", "Cooled by air", "Heat transfer coefficient h", "W/m²K", 25, "Air temperature T∞", "°C", 20], ["flux", "Heat flux in", "Heat flux q", "W/m²", 5000]],
+    flow: [["wall", "Wall"], ["inlet", "Inlet", "Inflow speed U", "m/s", 0.01], ["outlet", "Outlet"], ["slip", "Slip wall (no friction)"]],
+  };
+  const ULEN = { mm: 1e-3, cm: 1e-2, m: 1 };
+  FS.simEdges = function (sh) {   // [[edge index, a, b, name]] of a shape, in drawing units
+    if (sh.t === "rect") { const P = [[sh.x0, sh.y0], [sh.x1, sh.y0], [sh.x1, sh.y1], [sh.x0, sh.y1]], N = ["bottom", "right", "top", "left"]; return [0, 1, 2, 3].map((i) => [i, P[i], P[(i + 1) % 4], N[i]]); }
+    if (sh.t === "circle") return [[0, null, null, "rim"]];
+    return (sh.pts || []).map((p, i, a) => [i, p, a[(i + 1) % a.length], "edge " + (i + 1)]);
+  };
+  FS.simShapeName = (m, sh) => { const holes = m.shapes.filter((x) => x.hole), part = m.shapes.find((x) => !x.hole); return sh === part ? "the part" : sh.hole ? "hole " + (holes.indexOf(sh) + 1) : "shape " + (m.shapes.indexOf(sh) + 1); };
+  FS.simEdgeName = (m, key) => { const [id, e] = key.split("_"), sh = m.shapes.find((x) => String(x.id) === id); if (!sh) return key; const ed = FS.simEdges(sh)[+e]; return `${FS.simShapeName(m, sh)}${sh.t === "circle" ? "" : ", " + (ed ? ed[3] : "edge")}`; };
+  FS.simCustomDefault = () => ({ phys: "struct", unit: "mm", thick: 10, nid: 3, shapes: [{ id: 1, t: "rect", x0: 0, y0: 0, x1: 120, y1: 40 }, { id: 2, t: "circle", cx: 60, cy: 20, r: 8, hole: true }],
+    bcs: { "1_3": { kind: "fixed" }, "1_1": { kind: "force", v: 4000, dir: "right" } } });
+  const kindOf = (m, k) => (FS.SIM_EDGE_KINDS[m.phys] || []).find((x) => x[0] === k);
+  const inside = (sh, x, y) => sh.t === "rect" ? x > Math.min(sh.x0, sh.x1) && x < Math.max(sh.x0, sh.x1) && y > Math.min(sh.y0, sh.y1) && y < Math.max(sh.y0, sh.y1)
+      : sh.t === "circle" ? Math.hypot(x - sh.cx, y - sh.cy) < sh.r : (() => { let c = false; const P = sh.pts; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; })();
+    const ptsOf = (sh) => sh.t === "circle" ? [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [sh.cx + sh.r * 0.999 * Math.cos(k * Math.PI / 4), sh.cy + sh.r * 0.999 * Math.sin(k * Math.PI / 4)]) : FS.simEdges(sh).map((e) => e[1]).map((p, i, a) => [p[0] + (a[(i + 2) % a.length][0] - p[0]) * 0.001, p[1] + (a[(i + 2) % a.length][1] - p[1]) * 0.001]);
+  FS.simInShape = inside;
+  FS.simCustomCheck = function (m) {   // a plain-language problem with the drawing, or ""
+    const part = m.shapes.find((x) => !x.hole); if (!part) return "Draw the part first (a shape that is not a hole).";
+    if (part.t === "poly" && (part.pts || []).length < 3) return "A shape needs at least 3 corners.";
+    for (const sh of m.shapes) if (sh !== part) { if (!sh.hole) return "Only one part can be drawn: make the other shapes holes, or delete them."; if (!ptsOf(sh).every(([x, y]) => inside(part, x, y))) return `${FS.simShapeName(m, sh)[0].toUpperCase() + FS.simShapeName(m, sh).slice(1)} must lie fully inside the part.`; }
+    const kinds = Object.values(m.bcs || {}).map((b) => b.kind);
+    if (m.phys === "struct" && !kinds.some((k) => k === "fixed" || k === "roller")) return "Fix or support at least one edge (tap an edge, then Fixed).";
+    if (m.phys === "struct" && !kinds.some((k) => k === "force" || k === "pressure")) return "Load at least one edge (tap an edge, then Force or Pressure).";
+    if (m.phys === "heat" && !kinds.some((k) => k === "temperature" || k === "convection")) return "Give at least one edge a temperature or air cooling.";
+    if (m.phys === "flow" && !(kinds.includes("inlet") && kinds.includes("outlet"))) return "A flow needs an inlet edge and an outlet edge.";
+    return "";
+  };
+  function customTpl(P) {
+    const m = (P && P.m) || FS.simCustomDefault(), mats = CUSTOM_MATS[m.phys] || SOLIDS, u = ULEN[m.unit] || 1e-3;
+    const params = [{ k: "mat", label: m.phys === "flow" ? "Fluid" : "Material", choice: mats, def: mats[0][0] }];
+    for (const [key, bc] of Object.entries(m.bcs || {})) { const K = kindOf(m, bc.kind); if (!K || !K[2]) continue; const nm = FS.simEdgeName(m, key);
+      const rng = (v, unit) => unit === "°C" ? [Math.min(0, v - 100), Math.max(100, v + 100)] : v > 0 ? [+(v / 5).toPrecision(2), +(v * 3).toPrecision(2)] : v < 0 ? [+(v * 3).toPrecision(2), +(v / 5).toPrecision(2)] : [0, 1];
+      const mk = (k, lab, unit, v) => { const [lo, hi] = rng(+v, unit); return { k, label: `${lab} (${nm})`, min: lo, max: hi, step: +((hi - lo) / 100).toPrecision(2), def: +v, unit }; };
+      params.push(mk("e" + key, K[2], K[3], bc.v ?? K[4])); if (K[5]) params.push(mk("e" + key + "b", K[5], K[6], bc.v2 ?? K[7])); }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const sh of m.shapes) { const pts = sh.t === "circle" ? [[sh.cx - sh.r, sh.cy - sh.r], [sh.cx + sh.r, sh.cy + sh.r]] : sh.t === "rect" ? [[sh.x0, sh.y0], [sh.x1, sh.y1]] : sh.pts || []; for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
+    const span = Math.max(x1 - x0, y1 - y0) || 1;
+    const PH = { struct: "Plane stress", heat: "Steady heat conduction", flow: "Steady laminar flow" };
+    return { name: "My drawn model", cat: m.phys === "struct" ? "struct" : m.phys === "heat" ? "heat" : "flow", custom: true,
+      about: "Your own shape: draw the part and any holes, then tap each edge to fix it, load it, heat it or let fluid in and out.",
+      params,
+      build(P) {
+        const sk = FS.newSketch({ system: "si", over: {} }), mt = m.phys === "struct" ? solid(P.mat) : m.phys === "heat" ? (P.mat === "al" ? Object.assign(mat("al"), { k: 205 }) : mat(P.mat)) : mat(P.mat);
+        sk.regionDefaults.outer = mt; sk.regionDefaults.inner = mat("void");
+        if (m.phys === "struct") sk.physics.struct = { on: true, model: "stress", thickness: (+m.thick || 10) / 1000 };
+        else if (m.phys === "heat") Object.assign(sk.physics, { solveFlow: false, solveHeat: true });
+        else Object.assign(sk.physics, { solveHeat: false, solveFlow: true, Tref: 293.15 });
+        for (const sh of m.shapes) {
+          const ents = sh.t === "rect" ? FS.rectangle(sk, sh.x0 * u, sh.y0 * u, sh.x1 * u, sh.y1 * u)
+            : sh.t === "circle" ? [sk.add(new FS.Circle([sh.cx * u, sh.cy * u], sh.r * u))] : sh.pts.map((p, i, a) => sk.add(new FS.Line([p[0] * u, p[1] * u], [a[(i + 1) % a.length][0] * u, a[(i + 1) % a.length][1] * u])));
+          if (sh.t === "circle") ents[0].h = Math.max(sh.r * u / 6, span * u / 80);
+          ents.forEach((e, i) => {
+            const key = sh.id + "_" + i, bc = m.bcs[key]; if (!bc) return;
+            const v = +(P["e" + key] ?? bc.v ?? (kindOf(m, bc.kind) || [])[4]), v2 = +(P["e" + key + "b"] ?? bc.v2 ?? (kindOf(m, bc.kind) || [])[7]);
+            if (m.phys === "struct") {
+              if (bc.kind === "fixed" || bc.kind === "roller") e.bc.sbc = bc.kind;
+              else if (bc.kind === "force") { const d = { down: [0, -1], up: [0, 1], left: [-1, 0], right: [1, 0] }[bc.dir || "down"]; e.bc.sbc = "force"; e.bc.sval = [d[0] * v, d[1] * v]; }
+              else if (bc.kind === "pressure") { e.bc.sbc = "pressure"; e.bc.sval = [v * MPa, 0]; }
+            } else if (m.phys === "heat") {
+              if (bc.kind === "temperature") { e.bc.heat = "temperature"; e.bc.heatVal = [v + 273.15, 0]; }
+              else if (bc.kind === "convection") { e.bc.heat = "convection"; e.bc.heatVal = [v, v2 + 273.15]; }
+              else if (bc.kind === "flux") { e.bc.heat = "flux"; e.bc.heatVal = [v, 0]; }
+              else e.bc.heat = "insulated";
+            } else {
+              if (bc.kind === "inlet") { e.bc.flow = "inlet"; e.bc.flowVal = [v, 0]; }
+              else if (bc.kind === "outlet") { e.bc.flow = "pressure"; e.bc.flowVal = [0]; }
+              else if (bc.kind === "slip") e.bc.flow = "slip";
+            }
+          });
+        }
+        if (m.phys === "heat") for (const e of sk.entities) if (!e.bc.heat || e.bc.heat === "none") e.bc.heat = "insulated";
+        return { sk, h: span * u / 28 };
+      },
+      fields: m.phys === "struct" ? ["vm", "sxx", "syy", "disp"] : m.phys === "heat" ? ["T"] : ["speed", "p", "u"], lu: m.unit,
+      probes: () => ({}), hand: null,
+      model: (P) => `${PH[m.phys]} in your own ${span} ${m.unit} model: ${((mats.find((x) => x[0] === P.mat) || [, P.mat])[1] || "").toLowerCase()}${m.phys === "struct" ? `, ${m.thick || 10} mm thick` : ""}, ${m.shapes.filter((x) => x.hole).length} hole(s).` };
+  }
+  FS.simTpl = (id, P) => id === "custom" ? customTpl(P) : FS.LESSON_SIMS[id] || null;
+
   // every study also has a mesh setting: coarse is fastest (best for students' sliders), fine is smoother
   FS.SIM_MESH = { k: "mesh", label: "Mesh", choice: [["coarse", "Coarse (fastest)"], ["std", "Standard"], ["fine", "Fine (smoother, bigger file)"]], def: "std" };
   const MESHF = { coarse: 1.5, std: 1, fine: 0.65 };
-  FS.simParams = (id) => FS.LESSON_SIMS[id] ? FS.LESSON_SIMS[id].params.concat([FS.SIM_MESH]) : [];
-  FS.simDefaults = (id) => Object.fromEntries(FS.simParams(id).map((p) => [p.k, p.def]));
+  FS.simParams = (id, P) => { const T = FS.simTpl(id, P); return T ? T.params.concat([FS.SIM_MESH]) : []; };
+  FS.simDefaults = (id, P) => Object.fromEntries(FS.simParams(id, P).map((p) => [p.k, p.def]));
 
   /* solve a ready-made study and return its snapshot */
   FS.runLessonSim = async function (id, P, log) {
-    const T = FS.LESSON_SIMS[id]; if (!T) throw new Error("Unknown study " + id);
-    P = Object.assign(FS.simDefaults(id), P || {});
+    const T = FS.simTpl(id, P); if (!T) throw new Error("Unknown study " + id);
+    if (T.custom) { const bad = FS.simCustomCheck(P.m); if (bad) throw new Error(bad); }
+    P = Object.assign(FS.simDefaults(id, P), P || {});
     const { sk, h } = T.build(P), f = MESHF[P.mesh] || 1;
     if (f !== 1) { for (const z of sk.mesh.zones || []) z.h *= f; for (const e of sk.entities) if (e.h) e.h *= f; }
     const { s, fe, kind } = await FS.quickSolve(sk, h * f, log);
     const snap = FS.simSnapshot(fe, s, sk, kind, { fields: T.fields, title: T.name, lu: T.lu, view: T.view, sy: typeof T.sy === "function" ? T.sy(P) : T.sy, probes: T.probes(P), model: T.model(P) });
     if (T.view) snap.view = T.view;
     const hd = T.hand && T.hand(P); if (hd) snap.hand = hd;
-    snap.tpl = id; snap.P = P; return snap;
+    snap.tpl = id; snap.P = JSON.parse(JSON.stringify(P)); return snap;
   };
 })();
 
@@ -474,7 +566,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   // the values students may change: [{ k, label, unit, min, max, step }] (template parameter with the teacher's range)
   FS.simSliders = function (spec) {
-    const T = spec.snap && spec.snap.tpl && FS.LESSON_SIMS[spec.snap.tpl]; if (!T) return [];
+    const T = spec.snap && spec.snap.tpl && FS.simTpl(spec.snap.tpl, spec.snap.P); if (!T) return [];
     const list = spec.sliders || (spec.slider ? [{ k: spec.slider }] : []);
     return list.map((x) => { const p = T.params.find((q) => q.k === x.k && !q.choice); if (!p) return null; const o = Object.assign({}, p, x.min != null ? { min: +x.min } : {}, x.max != null ? { max: +x.max } : {}, x.step != null ? { step: +x.step } : {}); o.def = spec.snap.P[p.k]; return o; }).filter(Boolean);
   };
@@ -588,7 +680,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const animCache = new WeakMap();
   FS.simAnim = function (spec) {
     let a = animCache.get(spec); if (a) return a;
-    const T = spec.snap && spec.snap.tpl && FS.LESSON_SIMS[spec.snap.tpl], par = FS.simSliders(spec);
+    const T = spec.snap && spec.snap.tpl && FS.simTpl(spec.snap.tpl, spec.snap.P), par = FS.simSliders(spec);
     const esc = (s) => String(s).replace(/[\\{}$&#^_%~]/g, (m) => ({ "\\": "\\backslash ", "~": "\\sim " }[m] || "\\" + m));
     a = { name: spec.title || (spec.snap && spec.snap.title) || "Simulation", cat: T ? T.cat : "flow", params: par, sim: true,
       draw: (g, W, H, t, P) => FS.simDraw(spec, g, W, H, t, P),
