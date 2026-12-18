@@ -8,9 +8,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const M = (t) => FS.mathHTML(t), X = (t, d) => FS.texHTML(t, d);
-  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic" };
+  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic", mech: "Mechanics & dynamics", statics: "Statics & trusses", thermo: "Thermodynamics" };
   const LEVN = { hs: "High school", uni: "University" };
-  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤" };
+  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", mech: "◉", statics: "△", thermo: "♨" };
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   /* answers: accepts 1.5e3, 1,5 (comma decimal), 1.5×10^3, 1.5x10^-3, 1.5*10^3, spaces and thousands spaces */
@@ -81,8 +81,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const bindSliders = (host, list, P, ro) => host.querySelectorAll(".fl-slider input[type=range]").forEach((el, j) => { const x = list[j]; if (!x) return; el.value = P[x.k]; const out = el.parentNode.querySelector("output"); out.textContent = fmtSl(x, P[x.k]); el.oninput = () => { P[x.k] = +el.value; out.textContent = fmtSl(x, P[x.k]); ro(); }; });
     const animHTML = (an, id, cls) => { const A = FS.animOf(an); if (!A) return "";
       return `<div class="fl-anim ${cls || ""}" id="${id}"><div class="fl-stage"><canvas></canvas></div>${slidersHTML(slidersOf(an, A))}<div class="fl-readout"></div></div>`; };
-    function runAnim(host, an) {
+    function runAnim(host, an, o) {
       const A = FS.animOf(an); if (!A || !host) return; const P = FS.animParamsOf(an), cv = host.querySelector("canvas"), g = cv.getContext("2d"), t0 = performance.now();
+      if (o && o.quiz) P._quiz = true;
       const ro = () => { host.querySelector(".fl-readout").innerHTML = X(A.readout(P), true); };
       bindSliders(host, slidersOf(an, A), P, ro);
       ro();
@@ -92,6 +93,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if ((A.sim || A.fem) && now - (frame.t || 0) > 400) { frame.t = now; const t = A.readout(P); if (t !== frame.last) { frame.last = t; ro(); } }
         requestAnimationFrame(frame); };
       requestAnimationFrame(frame);
+      return { P, ro };
+    }
+    // a still figure that redraws at its own size (phone, tablet, rotation)
+    function drawFig(cv, A, P) {
+      const draw = () => { if (!document.body.contains(cv)) { removeEventListener("resize", draw); return; } const r = cv.getBoundingClientRect(); if (!r.width) return; const dpr = Math.min(2, devicePixelRatio || 1);
+        cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); try { A.fig(g, r.width, r.height, P); } catch (e) { /* keep the page usable */ } };
+      addEventListener("resize", draw); requestAnimationFrame(draw); if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => requestAnimationFrame(draw)).observe(cv);
     }
     // picker for a problem's pictures: built-in animations of the topic, a simulation, or none
     const animChoice = (an, cat) => `<option value="none" ${!an || an.type === "none" ? "selected" : ""}>None</option><option value="sim" ${an && an.type === "sim" ? "selected" : ""}>${an && an.type === "sim" ? esc(animName(an)) + " (edit…)" : "Simulation result…"}</option><option value="custom" ${an && an.type === "custom" ? "selected" : ""}>${an && an.type === "custom" ? esc(animName(an)) + " (edit…)" : "My own animation…"}</option>` +
@@ -159,19 +167,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const sol = `${p.solAnim && FS.animOf(p.solAnim) ? `<h4>${p.solAnim.type === "sim" ? "What the simulation shows" : "Picture it"}</h4>${animHTML(p.solAnim, "flSAnim", "sol")}` : ""}<h4>Formulas used</h4>${formulas}<h4>Working</h4><ol class="fl-steps">${(p.steps || []).map((s) => `<li>${M(s)}</li>`).join("")}</ol>
         <div class="fl-result">${X(p.result || "", true)}</div>${p.explain ? `<div class="fl-explain">${M(p.explain)}</div>` : ""}`;
       const isSolved = p.id && solved()[p.id];
+      // a bank problem's own textbook figure and live view (probviz*.js); a teacher's problem can pick one too (p.viz)
+      const pvId = p.viz || (p.id && FS.LESSON_ANIMS["pv-" + p.id] ? "pv-" + p.id : null), pv = pvId ? FS.LESSON_ANIMS[pvId] : null;
       host.innerHTML = `<div class="fl-ws">
         ${opts.embedded ? `<h3 class="fl-wsT">${esc(p.title || "Solution")}</h3>` : ""}<div class="fl-badges"><span>${CATN[p.cat] || ""}</span><span>${LEVN[p.level] || ""}</span>${isSolved ? "<span class='ok'>✓ solved</span>" : ""}</div>
         ${p.story ? `<div class="fl-story">${M(p.story)}</div>` : ""}
+        ${pv && !p.anim ? `<div class="fl-fig"><canvas id="flFig" role="img" aria-label="${esc("Figure: " + (p.title || ""))}"></canvas></div>` : ""}
         ${animHTML(p.anim, "flPAnim", "stmt")}
         ${p.given && p.given.length ? `<h4>Given</h4><table class="fl-given"><tr><th>Quantity</th><th>Symbol</th><th>Value</th></tr>${table}</table>` : ""}
         ${p.ask ? `<div class="fl-ask"><b>Find:</b> ${M(p.ask)}</div>` : ""}
-        <div class="fl-answer"><input id="flAns" inputmode="decimal" autocomplete="off" placeholder="Your answer"><span class="fl-unit">${esc(p.unit || "")}</span><button class="fun-chip go" id="flCheck">Check</button></div>
+        <div class="fl-answer"><input id="flAns" inputmode="decimal" autocomplete="off" placeholder="Your answer" aria-label="Your answer"><span class="fl-unit">${esc(p.unit || "")}</span><button class="fun-chip go" id="flCheck">Check</button></div>
         <div class="fl-fb" id="flFb"></div>
         <div class="fun-row fl-acts"><button class="fun-chip" id="flHint">Hint</button><button class="fun-chip" id="flShow">Show full solution</button>
-          ${p.scene && ctx.playScene && !opts.embedded ? `<button class="fun-chip" id="flLive">See it live ▶</button>` : ""}
-          ${p.id && FS.PRESOLVED && FS.PRESOLVED[p.id] ? `<button class="fun-chip" id="flFem">FEM check</button>` : ""}
+          ${pv ? `<button class="fun-chip" id="flLive">Live view ▶</button>` : ""}
           ${!opts.embedded && p.id && lessonFor(p.id) ? `<button class="fun-chip" id="flLes">Lesson</button>` : ""}</div>
-        <div class="fl-hints" id="flHints"></div><div class="fl-sol hidden" id="flSol">${sol}</div></div>`;
+        <div class="fl-live hidden" id="flLiveBox"></div><div class="fl-hints" id="flHints"></div><div class="fl-sol hidden" id="flSol">${sol}</div></div>`;
       const q = (id) => host.querySelector("#" + id);
       runAnim(q("flPAnim"), p.anim); runAnim(q("flSAnim"), p.solAnim);
       let hints = 0;
@@ -179,10 +189,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       q("flHint").onclick = () => { if (hints >= hintList.length) { ctx.note("No more hints: open the full solution"); return; } q("flHints").insertAdjacentHTML("beforeend", `<div class="fl-hint"><span class="fl-hl">Hint ${hints + 1}</span>${hintList[hints]}</div>`); hints++; };
       q("flShow").onclick = () => { const s = q("flSol"); s.classList.toggle("hidden"); q("flShow").textContent = s.classList.contains("hidden") ? "Show full solution" : "Hide solution"; if (!s.classList.contains("hidden")) s.scrollIntoView({ behavior: "smooth", block: "start" }); };
       const check = () => { const v = FS.parseAnswer(q("flAns").value), j = FS.judgeAnswer(v, p.answer, p.tol || 0.02); q("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); q("flFb").innerHTML = M(j.msg) + (j.ok ? ` ${X(p.result || "")}` : "");
-        if (j.ok) { if (p.id) markSolved(p.id); if (opts.onSolved) opts.onSolved(); } };
+        if (j.ok) { if (p.id) markSolved(p.id); if (live && live.h) { live.h.P._quiz = false; live.h.ro(); } if (opts.onSolved) opts.onSolved(); } };
       q("flCheck").onclick = check; q("flAns").onkeydown = (e) => { if (e.key === "Enter") check(); };
-      if (q("flLive")) q("flLive").onclick = () => ctx.playScene(p.cat, p.scene, () => openProblem(p));
-      if (q("flFem")) q("flFem").onclick = () => openFem(p, opts.back);
+      let live = null;
+      if (pv && q("flFig")) drawFig(q("flFig"), pv, Object.assign(FS.animDefaults(pvId), p.vizParams || {}));
+      if (q("flLive")) q("flLive").onclick = () => { const box = q("flLiveBox"), open = box.classList.toggle("hidden") === false; q("flLive").textContent = open ? "Hide live view" : "Live view ▶";
+        if (open && !live) { live = { type: pvId, params: Object.assign(FS.animDefaults(pvId), p.vizParams || {}), sliders: pv.params.map((x) => ({ k: x.k })) };
+          box.innerHTML = `<h4>Live view</h4><p class="fl-dim">Every given is a slider. ${solved()[p.id] ? "" : "The answer shows once you have solved the problem."}</p>` + animHTML(live, "flLiveAnim", "live"); live.h = runAnim(q("flLiveAnim"), live, { quiz: !(p.id && solved()[p.id]) }); }
+        if (open) requestAnimationFrame(() => box.scrollIntoView({ behavior: "smooth", block: "start" })); };
       if (q("flLes")) q("flLes").onclick = () => playLesson(lessonFor(p.id), 0);
     }
     function openProblem(p) { if (!p) return; const b = page(p.title, { label: "Problems", fn: ctx.openHub }); worksheet(b, p); }
@@ -287,7 +301,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           ${A ? `<div class="fl-readout" id="flRo"></div>` : ""}
           ${s.formula && s.formula.tex ? `<div class="fl-formula">${X(s.formula.tex, true)}${(s.formula.vars || []).length ? `<div class="fl-where">where</div><table class="fl-vars">${s.formula.vars.map((v) => `<tr><td>${X(v[0])}</td><td>${M(v[1])}</td><td>${v[2] ? X(v[2]) : "<span class='fl-dim'>dimensionless</span>"}</td></tr>`).join("")}</table>` : ""}</div>` : ""}
           ${s.table && s.table.length ? `<table class="fl-given">${s.table.map((r) => `<tr><td>${M(r[0])}</td><td class="fl-sym">${r[1] ? X(r[1]) : ""}</td><td class="fl-val">${X(r[2] || "")}${r[3] ? X("\\ " + r[3]) : ""}</td></tr>`).join("")}</table>` : ""}
-          ${s.check && s.check.q ? `<div class="fl-check"><div class="fl-cq"><b>Quick check.</b> ${M(s.check.q)}</div><div class="fl-answer"><input id="flAns" inputmode="decimal" autocomplete="off" placeholder="Answer">${s.check.unit ? `<span class="fl-unit">${esc(s.check.unit)}</span>` : ""}<button class="fun-chip go" id="flCheck">Check</button></div><div class="fl-fb" id="flFb"></div></div>` : ""}
+          ${s.check && s.check.q ? `<div class="fl-check"><div class="fl-cq"><b>Quick check.</b> ${M(s.check.q)}</div><div class="fl-answer"><input id="flAns" inputmode="decimal" autocomplete="off" placeholder="Answer" aria-label="Answer">${s.check.unit ? `<span class="fl-unit">${esc(s.check.unit)}</span>` : ""}<button class="fun-chip go" id="flCheck">Check</button></div><div class="fl-fb" id="flFb"></div></div>` : ""}
           </div>${nav}</div>`;
         if (A) {
           const cv = $("flCv"), g = cv.getContext("2d");
@@ -541,7 +555,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         t1: "A body moving faster than sound outruns its own pressure waves. The waves pile up on a cone: the **Mach cone**.",
         t2: "The faster the body, the narrower the cone. The half-angle of the cone is the Mach angle $\\mu$.",
         f: "\\sin\\mu = \\frac{1}{M}", vars: [["\\mu", "Mach angle", "^\\circ"], ["M", "Mach number, speed divided by the speed of sound", ""]],
-        q: "A jet flies at Mach 2. Find the Mach angle $\\mu$ in degrees.", ans: 30, unit: "°" } };
+        q: "A jet flies at Mach 2. Find the Mach angle $\\mu$ in degrees.", ans: 30, unit: "°"  },
+      mech: { title: "Momentum in a collision", summary: "What is kept when two bodies hit", a1: "ramp", a2: "gliders",
+        t1: "A force changes how a body moves: on a ramp, gravity pulls the crate down the slope and friction holds it back. The net force sets the acceleration.",
+        t2: "When two bodies collide, the forces between them are equal and opposite, so the total momentum $m v$ is the same before and after.",
+        f: "m_1 u_1 + m_2 u_2 = m_1 v_1 + m_2 v_2", vars: [["m_1, m_2", "masses", "\\mathrm{kg}"], ["u_1, u_2", "speeds before", "\\mathrm{m/s}"], ["v_1, v_2", "speeds after", "\\mathrm{m/s}"]],
+        q: "A 2 kg glider at 3 m/s hits and sticks to a resting 1 kg glider. Find their common speed.", ans: 2, unit: "m/s" },
+      statics: { title: "Balancing forces and moments", summary: "Why things stay still", a1: "mobile", a2: "pinjoint",
+        t1: "A body that stays still has no net force and no net turning effect on it. A hanging mobile balances when the moments on each side are equal.",
+        t2: "At a pin joint the forces must close into a triangle: that fixes the force in every member.",
+        f: "\\sum F = 0, \\qquad \\sum M = 0", vars: [["F", "forces", "\\mathrm{N}"], ["M", "moments (force times lever arm)", "\\mathrm{N\\,m}"]],
+        q: "A 2 N toy hangs 30 cm from the pivot of a mobile. How far on the other side must a 3 N toy hang, in cm?", ans: 20, unit: "cm" },
+      thermo: { title: "Gas pressure and temperature", summary: "Molecules, pressure and the ideal gas law", a1: "molecules", a2: "engine",
+        t1: "A gas is a crowd of molecules flying about. Their hits on the walls make the pressure; hotter means faster molecules and harder hits.",
+        t2: "A heat engine takes heat from something hot, turns part of it into work and must reject the rest to something cold.",
+        f: "\\frac{p_1}{T_1} = \\frac{p_2}{T_2}", vars: [["p", "absolute pressure", "\\mathrm{Pa}"], ["T", "absolute temperature", "\\mathrm{K}"]],
+        q: "A sealed can of air at 300 K and 100 kPa is heated to 450 K. Find the new pressure in kPa.", ans: 150, unit: "kPa" } };
     const animStep = (title, text, type, extra) => Object.assign({ title, text, anim: FS.LESSON_ANIMS[type] ? { type, params: FS.animDefaults(type), slider: FS.LESSON_ANIMS[type].params[0].k } : { type: "none", params: {}, slider: null } }, extra || {});
     function fromTemplate(cat, level) {
       const T0 = TEMPLATES[cat], p = probs().find((x) => x.cat === cat && x.level === level) || probs().find((x) => x.cat === cat);
@@ -561,7 +590,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <div class="te-hero"><b>Build a lesson in minutes</b><span>Pick a template, edit everything on one page, add live simulation results with your own labels, preview it as students see it, then print a handout or share the lesson file.</span></div>
         <h3 class="fl-h">Start from a template</h3>
         <div class="fun-row fl-lv"><span class="fl">Level</span>${Object.entries(LEVN).map(([k, l]) => `<button class="fun-chip ${lv === k ? "on" : ""}" data-tl="${k}">${l}</button>`).join("")}</div>
-        <div class="fun-grid">${Object.keys(TEMPLATES).map((c, i) => `<button class="fl-card c${[2, 0, 1, 4][i]} te-tpl" data-tpl="${c}"><div class="fc-art">${ICON[c]}</div><b>${esc(CATN[c])}</b><i>${esc(TEMPLATES[c].title)}: idea, formula, worked example and a problem</i></button>`).join("")}
+        <div class="fun-grid">${Object.keys(TEMPLATES).map((c, i) => `<button class="fl-card c${[2, 0, 1, 4, 3, 5, 0][i % 7]} te-tpl" data-tpl="${c}"><div class="fc-art">${ICON[c]}</div><b>${esc(CATN[c])}</b><i>${esc(TEMPLATES[c].title)}: idea, formula, worked example and a problem</i></button>`).join("")}
           <button class="fun-card draw" id="teBlank"><div class="fc-art">＋</div><b>Blank lesson</b><i>Start with one empty step</i></button>
           <button class="fun-card draw" id="teImp"><div class="fc-art">⤓</div><b>Import</b><i>Open a lesson file (.json)</i></button></div>
         <h3 class="fl-h">Your lessons</h3>

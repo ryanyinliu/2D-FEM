@@ -159,8 +159,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     /* +1 if the normal (nx, ny) at boundary point (x, y) points out of the solid, else -1 */
     outwardCheck(x, y, nx, ny) {
-      const h = 1e-6 * Math.max(1e-6, this.sk.scale ? this.sk.scale() : 1), l = this.locate(x - nx * h * 50, y - ny * h * 50);
-      return l && this.solid[l[0]] ? 1 : -1;
+      // which side of the edge is solid: look a little way to both sides (a point very close to the edge can miss every
+      // triangle, so step further out until exactly one side is found inside the solid)
+      const h = 1e-6 * Math.max(1e-6, this.sk.scale ? this.sk.scale() : 1);
+      for (const k of [50, 400, 3000]) { const a = this.locate(x - nx * h * k, y - ny * h * k), b = this.locate(x + nx * h * k, y + ny * h * k), ai = !!(a && this.solid[a[0]]), bi = !!(b && this.solid[b[0]]); if (ai !== bi) return ai ? 1 : -1; }
+      return 1;
     }
     /* stresses: L2 projection to the element's vertices, averaged at the nodes */
     stressNodes() {

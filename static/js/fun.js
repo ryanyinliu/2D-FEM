@@ -141,7 +141,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <nav class="fs-menu">
           ${item("fsEng", "pri", "sim", "Simulation", "Sketch, mesh and solve validated engineering studies")}
           ${item("fsPlay", "", "play", "Play Mode", "Live flow, heat, structures, magnets and shock waves")}
-          ${item("fsLearn", "", "learn", "Learning", "Interactive lessons and worked problems with FEM checks")}
+          ${item("fsLearn", "", "learn", "Learning", "Interactive lessons and worked problems with live views")}
           ${item("fsTeach", "", "teach", "Teachers", "Build lessons from templates and print handouts")}
         </nav>
         <div class="fs-foot">Version ${FS.VERSION || ""} · Works offline</div></div>`;

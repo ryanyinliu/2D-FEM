@@ -518,6 +518,131 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       label(g, "M < 1", (x0 + xt) / 2, cy + ri + 26, C.cold, 13); label(g, "throat: M = 1", xt, cy - rt - 22, "#fff", 13); label(g, `exit: Mₑ = ${P.Me.toFixed(2)}, Aₑ/A* = ${qz(P, nf(ARe))}`, (xt + x1) / 2 + 40, cy + re + 22, C.warm, 13);
     },
     readout: (P) => T`\frac{A_e}{A^*} = \frac{1}{M_e}\left[\frac{2}{\gamma+1}\left(1 + \frac{\gamma-1}{2}M_e^2\right)\right]^{\frac{\gamma+1}{2(\gamma-1)}} = ${fmt(areaRatio(P.Me), 3)}` };
+  /* ---- mechanics & dynamics */
+  A.ramp = { name: "Crate sliding down a ramp", cat: "mech",
+    params: [{ k: "th", label: "Ramp angle θ", min: 5, max: 50, step: 1, def: 25, unit: "°" }, { k: "mu", label: "Friction coefficient μ", min: 0, max: 0.8, step: 0.01, def: 0.2, unit: "" }, { k: "m", label: "Mass m", min: 1, max: 50, step: 1, def: 10, unit: "kg" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const th = P.th * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), Lm = 3, gg = 9.81, a = gg * (s - P.mu * c), slides = a > 1e-6;
+      const L = Math.min(W * 0.58 / c, H * 0.56 / s), xA = W * 0.06, yB = H * 0.78, xB = xA + L * c, yA = yB - L * s, px = L / Lm;
+      g.fillStyle = "#1c2c48"; g.beginPath(); g.moveTo(xA, yA); g.lineTo(xB, yB); g.lineTo(xA, yB); g.closePath(); g.fill();
+      g.strokeStyle = C.steel; g.lineWidth = 3; g.beginPath(); g.moveTo(xA, yA); g.lineTo(xB, yB); g.lineTo(xA, yB); g.stroke();
+      g.strokeStyle = C.dim; g.lineWidth = 1.5; g.beginPath(); g.arc(xB, yB, Math.min(40, L * 0.2), Math.PI, Math.PI + th); g.stroke(); label(g, `θ = ${nf(P.th)}°`, xB - Math.min(40, L * 0.2) - 30, yB - 12, C.dim, 12);
+      const tb = slides ? Math.sqrt(2 * Lm / a) : 1, ts = Math.max(1, tb / 5), per = tb / ts + 1.2, tau = Math.min((t % per) * ts, tb), d = slides ? Math.min(Lm, 0.5 * a * tau * tau) : 0, v = slides ? a * tau : 0;
+      const b = Math.min(W, H) * 0.08, ux = c, uy = s, nx = s, ny = -c, cx = xA + (d * px + b * 0.6) * ux + nx * b / 2, cy = yA + (d * px + b * 0.6) * uy + ny * b / 2;
+      g.save(); g.translate(cx, cy); g.rotate(th); g.fillStyle = "#b8863b"; g.fillRect(-b / 2, -b / 2, b, b); g.strokeStyle = "#5c3d12"; g.lineWidth = 2; g.strokeRect(-b / 2, -b / 2, b, b); g.beginPath(); g.moveTo(-b / 2, -b / 2); g.lineTo(b / 2, b / 2); g.moveTo(b / 2, -b / 2); g.lineTo(-b / 2, b / 2); g.stroke(); g.restore();
+      const Lw = Math.min(W, H) * 0.17, fr = slides ? P.mu * c : s;
+      arrow(g, cx, cy, cx, cy + Lw, C.warm, 3); label(g, `weight mg = ${nf(P.m * gg)} N`, cx - 8, cy + Lw - 6, C.warm, 12, "right");
+      arrow(g, cx, cy, cx + nx * Lw * c, cy + ny * Lw * c, C.ice, 3); label(g, `normal N = ${nf(P.m * gg * c)} N`, cx + nx * Lw * c + 8, cy + ny * Lw * c - 8, C.ice, 12, "left");
+      if (fr > 1e-3) { arrow(g, cx - ux * b * 0.5, cy - uy * b * 0.5, cx - ux * (b * 0.5 + Lw * fr), cy - uy * (b * 0.5 + Lw * fr), C.hot, 3); label(g, `friction ${nf(P.m * gg * fr)} N`, cx - ux * (b * 0.5 + Lw * fr) - 6, cy - uy * (b * 0.5 + Lw * fr) - 12, C.hot, 12, "right"); }
+      if (slides) { const Ln = Lw * (s - P.mu * c); arrow(g, cx + ux * b * 0.6, cy + uy * b * 0.6 + b * 0.75, cx + ux * (b * 0.6 + Ln), cy + uy * (b * 0.6 + Ln) + b * 0.75, C.good, 3); label(g, `net force = ${qz(P, nf(P.m * a))} N`, cx + ux * (b * 0.6 + Ln), cy + uy * (b * 0.6 + Ln) + b * 0.75 + 16, C.good, 12); }
+      else label(g, `friction holds it: tan θ = ${nf(Math.tan(th))} ≤ μ`, W * 0.5, H * 0.08, C.good, 13);
+      if (slides) { const vmax = a * tb; graph(g, W * 0.68, H * 0.1, W * 0.29, H * 0.24, (q) => a * q / vmax * 0.95, 0, tb, tau, C.good, `speed: ${nf(v, 2)} m/s at ${nf(tau, 2)} s`);
+        label(g, `a = ${qz(P, nf(a, 3))} m/s²`, W * 0.82, H * 0.42, C.good, 14); }
+    },
+    readout: (P) => { const th = P.th * Math.PI / 180, a = 9.81 * (Math.sin(th) - P.mu * Math.cos(th)); return a > 0 ? T`a = g(\sin\theta - \mu\cos\theta) = 9.81\,(${fmt(Math.sin(th), 3)} - ${fmt(P.mu)} \times ${fmt(Math.cos(th), 3)}) = ${qz(P, fmt(a, 2))}\ \mathrm{m/s^2}` : T`\tan\theta = ${fmt(Math.tan(th), 3)} \le \mu = ${fmt(P.mu)}:\ \text{it stays put}`; } };
+  A.gliders = { name: "Air-track collision", cat: "mech",
+    params: [{ k: "m1", label: "Mass of glider 1, m₁", min: 0.2, max: 5, step: 0.1, def: 2, unit: "kg" }, { k: "m2", label: "Mass of glider 2, m₂", min: 0.2, max: 5, step: 0.1, def: 1, unit: "kg" }, { k: "u1", label: "Speed of glider 1, u₁", min: 0.2, max: 3, step: 0.1, def: 1.5, unit: "m/s" }, { k: "e", label: "Bounciness e (0 = stick, 1 = elastic)", min: 0, max: 1, step: 0.05, def: 1, unit: "" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const x0 = W * 0.05, x1 = W * 0.95, Lm = 2, px = (x1 - x0) / Lm, ty = H * 0.42, M = P.m1 + P.m2;
+      const v1 = (P.m1 - P.e * P.m2) * P.u1 / M, v2 = P.m1 * (1 + P.e) * P.u1 / M;
+      const w1 = 0.16 * Math.cbrt(P.m1), w2 = 0.16 * Math.cbrt(P.m2), s1 = 0.1 + w1 / 2, s2 = 1.0, tc = (s2 - w2 / 2 - (s1 + w1 / 2)) / P.u1;
+      const tEnd = tc + Math.min(3, (Lm - 0.05 - w2 / 2 - s2) / Math.max(v2, 1e-3)), ts = 0.5, per = tEnd / ts + 1.2, tau = Math.min((t % per) * ts, tEnd);
+      const p1 = tau < tc ? s1 + P.u1 * tau : s1 + P.u1 * tc + v1 * (tau - tc), p2 = tau < tc ? s2 : s2 + v2 * (tau - tc);
+      g.fillStyle = "#2a3550"; g.fillRect(x0, ty + 14, x1 - x0, 10); g.fillStyle = "rgba(127,231,255,.25)"; for (let x = x0 + 6; x < x1; x += 12) g.fillRect(x, ty + 14, 2, 3);
+      const gl = (p, w, col, txt) => { const X = x0 + p * px, ww = w * px, hh = Math.min(H * 0.12, ww * 0.5); g.fillStyle = col; g.beginPath(); g.moveTo(X - ww / 2, ty + 12); g.lineTo(X - ww / 2 + 6, ty + 12 - hh); g.lineTo(X + ww / 2 - 6, ty + 12 - hh); g.lineTo(X + ww / 2, ty + 12); g.closePath(); g.fill(); label(g, txt, X, ty - hh - 2, C.ink, 12); };
+      gl(p1, w1, C.cold, `m₁ = ${nf(P.m1)} kg`); gl(p2, w2, C.warm, `m₂ = ${nf(P.m2)} kg`);
+      if (tau >= tc && tau < tc + 0.25) { g.strokeStyle = "rgba(255,255,255,.8)"; g.lineWidth = 2; const X = x0 + (p1 + w1 / 2) * px; for (let k = 0; k < 6; k++) { const a = k / 6 * 2 * Math.PI; g.beginPath(); g.moveTo(X + 8 * Math.cos(a), ty + Math.sin(a) * 8); g.lineTo(X + 16 * Math.cos(a), ty + 16 * Math.sin(a)); g.stroke(); } }
+      // momentum bars: before and after (same scale), and kinetic energy
+      const bx = W * 0.12, bw = W * 0.6, by = H * 0.62, bh = Math.min(16, H * 0.05), p0 = P.m1 * P.u1, sc = bw / (p0 * 1.6);
+      const bar = (y, a, b, tl) => { g.fillStyle = C.cold; g.fillRect(bx, y, Math.max(0, a) * sc, bh); if (a < 0) g.fillRect(bx + a * sc, y, -a * sc, bh); g.fillStyle = C.warm; g.fillRect(bx + Math.max(0, a) * sc, y, b * sc, bh); label(g, tl, bx - 6, y + bh / 2, C.dim, 12, "right"); };
+      const after = tau >= tc;
+      bar(by, p0, 0, "before"); bar(by + bh * 2, after ? P.m1 * v1 : p0, after ? P.m2 * v2 : 0, after ? "after" : "now");
+      label(g, `total momentum ${nf(p0)} kg·m/s before, ${qz(P, nf(P.m1 * (after ? v1 : P.u1) + P.m2 * (after ? v2 : 0)))} kg·m/s ${after ? "after" : "now"}`, W * 0.5, by + bh * 4 + 10, C.ink, 13);
+      const K0 = 0.5 * P.m1 * P.u1 ** 2, K1 = after ? 0.5 * P.m1 * v1 * v1 + 0.5 * P.m2 * v2 * v2 : K0;
+      label(g, `kinetic energy ${nf(K0)} J → ${nf(K1)} J${after && K1 < K0 * 0.999 ? ` (${nf((1 - K1 / K0) * 100, 2)} % turned to heat and sound)` : ""}`, W * 0.5, by + bh * 4 + 32, C.dim, 12);
+      if (after) label(g, `v₁ = ${qz(P, nf(v1, 3))} m/s, v₂ = ${qz(P, nf(v2, 3))} m/s`, W * 0.5, H * 0.1, C.good, 14);
+      else label(g, `u₁ = ${nf(P.u1)} m/s →`, W * 0.5, H * 0.1, C.cold, 14);
+    },
+    readout: (P) => { const M = P.m1 + P.m2, v1 = (P.m1 - P.e * P.m2) * P.u1 / M, v2 = P.m1 * (1 + P.e) * P.u1 / M;
+      return T`m_1 u_1 = ${fmt(P.m1 * P.u1, 3)} = m_1 v_1 + m_2 v_2:\quad v_1 = ${qz(P, fmt(v1, 3))},\ v_2 = ${qz(P, fmt(v2, 3))}\ \mathrm{m/s}`; } };
+  /* ---- statics & trusses */
+  A.mobile = { name: "Balancing a hanging mobile", cat: "statics",
+    params: [{ k: "W1", label: "Left weight W₁", min: 0.5, max: 6, step: 0.1, def: 2, unit: "N" }, { k: "d1", label: "Left arm d₁", min: 5, max: 40, step: 1, def: 30, unit: "cm" }, { k: "W2", label: "Right weight W₂", min: 0.5, max: 6, step: 0.1, def: 3, unit: "N" }, { k: "d2", label: "Right arm d₂", min: 5, max: 40, step: 1, def: 20, unit: "cm" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const M1 = P.W1 * P.d1, M2 = P.W2 * P.d2, imb = (M2 - M1) / (M1 + M2), tgt = Math.max(-0.45, Math.min(0.45, 1.2 * imb)), tau = t % 7;
+      const phi = tgt * (1 - Math.exp(-0.8 * tau) * Math.cos(3 * tau)), cx = W * 0.5, cy = H * 0.3, k = Math.min(W * 0.4, H * 0.9) / 42;
+      g.strokeStyle = C.dim; g.lineWidth = 1.5; g.beginPath(); g.moveTo(cx, 0); g.lineTo(cx, cy); g.stroke();
+      const pt = (d) => [cx + d * k * Math.cos(phi), cy + d * k * Math.sin(phi)], A1 = pt(-P.d1), A2 = pt(P.d2);
+      g.strokeStyle = "#c9a26b"; g.lineWidth = 4; g.lineCap = "round"; g.beginPath(); g.moveTo(A1[0], A1[1]); g.lineTo(A2[0], A2[1]); g.stroke(); g.fillStyle = C.ink; g.beginPath(); g.arc(cx, cy, 4, 0, 7); g.fill();
+      const toy = (p, w, col, shape) => { const L = H * 0.22, r = 8 + 5 * Math.sqrt(w); g.strokeStyle = C.dim; g.lineWidth = 1; g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(p[0], p[1] + L); g.stroke();
+        g.fillStyle = col; g.beginPath(); if (shape) { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; g.lineTo(p[0] + rr * Math.cos(a), p[1] + L + r + rr * Math.sin(a)); } } else g.ellipse(p[0], p[1] + L + r, r * 1.3, r * 0.7, 0, 0, 7); g.closePath(); g.fill(); return p[1] + L + 2 * r; };
+      const b1 = toy(A1, P.W1, C.cold, 0), b2 = toy(A2, P.W2, C.warm, 1);
+      label(g, `W₁ = ${nf(P.W1)} N`, A1[0], b1 + 12, C.cold, 13); label(g, `W₂ = ${nf(P.W2)} N`, A2[0], b2 + 12, C.warm, 13);
+      label(g, `d₁ = ${nf(P.d1)} cm`, (A1[0] + cx) / 2, (A1[1] + cy) / 2 - 14, C.dim, 12); label(g, `d₂ = ${nf(P.d2)} cm`, (A2[0] + cx) / 2, (A2[1] + cy) / 2 - 14, C.dim, 12);
+      const bal = Math.abs(imb) < 0.01;
+      label(g, `turning effects: W₁d₁ = ${nf(M1)} N·cm  ${bal ? "=" : M1 > M2 ? ">" : "<"}  W₂d₂ = ${qz(P, nf(M2))} N·cm`, W * 0.5, H * 0.9, bal ? C.good : C.ink, 14);
+      label(g, bal ? "balanced: it hangs level" : M2 > M1 ? "the right side wins: it tips clockwise" : "the left side wins: it tips anticlockwise", W * 0.5, H * 0.08, bal ? C.good : C.hot, 13);
+    },
+    readout: (P) => T`W_1 d_1 = ${fmt(P.W1)} \times ${fmt(P.d1)} = ${fmt(P.W1 * P.d1, 1)}, \quad W_2 d_2 = ${fmt(P.W2)} \times ${fmt(P.d2)} = ${qz(P, fmt(P.W2 * P.d2, 1))}\ \mathrm{N\,cm}` };
+  A.anchor = { name: "Climbing anchor: triangle of forces", cat: "statics",
+    params: [{ k: "W", label: "Load on the anchor W", min: 0.5, max: 6, step: 0.1, def: 2, unit: "kN" }, { k: "a1", label: "Left leg from vertical α₁", min: 5, max: 75, step: 1, def: 30, unit: "°" }, { k: "a2", label: "Right leg from vertical α₂", min: 5, max: 75, step: 1, def: 30, unit: "°" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const a1 = P.a1 * Math.PI / 180, a2 = P.a2 * Math.PI / 180, sn = Math.sin(a1 + a2), T1 = P.W * Math.sin(a2) / sn, T2 = P.W * Math.sin(a1) / sn;
+      const mx = W * 0.3, my = H * 0.5, Lg = Math.min(H * 0.36 / Math.max(Math.cos(a1), Math.cos(a2)), W * 0.26 / Math.max(Math.sin(a1), Math.sin(a2)));
+      const B1 = [mx - Lg * Math.sin(a1), my - Lg * Math.cos(a1)], B2 = [mx + Lg * Math.sin(a2), my - Lg * Math.cos(a2)], top = Math.min(B1[1], B2[1]) - 14;
+      g.fillStyle = "#3b3328"; g.beginPath(); g.moveTo(0, 0); g.lineTo(W * 0.6, 0); g.lineTo(W * 0.6, top + 6); for (let x = W * 0.6; x >= 0; x -= 14) g.lineTo(x, top + 4 * Math.sin(x * 0.13)); g.closePath(); g.fill();
+      for (const B of [B1, B2]) { g.strokeStyle = C.steel; g.lineWidth = 3; g.beginPath(); g.moveTo(B[0], top); g.lineTo(B[0], B[1]); g.stroke(); g.beginPath(); g.arc(B[0], B[1], 5, 0, 7); g.stroke(); }
+      g.strokeStyle = "#e0559b"; g.lineWidth = 3; g.beginPath(); g.moveTo(B1[0], B1[1]); g.lineTo(mx, my); g.lineTo(B2[0], B2[1]); g.stroke(); g.strokeStyle = "#5ad1ff"; g.beginPath(); g.moveTo(mx, my); g.lineTo(mx, H * 0.95); g.stroke();
+      g.fillStyle = C.ink; g.beginPath(); g.arc(mx, my, 5, 0, 7); g.fill(); label(g, `load W = ${nf(P.W)} kN`, mx + 10, H * 0.86, "#5ad1ff", 13, "left");
+      label(g, `T₁ = ${qz(P, nf(T1, 3))} kN`, (B1[0] + mx) / 2 - 10, (B1[1] + my) / 2, "#e0559b", 13, "right"); label(g, `T₂ = ${qz(P, nf(T2, 3))} kN`, (B2[0] + mx) / 2 + 10, (B2[1] + my) / 2, "#ffb3d9", 13, "left");
+      g.strokeStyle = C.dim; g.lineWidth = 1; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(mx, my); g.lineTo(mx, my - Lg * 0.6); g.stroke(); g.setLineDash([]);
+      // the triangle of forces, drawn tip to tail: W down, then T2, then T1 closes it
+      const ph = (t % 5) / 3.6, k = Math.min(H * 0.6, W * 0.3) / Math.max(P.W, T1 * Math.cos(a1) + 1e-9, T1, T2), ox = W * 0.8, oy = H * 0.15;
+      const seg = (x0, y0, x1, y1, f, col, txt) => { if (f <= 0) return; f = Math.min(1, f); arrow(g, x0, y0, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, col, 3); if (f >= 1 && txt) label(g, txt, (x0 + x1) / 2 + (x1 >= x0 ? 10 : -10), (y0 + y1) / 2, col, 12, x1 >= x0 ? "left" : "right"); };
+      const pA = [ox, oy], pB = [ox, oy + P.W * k], pC = [pB[0] - T2 * Math.sin(a2) * k, pB[1] - T2 * Math.cos(a2) * k];
+      seg(pA[0], pA[1], pB[0], pB[1], ph * 3, "#5ad1ff", "W"); seg(pB[0], pB[1], pC[0], pC[1], ph * 3 - 1, "#ffb3d9", "T₂"); seg(pC[0], pC[1], pA[0], pA[1], ph * 3 - 2, "#e0559b", "T₁");
+      label(g, ph >= 1 ? "the forces close a triangle: no net force" : "triangle of forces", ox - 20, Math.max(pB[1], oy) + 26, ph >= 1 ? C.good : C.dim, 12);
+      if (P.a1 + P.a2 > 120) label(g, "wide angle: each leg carries more than the load!", W * 0.3, H * 0.95, C.hot, 13);
+    },
+    readout: (P) => { const a1 = P.a1 * Math.PI / 180, a2 = P.a2 * Math.PI / 180, sn = Math.sin(a1 + a2); return T`T_1 = \frac{W\sin\alpha_2}{\sin(\alpha_1 + \alpha_2)} = ${qz(P, fmt(P.W * Math.sin(a2) / sn, 3))},\quad T_2 = \frac{W\sin\alpha_1}{\sin(\alpha_1+\alpha_2)} = ${qz(P, fmt(P.W * Math.sin(a1) / sn, 3))}\ \mathrm{kN}`; } };
+  /* ---- thermodynamics */
+  const refl = (u, L) => { const m = ((u % (2 * L)) + 2 * L) % (2 * L); return m < L ? m : 2 * L - m; };
+  A.molecules = { name: "Gas molecules in a cylinder", cat: "thermo",
+    params: [{ k: "T", label: "Temperature T", min: 100, max: 800, step: 10, def: 300, unit: "K" }, { k: "V", label: "Volume V", min: 0.4, max: 2, step: 0.05, def: 1, unit: "L" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const x0 = W * 0.06, y0 = H * 0.2, hh = H * 0.62, bw = W * 0.32 * P.V, sp = Math.sqrt(P.T / 300), p = 100 * (P.T / 300) / P.V;
+      g.fillStyle = `rgba(${Math.round(60 + 120 * Math.min(1, P.T / 800))},40,${Math.round(120 - 80 * Math.min(1, P.T / 800))},.25)`; g.fillRect(x0, y0, bw, hh);
+      g.strokeStyle = C.steel; g.lineWidth = 4; g.beginPath(); g.moveTo(x0 + W * 0.7, y0); g.lineTo(x0, y0); g.lineTo(x0, y0 + hh); g.lineTo(x0 + W * 0.7, y0 + hh); g.stroke();
+      g.fillStyle = "#8b96a5"; g.fillRect(x0 + bw, y0 + 2, 12, hh - 4); g.fillRect(x0 + bw + 12, y0 + hh / 2 - 5, W * 0.7 - bw, 10);
+      const n = 46, r = 3.2, base = Math.min(W, H) * 0.22;
+      for (let i = 0; i < n; i++) { const a = rnd(i) * 2 * Math.PI, v = base * sp * (0.5 + rnd(i + 50)), X = x0 + r + refl(rnd(i + 9) * 400 + v * Math.cos(a) * t, bw - 2 * r), Y = y0 + r + refl(rnd(i + 17) * 400 + v * Math.sin(a) * t, hh - 2 * r);
+        g.fillStyle = heat(Math.min(1, v / (base * 2.2))); g.beginPath(); g.arc(X, Y, r, 0, 7); g.fill(); }
+      const gx = W * 0.86, gy = H * 0.3, gr = Math.min(W * 0.1, H * 0.16); g.strokeStyle = "rgba(255,255,255,.25)"; g.lineWidth = 8; g.beginPath(); g.arc(gx, gy, gr, Math.PI, 2 * Math.PI); g.stroke();
+      const f = Math.min(1, p / 500); g.strokeStyle = C.warm; g.beginPath(); g.arc(gx, gy, gr, Math.PI, Math.PI * (1 + f)); g.stroke(); g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(gx, gy); g.lineTo(gx + gr * 0.85 * Math.cos(Math.PI * (1 + f)), gy + gr * 0.85 * Math.sin(Math.PI * (1 + f))); g.stroke();
+      label(g, `p = ${qz(P, nf(p, 3))} kPa`, gx, gy + 20, C.warm, 14); label(g, `T = ${nf(P.T)} K`, x0 + bw / 2, y0 - 14, C.ink, 13); label(g, `V = ${nf(P.V)} L`, x0 + bw / 2, y0 + hh + 16, C.ink, 13);
+      label(g, "hotter = faster molecules = harder, more frequent hits on the walls", W * 0.5, H * 0.95, C.dim, 12);
+    },
+    readout: (P) => T`p = p_0\,\frac{T}{T_0}\,\frac{V_0}{V} = 100 \times \frac{${fmt(P.T)}}{300} \times \frac{1}{${fmt(P.V)}} = ${qz(P, fmt(100 * P.T / 300 / P.V, 1))}\ \mathrm{kPa}` };
+  A.engine = { name: "Heat engine: where the energy goes", cat: "thermo",
+    params: [{ k: "Th", label: "Hot temperature T_H", min: 400, max: 1500, step: 10, def: 800, unit: "K" }, { k: "Tc", label: "Cold temperature T_C", min: 250, max: 390, step: 5, def: 300, unit: "K" }, { k: "f", label: "Engine quality (share of Carnot)", min: 0.2, max: 1, step: 0.05, def: 0.6, unit: "" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const eC = 1 - P.Tc / P.Th, eta = P.f * eC, Qh = 100, Wk = eta * Qh, Qc = Qh - Wk, cx = W * 0.4, cy = H * 0.5, R = Math.min(W, H) * 0.12, sc = Math.min(W, H) * 0.0012;
+      const box = (y, col, txt) => { g.fillStyle = col; g.fillRect(cx - W * 0.22, y, W * 0.44, H * 0.13); label(g, txt, cx, y + H * 0.065, "#fff", 14); };
+      box(H * 0.04, "#c0392b", `hot source T_H = ${nf(P.Th)} K`); box(H * 0.83, "#2471a3", `cold sink T_C = ${nf(P.Tc)} K`);
+      const band = (pts, w, col, n, txt, at) => { g.strokeStyle = col; g.globalAlpha = 0.5; g.lineWidth = Math.max(2, w); g.lineCap = "butt"; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); g.globalAlpha = 1;
+        const segs = []; let L = 0; for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push(l); L += l; }
+        g.fillStyle = "#fff"; for (let k = 0; k < n; k++) { let d = ((k / n + t * 0.35) % 1) * L, i = 0; while (i < segs.length - 1 && d > segs[i]) { d -= segs[i]; i++; } const u = d / segs[i], p0 = pts[i], p1 = pts[i + 1]; g.beginPath(); g.arc(p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u, 2.5, 0, 7); g.fill(); }
+        const e = pts[pts.length - 1], q = pts[pts.length - 2], a = Math.atan2(e[1] - q[1], e[0] - q[0]), hw = Math.max(6, w * 0.8); g.fillStyle = col; g.beginPath(); g.moveTo(e[0] + 10 * Math.cos(a), e[1] + 10 * Math.sin(a)); g.lineTo(e[0] - hw * Math.sin(a), e[1] + hw * Math.cos(a)); g.lineTo(e[0] + hw * Math.sin(a), e[1] - hw * Math.cos(a)); g.fill();
+        label(g, txt, at[0], at[1], col, 13, "left"); };
+      band([[cx, H * 0.17], [cx, cy - R - 10]], Qh * sc, C.hot, 10, `Q_H = 100 J`, [cx + 30, H * 0.26]);
+      band([[cx, cy + R], [cx, H * 0.83 - 10]], Qc * sc, C.cold, Math.max(2, Math.round(10 * Qc / Qh)), `Q_C = ${qz(P, nf(Qc, 3))} J`, [cx + 30, H * 0.74]);
+      band([[cx + R, cy], [W * 0.86, cy]], Wk * sc, C.good, Math.max(1, Math.round(10 * Wk / Qh)), `work W = ${qz(P, nf(Wk, 3))} J`, [cx + R + 14, cy - 26]);
+      g.save(); g.translate(cx, cy); g.rotate(t * 2 * (0.3 + eta)); g.strokeStyle = C.steel; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, R, 0, 7); g.stroke(); for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(0, 0); g.lineTo(R * Math.cos(k * Math.PI / 3), R * Math.sin(k * Math.PI / 3)); g.stroke(); } g.restore();
+      label(g, `η = ${qz(P, nf(eta * 100, 3))} %  (Carnot limit ${qz(P, nf(eC * 100, 3))} %)`, W * 0.5, cy + R + 22 > H * 0.78 ? H * 0.5 : cy + R + 22, C.ink, 13);
+    },
+    readout: (P) => { const eC = 1 - P.Tc / P.Th; return T`\eta_C = 1 - \frac{T_C}{T_H} = 1 - \frac{${fmt(P.Tc)}}{${fmt(P.Th)}} = ${qz(P, fmt(eC, 3))},\quad \eta = ${fmt(P.f)} \times \eta_C = ${qz(P, fmt(P.f * eC, 3))}`; } };
+  // the drawing kit, for the problems' own figures and live views (probviz.js)
+  FS.animKit = { C, bg, arrow, label, graph, frame, lut, heat, fmt, nf, qz, rnd, texT, T, betaOf, nuPM, machFromNu, areaRatio, machFromArea, buckleFE };
   // every animation draws its labels last, framed and clear of each other
   for (const an of Object.values(A)) { if (an.fem) continue; const draw = an.draw; an.draw = (g, W, H, t, P) => frame(draw, g, W, H, t, P); }
   FS.LESSON_ANIMS = A;
@@ -534,14 +659,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       st("Faster means lower pressure", "Speeding up takes a push, so the pressure must fall where the fluid is fast. The water columns show the pressure along a Venturi tube: lowest at the throat.", an("venturi", {}, "ratio")),
       st("Bernoulli's equation", "Along a streamline in steady flow without losses, pressure plus kinetic energy per volume stays constant.", an("venturi", {}, "v1"), { formula: { tex: T`p + \tfrac12\rho v^2 = \text{constant}`, vars: [["p", "static pressure", T`\mathrm{Pa}`], [T`\rho`, "density", T`\mathrm{kg/m^3}`], ["v", "flow speed", T`\mathrm{m/s}`]] } }),
       st("Quick check", "If the diameter halves, what happens to the speed?", an("pipe", { d1: 2, d2: 1 }), { check: { q: T`A pipe narrows from $d_1 = 2\ \mathrm{cm}$ to $d_2 = 1\ \mathrm{cm}$ with $v_1 = 0.5\ \mathrm{m/s}$. Find $v_2$ in m/s.`, answer: 2, unit: "m/s", tol: 0.03 } }),
-      { title: "Solution", solution: { problem: "f-hs-nozzle" } }] });
+      { title: "Solution", solution: { problem: "f-hs-tapstream" } }] });
   L.push({ id: "L-vortex", cat: "flow", level: "hs", title: "Vortex shedding", summary: "Why wind makes poles hum and cables sing.",
     steps: [
       st("A wake that swings", "Behind a round body the flow can't follow the back surface. It separates and rolls up into vortices that peel off from alternate sides: a von Kármán vortex street.", an("vortex", {}, "U")),
       st("Bigger or faster?", "Faster wind sheds vortices more often; a fatter cylinder sheds them less often. Try both sliders.", an("vortex", {}, "D")),
       st("The Strouhal number", "For a cylinder over a huge range of speeds, the shedding frequency follows a simple rule.", an("vortex"), { formula: { tex: T`\mathrm{St} = \frac{f D}{U} \approx 0.2`, vars: [[T`\mathrm{St}`, "Strouhal number", ""], ["f", "shedding frequency", T`\mathrm{Hz}`], ["D", "diameter", T`\mathrm{m}`], ["U", "flow speed", T`\mathrm{m/s}`]] } }),
       st("When it matters", "If $f$ matches a natural frequency of the structure, the vibration grows. Chimneys get spiral strakes and cables get dampers to break this up.", an("vortex", { U: 15, D: 0.05 })),
-      { title: "Solution", solution: { problem: "f-hs-strouhal" } }] });
+      { title: "Solution", solution: { problem: "f-hs-island" } }] });
   L.push({ id: "L-heat", cat: "flow", level: "hs", title: "Conduction and convection", summary: "How heat moves through solids and how fluids carry it.",
     steps: [
       st("Conduction", "In a solid, heat flows from hot to cold by atoms passing on their vibrations. The colour shows temperature; the dots show heat flowing.", an("conduction", {}, "k")),
@@ -549,7 +674,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       st("Convection", "Heat a fluid from below and the warm, lighter fluid rises while cool fluid sinks: it rolls over and carries heat much faster than conduction. It only starts above a threshold.", an("convection", {}, "dT"), { formula: { tex: T`\mathrm{Ra} = \frac{g \beta \Delta T L^3}{\nu \alpha} > 1708`, vars: [[T`\mathrm{Ra}`, "Rayleigh number", ""], ["g", "gravity", T`\mathrm{m/s^2}`], [T`\beta`, "expansion coefficient", T`\mathrm{K^{-1}}`], [T`\Delta T`, "temperature difference", T`\mathrm{K}`], ["L", "layer height", T`\mathrm{m}`], [T`\nu`, "kinematic viscosity", T`\mathrm{m^2/s}`], [T`\alpha`, "thermal diffusivity", T`\mathrm{m^2/s}`]] } }),
       st("Boundary layers", "Next to a surface the fluid sticks (no slip). A thin layer of slowed fluid grows along the plate; heat and friction are both decided inside it.", an("boundary", {}, "U")),
       st("Quick check", "Use Fourier's law.", an("conduction", { k: 205, L: 5, dT: 50, A: 4 }), { check: { q: T`Copper ($k = 400$) replaces aluminium ($k = 205$) in the fin above, everything else the same ($Q = 82\ \mathrm{W}$ for aluminium). Find the new $Q$ in W.`, answer: 160, unit: "W", tol: 0.02 } }),
-      { title: "Solution", solution: { problem: "f-hs-conduction" } }] });
+      { title: "Solution", solution: { problem: "f-hs-pot" } }] });
   L.push({ id: "L-vessel", cat: "struct", level: "hs", title: "Pressure vessels and hoop stress", summary: "Why pipes split lengthwise, and why gas tanks are spheres.",
     steps: [
       st("Pressure pushes outward", "Gas or liquid under pressure pushes on every bit of the inside wall. The wall has to hold it in by stretching around the circumference.", an("vessel", {}, "p")),
@@ -558,7 +683,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       st("Axial stress is half", "The end caps pull the pipe lengthwise too, but that stress is only half the hoop stress. That's why a frozen water pipe splits along its length.", an("vessel", {}, "r"), { formula: { tex: T`\sigma_a = \frac{p\,r}{2\,t} = \tfrac12\,\sigma_h`, vars: [[T`\sigma_a`, "axial (longitudinal) stress", T`\mathrm{Pa}`]] } }),
       st("Spheres are twice as good", "A sphere is stretched equally in every direction, so its stress is half that of a cylinder with the same radius and wall. Switch the shape to 1.", an("vessel", { sphere: 1 }, "sphere"), { formula: { tex: T`\sigma_\text{sphere} = \frac{p\,r}{2\,t}`, vars: [[T`\sigma_\text{sphere}`, "wall stress in a sphere", T`\mathrm{Pa}`]] } }),
       st("Quick check", "Use the hoop stress formula.", an("vessel", { p: 4, r: 50, t: 2 }), { check: { q: T`A pipe of mean radius $r = 50\ \mathrm{mm}$ and wall $t = 2\ \mathrm{mm}$ holds $p = 4\ \mathrm{MPa}$. Find $\sigma_h$ in MPa.`, answer: 100, unit: "MPa", tol: 0.02 } }),
-      { title: "Solution", solution: { problem: "s-hs-hoop" } }] });
+      { title: "Solution", solution: { problem: "s-hs-tack" } }] });
   L.push({ id: "L-bending", cat: "struct", level: "hs", title: "Bending and combined stress", summary: "Moments, bending stress, and what happens when a load is off-centre.",
     steps: [
       st("Bending", "Load the tip of a cantilever. The top stretches and the bottom squashes. The colour shows the stress: largest at the clamp, where the moment is largest.", an("cantilever", {}, "F")),
@@ -567,19 +692,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       st("An off-centre load", "Hang a load to one side of a bar and it is pulled AND bent. The simulation shows the stress along the bar: highest on the load side, lowest on the far side (here it even turns to compression). Move the offset to zero and it becomes a plain, uniform tension.", an("eccentric", {}, "e")),
       st("Superposition", "Stresses from different loads simply add (in the elastic range).", an("eccentric", {}, "F"), { formula: { tex: T`\sigma_\mathrm{max,min} = \frac{F}{A} \pm \frac{(F e)\,c}{I}`, vars: [["F", "load", T`\mathrm{N}`], ["A", "cross-section area", T`\mathrm{m^2}`], ["e", "offset of the load", T`\mathrm{m}`], ["c", "distance to the outer edge", T`\mathrm{m}`], ["I", "second moment of area", T`\mathrm{m^4}`]] } }),
       st("Quick check", "Use the moment formula.", an("cantilever", { F: 500, L: 3 }), { check: { q: T`A $500\ \mathrm{N}$ load hangs at the tip of a $3\ \mathrm{m}$ cantilever. Find the moment at the clamp in N·m.`, answer: 1500, unit: "N·m", tol: 0.02 } }),
-      { title: "Solution", solution: { problem: "s-hs-bracket" } }] });
+      { title: "Solution", solution: { problem: "s-hs-spanner" } }] });
   L.push({ id: "L-mohr", cat: "struct", level: "uni", title: "Stress at a point: Mohr's circle", summary: "Rotating a stress element, principal stresses and maximum shear.",
     steps: [
       st("Stress depends on direction", "The same point carries different normal and shear stresses on planes at different angles. Watch the element rotate: its arrows change continuously.", an("mohr", {}, "txy")),
       st("Mohr's circle", "Every orientation is a point on one circle. Rotating the element by $\\theta$ moves the point by $2\\theta$ around the circle.", an("mohr", {}, "sx"), { formula: { tex: T`C = \frac{\sigma_x + \sigma_y}{2}, \qquad R = \sqrt{\left(\frac{\sigma_x - \sigma_y}{2}\right)^2 + \tau_{xy}^2}`, vars: [["C", "centre of the circle", T`\mathrm{Pa}`], ["R", "radius = maximum in-plane shear stress", T`\mathrm{Pa}`], [T`\sigma_x, \sigma_y`, "normal stresses", T`\mathrm{Pa}`], [T`\tau_{xy}`, "shear stress", T`\mathrm{Pa}`]] } }),
       st("Principal stresses", "Where the circle crosses the axis there is no shear: these are the principal stresses, the largest and smallest normal stresses at the point.", an("mohr", {}, "sy"), { formula: { tex: T`\sigma_{1,2} = C \pm R, \qquad \tan 2\theta_p = \frac{2\tau_{xy}}{\sigma_x - \sigma_y}`, vars: [[T`\sigma_1, \sigma_2`, "principal stresses", T`\mathrm{Pa}`], [T`\theta_p`, "principal angle", T`^\circ`]] } }),
       st("Quick check", "Read the circle.", an("mohr", { sx: 60, sy: 0, txy: 40 }), { check: { q: T`$\sigma_x = 60$, $\sigma_y = 0$, $\tau_{xy} = 40\ \mathrm{MPa}$. Find the maximum in-plane shear stress $R$ in MPa.`, answer: 50, unit: "MPa", tol: 0.02 } }),
-      { title: "Solution", solution: { problem: "s-uni-mohr" } }] });
+      { title: "Solution", solution: { problem: "s-uni-scarf" } }] });
   L.push({ id: "L-buckling", cat: "struct", level: "uni", title: "Buckling of columns", summary: "Why slender columns fail sideways long before they crush.",
     steps: [
       st("Straight, then suddenly not", "Push down on a slender column: here a 5 m steel mast ($I = 1.0\times10^{-6}\ \mathrm{m^4}$) fixed at the base and free at the top. Below the critical load it stays (almost) straight; at the critical load the straight shape is no longer stable and it bows sideways. Raise the load until it buckles.", an("buckling", {}, "P")),
       st("End conditions matter", "How the ends are held changes the buckled shape and the effective length $K L$. A free top (K = 2) is the weakest; both ends clamped (K = 0.5) is 16 times stronger. The mast now carries 21.7 kN and has buckled: hold its top too (move the ends slider) and it is safe again.", an("buckling", { P: 21.7 }, "ends"), { formula: { tex: T`P_\mathrm{cr} = \frac{\pi^2 E I}{(K L)^2}`, vars: [[T`P_\mathrm{cr}`, "critical buckling load", T`\mathrm{N}`], ["E", "Young's modulus", T`\mathrm{Pa}`], ["I", "smallest second moment of area", T`\mathrm{m^4}`], ["K", "effective-length factor", ""], ["L", "column length", T`\mathrm{m}`]] } }),
-      { title: "Solution", solution: { problem: "s-uni-buckling" } }] });
+      { title: "Solution", solution: { problem: "s-uni-ruler" } }] });
   L.push({ id: "L-fields", cat: "mag", level: "hs", title: "Magnetic fields from currents", summary: "Field lines around wires and inside coils.",
     steps: [
       st("Currents make fields", "A current in a straight wire makes circular field lines around it. A compass lines up with them. Reverse the current to reverse the field.", an("wirefield", {}, "I")),
@@ -587,35 +712,59 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       st("Coils concentrate the field", "Wind the wire into a coil and the fields of all the turns add up inside, making a strong, uniform field: a solenoid. It behaves like a bar magnet with N and S ends.", an("solenoid", {}, "I"), { formula: { tex: T`B = \mu_0\,n\,I`, vars: [["n", "turns per metre", T`\mathrm{m^{-1}}`], ["I", "current", T`\mathrm{A}`]] } }),
       st("Add an iron core", "Iron multiplies the field by its relative permeability: this is an electromagnet.", an("solenoid", {}, "mur"), { formula: { tex: T`B = \mu_0\,\mu_r\,n\,I`, vars: [[T`\mu_r`, "relative permeability of the core", ""]] } }),
       st("Quick check", "Use the solenoid formula.", an("solenoid", { n: 2000, I: 1 }), { check: { q: T`An air-cored coil has $n = 2000$ turns per metre and $I = 1\ \mathrm{A}$. Find $B$ in mT ($\mu_0 = 4\pi\times10^{-7}$).`, answer: 2.513, unit: "mT", tol: 0.02 } }),
-      { title: "Solution", solution: { problem: "m-hs-solenoid" } }] });
+      { title: "Solution", solution: { problem: "m-hs-mri" } }] });
   L.push({ id: "L-motor", cat: "mag", level: "uni", title: "Motors and generators", summary: "Forces on currents make motors turn; moving magnets make voltages.",
     steps: [
       st("Force on a current", "A current crossing a magnetic field feels a force at right angles to both. On a loop, the two sides are pushed opposite ways: a torque.", an("motorloop", {}, "I"), { formula: { tex: T`F = B I L`, vars: [["F", "force on a wire", T`\mathrm{N}`], ["B", "field", T`\mathrm{T}`], ["I", "current", T`\mathrm{A}`], ["L", "wire length in the field", T`\mathrm{m}`]] } }),
       st("Torque on a loop", "The torque is largest when the loop's plane is along the field and zero when it faces the field. The graph tracks it as the loop turns.", an("motorloop", {}, "B"), { formula: { tex: T`\tau = N B I A \sin\theta`, vars: [[T`\tau`, "torque", T`\mathrm{N\,m}`], ["N", "turns", ""], ["A", "loop area", T`\mathrm{m^2}`], [T`\theta`, "angle between the loop normal and the field", T`^\circ`]] } }),
       st("Run it backwards: a generator", "Move a magnet in and out of a coil. The changing flux induces a voltage: the faster the change, the bigger the voltage.", an("induction", {}, "speed"), { formula: { tex: T`\mathcal{E} = -N\frac{d\Phi}{dt}, \qquad \Phi = B A`, vars: [[T`\mathcal{E}`, "induced voltage", T`\mathrm{V}`], [T`\Phi`, "magnetic flux through one turn", T`\mathrm{Wb}`]] } }),
-      { title: "Solution", solution: { problem: "m-uni-torque" } }] });
+      { title: "Solution", solution: { problem: "m-uni-meter" } }] });
   L.push({ id: "L-mach", cat: "gas", level: "hs", title: "The sound barrier and the Mach cone", summary: "What happens when you fly faster than sound.",
     steps: [
       st("Sound spreads in circles", "A moving source sends out sound waves that spread at the speed of sound. Below Mach 1 the waves run ahead of the source.", an("machcone", { M: 0.6 }, "M")),
       st("Mach 1", "At the speed of sound the waves pile up into a wall in front of the source: the 'sound barrier'.", an("machcone", { M: 1 }, "M"), { formula: { tex: T`M = \frac{V}{a}, \qquad a = \sqrt{\gamma R T}`, vars: [["M", "Mach number", ""], ["V", "speed of the source", T`\mathrm{m/s}`], ["a", "speed of sound", T`\mathrm{m/s}`], [T`\gamma`, "ratio of specific heats, 1.4 for air", ""], ["R", "gas constant of air, 287", T`\mathrm{J/(kg\,K)}`], ["T", "absolute temperature", T`\mathrm{K}`]] } }),
       st("The Mach cone", "Above Mach 1 the source outruns its sound. The waves form a cone that sweeps along the ground as a sonic boom.", an("machcone", { M: 2 }, "M"), { formula: { tex: T`\sin\mu = \frac{1}{M}`, vars: [[T`\mu`, "Mach angle (half-angle of the cone)", T`^\circ`]] } }),
       st("Quick check", "Use the Mach angle.", an("machcone", { M: 1.5 }), { check: { q: T`Find the Mach angle $\mu$ in degrees at $M = 1.5$.`, answer: 41.81, unit: "°", tol: 0.02 } }),
-      { title: "Solution", solution: { problem: "g-hs-machangle" } }] });
+      { title: "Solution", solution: { problem: "g-hs-concorde" } }] });
   L.push({ id: "L-shocks", cat: "gas", level: "uni", title: "Oblique shock waves", summary: "How supersonic flow turns a corner: suddenly, through a shock.",
     steps: [
       st("Turning supersonic flow", "Supersonic flow can't 'see' a wedge coming. It turns abruptly through a straight oblique shock that starts at the tip.", an("oblique", {}, "th")),
       st("Shock angle", "For each Mach number and wedge angle there is a shock angle $\\beta$, from the $\\theta$–$\\beta$–$M$ relation. Faster flow gives a shock that leans back more.", an("oblique", {}, "M"), { formula: { tex: T`\tan\theta = 2\cot\beta\,\frac{M_1^2\sin^2\beta - 1}{M_1^2(\gamma + \cos 2\beta) + 2}`, vars: [[T`\theta`, "wedge (deflection) angle", T`^\circ`], [T`\beta`, "shock angle", T`^\circ`], [T`M_1`, "upstream Mach number", ""], [T`\gamma`, "ratio of specific heats", ""]] } }),
       st("Pressure jump", "Only the velocity component normal to the shock is slowed, so the normal-shock relations apply to $M_1\\sin\\beta$.", an("oblique"), { formula: { tex: T`\frac{p_2}{p_1} = 1 + \frac{2\gamma}{\gamma+1}\left(M_1^2\sin^2\beta - 1\right)`, vars: [[T`p_1, p_2`, "pressure before and after the shock", T`\mathrm{Pa}`]] } }),
       st("Too steep: detached shock", "Beyond a maximum angle no attached shock exists: a curved bow shock stands in front of the body instead.", an("oblique", { M: 2, th: 30 }, "th")),
-      { title: "Solution", solution: { problem: "g-uni-oblique" } }] });
+      { title: "Solution", solution: { problem: "g-uni-diamond" } }] });
   L.push({ id: "L-nozzle", cat: "gas", level: "uni", title: "Expansions and nozzles", summary: "Accelerating supersonic flow: expansion fans and rocket nozzles.",
     steps: [
       st("Expansion fans", "Turn supersonic flow away from itself and it speeds up through a fan of weak waves, smoothly and without loss.", an("expansion", {}, "th"), { formula: { tex: T`\nu(M_2) = \nu(M_1) + \Delta\theta`, vars: [[T`\nu`, "Prandtl–Meyer function", T`^\circ`], [T`\Delta\theta`, "turning angle", T`^\circ`]] } }),
       st("Getting past Mach 1", "Subsonic flow speeds up in a narrowing duct, but supersonic flow speeds up in a widening one. A rocket nozzle narrows to a throat (Mach 1) and then widens.", an("nozzle", {}, "Me")),
       st("Area–Mach relation", "The area ratio fixes the exit Mach number.", an("nozzle", {}, "Me"), { formula: { tex: T`\frac{A}{A^*} = \frac{1}{M}\left[\frac{2}{\gamma+1}\left(1 + \frac{\gamma-1}{2}M^2\right)\right]^{\frac{\gamma+1}{2(\gamma-1)}}`, vars: [["A", "local area", T`\mathrm{m^2}`], [T`A^*`, "throat area", T`\mathrm{m^2}`], ["M", "local Mach number", ""], [T`\gamma`, "ratio of specific heats", ""]] } }),
-      { title: "Solution", solution: { problem: "g-uni-nozzle" } }] });
+      { title: "Solution", solution: { problem: "g-uni-scuba" } }] });
+  L.push({ id: "L-motion", cat: "mech", level: "hs", title: "Forces, motion and collisions", summary: "Newton's second law on a ramp, and what is kept when things collide.",
+    steps: [
+      st("Forces on a slope", "A crate on a ramp feels three forces: its weight straight down, the ramp pushing back at right angles to the surface, and friction along the surface. Tilt the ramp and watch the arrows change.", an("ramp", {}, "th")),
+      st("Newton's second law", "Only the part of the weight along the slope pulls the crate down; friction takes some of it back. The net force sets the acceleration. Make the ramp rough enough and the crate won't move at all.", an("ramp", {}, "mu"), { formula: { tex: T`m a = m g\sin\theta - \mu m g\cos\theta \;\Rightarrow\; a = g(\sin\theta - \mu\cos\theta)`, vars: [["a", "acceleration down the slope", T`\mathrm{m/s^2}`], [T`\theta`, "ramp angle", T`^\circ`], [T`\mu`, "friction coefficient", ""], ["g", "gravitational acceleration", T`\mathrm{m/s^2}`]] } }),
+      st("Collisions", "Two gliders float on an air track with almost no friction. Glider 1 hits glider 2. Try a heavy glider hitting a light one, and the other way round.", an("gliders", {}, "m2")),
+      st("Momentum is conserved", "During the collision the gliders push on each other equally and oppositely, so the total momentum never changes. Kinetic energy is only kept if the collision is perfectly bouncy (e = 1).", an("gliders", {}, "e"), { formula: { tex: T`m_1 u_1 + m_2 u_2 = m_1 v_1 + m_2 v_2`, vars: [[T`m_1, m_2`, "masses", T`\mathrm{kg}`], [T`u_1, u_2`, "velocities before", T`\mathrm{m/s}`], [T`v_1, v_2`, "velocities after", T`\mathrm{m/s}`]] } }),
+      st("Quick check", "Use momentum: the gliders stick together (e = 0).", an("gliders", { m1: 2, m2: 1, u1: 3, e: 0 }), { check: { q: T`A $2\ \mathrm{kg}$ glider at $3\ \mathrm{m/s}$ hits a resting $1\ \mathrm{kg}$ glider and they stick together. Find their speed in m/s.`, answer: 2, unit: "m/s", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "d-hs-bowling" } }] });
+  L.push({ id: "L-statics", cat: "statics", level: "hs", title: "Balance: forces and moments", summary: "Why a mobile hangs level, and how forces at a joint close a triangle.",
+    steps: [
+      st("Turning effect", "A hanging mobile is a beam on a string. Each toy tries to turn the beam: a heavier toy, or one further out, turns it harder. Change the right-hand toy and watch it tip.", an("mobile", {}, "W2")),
+      st("Moments balance", "The beam hangs level when the turning effects (moments) on both sides are equal. Slide the right toy in and out to find the balance point.", an("mobile", { W2: 3, d2: 30 }, "d2"), { formula: { tex: T`W_1 d_1 = W_2 d_2`, vars: [["W", "weight of a toy", T`\mathrm{N}`], ["d", "distance of the toy from the pivot", T`\mathrm{m}`]] } }),
+      st("Forces at a point", "A climbing anchor shares the load between two bolts. The two ropes and the load all meet at one point, and since that point stays still, the three forces must cancel.", an("anchor", {}, "a1")),
+      st("The triangle of forces", "Draw the three forces tip to tail: if they balance, they close a triangle. Spread the legs wide and each leg carries more than the whole load. That's why climbers keep the angle between the legs small.", an("anchor", { a1: 60, a2: 60 }, "a2"), { formula: { tex: T`\vec T_1 + \vec T_2 + \vec W = 0 \;\Rightarrow\; T_1 = \frac{W\sin\alpha_2}{\sin(\alpha_1 + \alpha_2)}`, vars: [[T`T_1, T_2`, "tensions in the legs", T`\mathrm{kN}`], [T`\alpha_1, \alpha_2`, "angles of the legs from vertical", T`^\circ`], ["W", "load", T`\mathrm{kN}`]] } }),
+      st("Quick check", "Balance the moments.", an("mobile", { W1: 2, d1: 30, W2: 3, d2: 20 }), { check: { q: T`A $2\ \mathrm{N}$ toy hangs $30\ \mathrm{cm}$ left of the pivot. How far right must a $3\ \mathrm{N}$ toy hang for balance, in cm?`, answer: 20, unit: "cm", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "t-hs-rooftruss" } }] });
+  L.push({ id: "L-thermo", cat: "thermo", level: "hs", title: "Gases, heat and engines", summary: "What pressure really is, and why no engine can turn all its heat into work.",
+    steps: [
+      st("A gas is moving molecules", "The molecules of a gas fly about and bounce off the walls. Each bounce is a tiny push; billions of them make the pressure. Heat the gas and watch them speed up.", an("molecules", {}, "T")),
+      st("Pressure and temperature", "Faster molecules hit harder and more often. In a sealed, rigid container the pressure goes up in proportion to the absolute temperature (in kelvin, never °C).", an("molecules", {}, "T"), { formula: { tex: T`\frac{p_1}{T_1} = \frac{p_2}{T_2}`, vars: [["p", "absolute pressure", T`\mathrm{Pa}`], ["T", "absolute temperature", T`\mathrm{K}`]] } }),
+      st("Squeeze it", "Push the piston in: the same molecules have less room, so they hit the walls more often. Together these rules make the ideal gas law.", an("molecules", {}, "V"), { formula: { tex: T`p V = n R T`, vars: [["V", "volume", T`\mathrm{m^3}`], ["n", "amount of gas", T`\mathrm{mol}`], ["R", "gas constant, 8.314", T`\mathrm{J/(mol\,K)}`]] } }),
+      st("Heat engines", "An engine takes heat from something hot, turns part of it into work, and must dump the rest into something cold. Even a perfect engine can't beat the Carnot limit, which only depends on the two temperatures.", an("engine", {}, "Tc"), { formula: { tex: T`\eta = \frac{W}{Q_H} \le 1 - \frac{T_C}{T_H}`, vars: [[T`\eta`, "efficiency", ""], [T`Q_H`, "heat taken in", T`\mathrm{J}`], [T`T_H, T_C`, "hot and cold absolute temperatures", T`\mathrm{K}`]] } }),
+      st("Quick check", "Use kelvin.", an("molecules", { T: 300, V: 1 }), { check: { q: T`A sealed can of air at $300\ \mathrm{K}$ and $100\ \mathrm{kPa}$ is heated to $450\ \mathrm{K}$. Find the new pressure in kPa.`, answer: 150, unit: "kPa", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "th-hs-tyre" } }] });
   FS.LESSONS = L;
-  FS.LESSON_CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"]];
+  FS.LESSON_CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["mech", "Mechanics & dynamics"], ["statics", "Statics & trusses"], ["thermo", "Thermodynamics"]];
   FS.newLesson = () => ({ id: "my-" + Date.now().toString(36), mine: true, cat: "struct", level: "hs", title: "My lesson", summary: "",
     steps: [{ title: "Introduction", text: "Write your explanation here. Use $\\sigma = F/A$ for inline math or $$\\sigma_h = \\frac{p r}{t}$$ on its own line.", anim: { type: "vessel", params: FS.animDefaults("vessel"), slider: "p" } },
       { title: "Solution", solution: { title: "", story: "", given: [], ask: "", unit: "", answer: 1, tol: 0.02, formulas: [], steps: [], result: "", explain: "" } }] });

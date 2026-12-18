@@ -136,7 +136,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       build(P) { const sk = newSk(solid(P.mat)), ri = (P.r - P.t / 2) / 1000, ro = (P.r + P.t / 2) / 1000, Lx = (a, b) => sk.add(new FS.Line(a, b));
         sk.add(new FS.Arc([0, 0], ro, 0, Math.PI / 2)); const inner = sk.add(new FS.Arc([0, 0], ri, 0, Math.PI / 2));
         Lx([ri, 0], [ro, 0]).bc.sbc = "roller"; Lx([0, ri], [0, ro]).bc.sbc = "roller"; inner.bc.sbc = "pressure"; inner.bc.sval = [P.p * MPa, 0];
-        sk.physics.struct = { on: true, model: "strain" }; return { sk, h: Math.max((ro - ri) / 3, ro / 60) }; },
+        sk.physics.struct = { on: true, model: "strain" }; return { sk, h: P.hw ? (ro - ri) / P.hw : Math.max((ro - ri) / 3, ro / 60) }; },
       fields: [{ key: "hoop", label: "Hoop stress σθ", unit: "MPa", f: hoop }, "vm", "disp"], lu: "mm",
       probes: (P) => ({ "mid-wall": [P.r * Math.SQRT1_2, P.r * Math.SQRT1_2], "bore": [(P.r - P.t / 2) * Math.SQRT1_2 + 0.01, (P.r - P.t / 2) * Math.SQRT1_2 + 0.01] }),
       hand: (P) => ({ probe: "mid-wall", field: "hoop", value: P.p * P.r / P.t, unit: "MPa", tex: "\\sigma_h = \\frac{p\\,r}{t}" }),
@@ -148,7 +148,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       build(P) { const sk = newSk(solid(P.mat)), ri = (P.r - P.t / 2) / 1000, ro = (P.r + P.t / 2) / 1000, Lc = P.shape === "sph" ? 0 : 1.5 * P.r / 1000, Lx = (a, b) => sk.add(new FS.Line(a, b)), pr = (e) => { e.bc.sbc = "pressure"; e.bc.sval = [P.p * MPa, 0]; };
         Lx([0, ri], [0, ro]).bc.sbc = "roller"; if (Lc > 0) { Lx([0, ro], [Lc, ro]); pr(Lx([Lc, ri], [0, ri])); }
         sk.add(new FS.Arc([Lc, 0], ro, 0, Math.PI / 2)); pr(sk.add(new FS.Arc([Lc, 0], ri, 0, Math.PI / 2))); Lx([Lc + ri, 0], [Lc + ro, 0]);
-        sk.physics.struct = { on: true, model: "axisym" }; return { sk, h: Math.max((ro - ri) / 2, ro / 45) }; },
+        sk.physics.struct = { on: true, model: "axisym" }; return { sk, h: P.hw ? (ro - ri) / P.hw : Math.max((ro - ri) / 2, ro / 45) }; },
       fields: [{ key: "hoop", label: "Hoop stress σθ", unit: "MPa", f: (n, v) => n.at("stt", v) / MPa }, { key: "sxx", label: "Axial stress σx" }, "vm", "disp"], lu: "mm",
       probes: (P) => P.shape === "sph" ? { "wall": [P.r * Math.SQRT1_2, P.r * Math.SQRT1_2] } : { "cylinder wall": [0.25 * P.r, P.r], "end cap": [1.5 * P.r + P.r * Math.SQRT1_2, P.r * Math.SQRT1_2] },
       hand: (P) => P.shape === "sph" ? { probe: "wall", field: "hoop", value: P.p * P.r / (2 * P.t), unit: "MPa", tex: "\\sigma = \\frac{p\\,r}{2t}" } : { probe: "cylinder wall", field: "hoop", value: P.p * P.r / P.t, unit: "MPa", tex: "\\sigma_h = \\frac{p\\,r}{t}" },
@@ -242,6 +242,180 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       probes: (P) => ({ "behind the shock": [0.8, (0.5) * Math.tan(P.th * D2R) + 0.04], "ahead of the wedge": [0.1, 0.4] }),
       hand: (P) => { const o = FS.obliqueShock ? FS.obliqueShock(P.M, P.th * D2R) : null; return o && isFinite(o.M2) ? { probe: "behind the shock", field: "mach", value: o.M2, unit: "", tex: "M_2 \\text{ from the } \\theta\\text{–}\\beta\\text{–}M \\text{ relation}" } : null; },
       model: (P) => `2D Euler equations (finite volumes), Mach ${P.M} air over a ${P.th}° wedge.` },
+    diamond: { name: "Diamond airfoil", cat: "gas", about: "A thin diamond-shaped wing section at supersonic speed: a shock at the nose squeezes the air on the front faces, an expansion fan at the ridge relaxes it on the rear faces.",
+      params: [{ k: "M", label: "Mach number M", min: 1.6, max: 4, step: 0.1, def: 2, unit: "" }, { k: "th", label: "Half-angle δ", min: 3, max: 10, step: 0.5, def: 5, unit: "°" }],
+      // the upper half (the section is symmetric at zero incidence): chord 0.6 from x = 0.25
+      build(P) { const sk = FS.ssWedge(), th = P.th * D2R, x1 = 0.25, c = 0.6, xm = x1 + c / 2, ym = c / 2 * Math.tan(th), x2 = x1 + c; sk.entities.length = 0;
+        const L = (a, b, f) => { const e = sk.add(new FS.Line(a, b)); e.bc.flow = f; return e; };
+        L([0, 0], [x1, 0], "slip"); L([x1, 0], [xm, ym], "slip"); L([xm, ym], [x2, 0], "slip"); L([x2, 0], [1.3, 0], "slip"); L([1.3, 0], [1.3, 0.6], "outlet"); L([1.3, 0.6], [0, 0.6], "inlet"); L([0, 0.6], [0, 0], "inlet");
+        sk.mesh.zones.push({ type: "box", a: [0.2, 0], b: [0.95, 0.12], h: 0.014 }); sk.physics.comp.M = P.M; sk.physics.h = 0.03; return { sk, h: 0.03 }; },
+      fields: ["p", "mach"], lu: "m", view: [0.1, 0, 1.3, 0.55],
+      probes: (P) => ({ "front face": [0.25 + 0.15, 0.15 * Math.tan(P.th * D2R) + 0.03], "rear face": [0.55 + 0.15, 0.15 * Math.tan(P.th * D2R) + 0.03], "ahead": [0.1, 0.4] }),
+      hand: (P) => { const o = FS.obliqueShock ? FS.obliqueShock(P.M, P.th * D2R) : null; return o && isFinite(o.M2) ? { probe: "front face", field: "mach", value: o.M2, unit: "", tex: "M_2 \\text{ from the } \\theta\\text{–}\\beta\\text{–}M \\text{ relation}" } : null; },
+      model: (P) => `2D Euler equations (finite volumes), Mach ${P.M} air over a diamond section of half-angle ${P.th}°, upper half.` },
+    // ---- studies made for the problem bank (probviz.js)
+    rod: { name: "Rod in tension", cat: "struct", about: "A round rod pulled along its length: the same stress F/A everywhere away from the ends.",
+      params: [{ k: "F", label: "Pull F", min: 0.1, max: 50, step: 0.1, def: 5, unit: "kN" }, { k: "d", label: "Diameter d", min: 2, max: 40, step: 0.5, def: 10, unit: "mm" }, { k: "mat", label: "Material", choice: SOLIDS.slice(1), def: "steel" }],
+      // axisymmetric about the x axis (y = radius): the rod lies along x, held at the left, pulled at the right
+      build(P) { const sk = newSk(solid(P.mat)), R = P.d / 2000, Lr = 10 * P.d / 1000, [, r, , l] = FS.rectangle(sk, 0, 0, Lr, R);
+        l.bc.sbc = "fixed"; r.bc.sbc = "traction"; r.bc.sval = [P.F * 1000 / (Math.PI * R * R), 0]; sk.physics.struct = { on: true, model: "axisym" }; return { sk, h: R / 3 }; },
+      fields: ["sxx", "vm", "disp"], lu: "mm",
+      probes: (P) => ({ "middle of the rod": [5 * P.d, P.d / 4], "pulled end": [10 * P.d, 0] }),
+      hand: (P) => ({ probe: "middle of the rod", field: "sxx", value: P.F * 1000 / (Math.PI * P.d * P.d / 4), unit: "MPa", tex: "\\sigma = \\frac{F}{A} = \\frac{4F}{\\pi d^2}" }),
+      model: (P) => `Axisymmetric, ${solidName(P.mat).toLowerCase()} rod ${P.d} mm across and ${10 * P.d} mm long, held at one end, pulled with ${P.F} kN at the other.` },
+    tack: { name: "Thumbtack", cat: "struct", about: "A thumb pushes a drawing pin: the same force spread over the wide head is gentle, squeezed into the thin pin it is a high stress.",
+      params: [{ k: "F", label: "Thumb force F", min: 5, max: 60, step: 1, def: 20, unit: "N" }, { k: "d", label: "Pin diameter d", min: 0.6, max: 2, step: 0.05, def: 1, unit: "mm" }],
+      // axisymmetric about the x axis (y = radius): the pin from its point (x = 0, held by the board) to the 10 mm head; the thumb presses on the head
+      build(P) { const sk = newSk(solid("steel")), r = P.d / 2000, R = 0.005, Lp = 0.008, th = 0.001, Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        Lx([0, 0], [0, r], "fixed"); Lx([0, r], [Lp, r]); Lx([Lp, r], [Lp, R]); Lx([Lp, R], [Lp + th, R]); Lx([Lp + th, R], [Lp + th, 0], "pressure", [P.F / (Math.PI * R * R), 0]); Lx([Lp + th, 0], [0, 0]);
+        sk.mesh.zones.push({ type: "box", a: [0, 0], b: [Lp + th, R], h: Math.min(r / 3, 0.0003) }); sk.physics.struct = { on: true, model: "axisym" }; return { sk, h: 0.0006 }; },
+      fields: ["sxx", "vm", "disp"], lu: "mm",
+      probes: (P) => ({ "pin": [4, P.d / 4], "head": [8.5, 3.5] }),
+      hand: (P) => ({ probe: "pin", field: "sxx", value: -P.F / (Math.PI * (P.d / 2000) ** 2) / MPa, unit: "MPa", tex: "\\sigma = \\frac{F}{\\pi d^2 / 4}" }),
+      model: (P) => `Axisymmetric steel drawing pin, ${P.d} mm pin and 10 mm head, ${P.F} N on the head, the point held.` },
+    column: { name: "Reinforced concrete column", cat: "struct", about: "A concrete column with steel bars cast in: squeezed together, the stiffer steel carries far more stress than the concrete around it.",
+      params: [{ k: "F", label: "Load F", min: 200, max: 4000, step: 50, def: 2000, unit: "kN" }, { k: "As", label: "Steel area A_s", min: 1500, max: 8000, step: 100, def: 3927, unit: "mm²" }],
+      // plane stress slice through a 300 mm square column (half of it: symmetry roller on the centre line), the bars as one strip of
+      // the same share of the area; the load spread over the top, the bottom on rollers with one point held
+      build(P) { const sk = newSk(mat("concrete")), b = 0.15, Hc = 0.15, ws = P.As / 90000 * b, x0 = 0.05, x1 = x0 + ws, Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        const Fh = P.F * 1000 / 2, be = b - ws + 8 * ws;   // a stiff loading plate: each material takes load in proportion to its stiffness (n = 8)
+        Lx([0, 0], [0.002, 0], "fixed"); Lx([0.002, 0], [x0, 0], "roller"); Lx([x0, 0], [x1, 0], "roller"); Lx([x1, 0], [b, 0], "roller"); Lx([b, 0], [b, Hc]); Lx([b, Hc], [x1, Hc], "force", [0, -Fh * (b - x1) / be]); Lx([x1, Hc], [x0, Hc], "force", [0, -Fh * 8 * ws / be]); Lx([x0, Hc], [0, Hc], "force", [0, -Fh * x0 / be]); Lx([0, Hc], [0, 0], "roller");
+        Lx([x0, 0], [x0, Hc]); Lx([x1, 0], [x1, Hc]); const conc = Object.assign(mat("concrete"), { E: 25e9, nu: 0.2 }), steel = solid("steel");
+        sk.regions.push({ seed: [x0 / 2, Hc / 2], mat: conc, q: 0 }, { seed: [(x0 + x1) / 2, Hc / 2], mat: steel, q: 0 }, { seed: [(x1 + b) / 2, Hc / 2], mat: conc, q: 0 });
+        sk.mesh.zones.push({ type: "box", a: [x0 - ws, 0], b: [x1 + ws, Hc], h: Math.max(ws / 2.5, 0.0014) }); sk.physics.struct = { on: true, model: "stress", thickness: 0.3 }; return { sk, h: 0.014 }; },
+      fields: ["syy", "vm", "disp"], lu: "mm",
+      probes: (P) => ({ "steel bar": [50 + P.As / 90000 * 75, 75], "concrete": [110, 75] }),
+      hand: (P) => { const n = 8, At = 90000 - P.As + n * P.As; return { probe: "steel bar", field: "syy", value: -n * P.F * 1000 / At, unit: "MPa", tex: "\\sigma_s = n\\,\\frac{F}{A_c + n A_s}" }; },
+      model: (P) => `Plane stress, a 150 mm tall slice of half of a 300 mm square concrete column (E = 25 GPa) with ${P.As} mm² of steel bars (E = 200 GPa), ${P.F} kN on top.` },
+    block: { name: "Soft block under a weight", cat: "struct", about: "A soft block (jelly) squashed by a weight on top: it shortens by F/k.",
+      params: [{ k: "F", label: "Weight F", min: 0.5, max: 15, step: 0.1, def: 4.905, unit: "N" }, { k: "k", label: "Stiffness k", min: 50, max: 1000, step: 5, def: 200, unit: "N/m" }],
+      // a 5 cm cube of jelly (Poisson 0.45) on a slippery plate, its left side against a slippery wall; E chosen so k = E A / L
+      build(P) { const a = 0.05, m = Object.assign(mat("pmma"), { id: "jelly", name: "Jelly", E: P.k * a / (a * a), nu: 0.45, rho: 1050 }), sk = newSk(m), [b, , t, l] = FS.rectangle(sk, 0, 0, a, a);
+        b.bc.sbc = "roller"; l.bc.sbc = "roller"; t.bc.sbc = "force"; t.bc.sval = [0, -P.F]; sk.physics.struct = { on: true, model: "stress", thickness: a }; return { sk, h: a / 10 }; },
+      fields: ["uy", "syy", "vm"], lu: "cm",
+      probes: () => ({ "top": [2.5, 5], "middle": [2.5, 2.5] }),
+      hand: (P) => ({ probe: "top", field: "uy", value: -P.F / P.k * 1000, unit: "mm", tex: "x = \\frac{F}{k}" }),
+      model: (P) => `Plane stress, a 5 cm jelly cube (stiffness ${P.k} N/m, Poisson's ratio 0.45) with ${P.F} N on top, on a slippery plate.` },
+    ssbeam: { name: "Beam on two supports", cat: "struct", about: "A bridge beam resting on a pin and a roller, with a load part-way along: the supports share the load.",
+      params: [{ k: "W", label: "Load W", min: 1, max: 100, step: 1, def: 30, unit: "kN" }, { k: "L", label: "Span L", min: 4, max: 20, step: 0.5, def: 12, unit: "m" }, { k: "a", label: "Load position a", min: 0.5, max: 19.5, step: 0.1, def: 4, unit: "m" }],
+      // a steel beam 0.6 m deep and 0.3 m wide; very short pads at each end (near-points, free to rotate): pinned at the left (held), roller at the right (rests)
+      build(P) { const sk = newSk(solid("steel")), h = 0.6, s = 0.01, sl = 0.1, L = P.L, a = Math.max(sl, Math.min(L - sl, P.a)), Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        Lx([0, 0], [s, 0], "fixed"); Lx([s, 0], [L - s, 0]); Lx([L - s, 0], [L, 0], "roller"); Lx([L, 0], [L, h]); Lx([L, h], [a + sl / 2, h]); Lx([a + sl / 2, h], [a - sl / 2, h], "force", [0, -P.W * 1000]); Lx([a - sl / 2, h], [0, h]); Lx([0, h], [0, 0]);
+        sk.physics.struct = { on: true, model: "stress", thickness: 0.3 }; return { sk, h: h / 5 }; },
+      fields: ["sxx", "vm", "disp"], lu: "m",
+      probes: (P) => ({ "left support": [0.005, 0.005], "right support": [P.L - 0.005, 0.005], "under the load, bottom": [Math.max(0.3, Math.min(P.L - 0.3, P.a)), 0.01], "under the load, top": [Math.max(0.6, Math.min(P.L - 0.6, P.a + 0.45)), 0.59] }),
+      hand: (P) => ({ probe: "under the load, bottom", field: "sxx", value: 6 * P.W * 1000 * P.a * (P.L - P.a) / P.L / (0.3 * 0.36) / MPa, unit: "MPa", tex: "\\sigma = \\frac{6 M}{b h^2},\\ M = \\frac{W a (L-a)}{L}" }),
+      model: (P) => `Plane stress, steel beam ${P.L} m long, 0.6 m deep and 0.3 m wide, pinned at the left and on a roller at the right, ${P.W} kN at ${P.a} m from the left.` },
+    arch: { name: "Parabolic arch", cat: "struct", about: "A parabolic arch carrying a load spread evenly along its span: it works almost purely in compression.",
+      params: [{ k: "w", label: "Load w", min: 1, max: 50, step: 0.5, def: 10, unit: "kN/m" }, { k: "L", label: "Span L", min: 8, max: 40, step: 1, def: 20, unit: "m" }, { k: "f", label: "Rise f", min: 2, max: 12, step: 0.5, def: 5, unit: "m" }],
+      // a steel rib 0.4 m deep and 0.5 m wide, feet held; the load is spread on the top in strips (w per metre of span)
+      build(P) { const sk = newSk(solid("steel")), d = 0.4, n = 32, L = P.L, y = (x) => 4 * P.f * x * (L - x) / (L * L), Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        for (let i = 0; i < n; i++) { const x0 = L * i / n, x1 = L * (i + 1) / n; Lx([x0, y(x0) - d / 2], [x1, y(x1) - d / 2]); }
+        Lx([L, -d / 2], [L, d / 2], "fixed");
+        for (let i = n; i > 0; i--) { const x0 = L * i / n, x1 = L * (i - 1) / n; Lx([x0, y(x0) + d / 2], [x1, y(x1) + d / 2], "force", [0, -P.w * 1000 * L / n]); }
+        Lx([0, d / 2], [0, -d / 2], "fixed"); sk.physics.struct = { on: true, model: "stress", thickness: 0.5 }; return { sk, h: d / 3 }; },
+      fields: ["sxx", "vm", "disp"], lu: "m",
+      probes: (P) => ({ "crown": [P.L / 2, P.f], "quarter span": [P.L / 4, 0.75 * P.f] }),
+      hand: (P) => ({ probe: "crown", field: "sxx", value: -(P.w * P.L * P.L / (8 * P.f)) * 1000 / (0.4 * 0.5) / MPa, unit: "MPa", tex: "\\sigma = -\\frac{H}{A},\\ H = \\frac{w L^2}{8 f}" }),
+      model: (P) => `Plane stress, steel parabolic arch: span ${P.L} m, rise ${P.f} m, rib 0.4 m deep and 0.5 m wide, feet held, ${P.w} kN/m spread along the span.` },
+    // ---- more studies for the problem bank: each a different real object
+    spanner: { name: "Spanner on a wheel nut", cat: "struct", about: "A spanner turning a stuck nut: the handle bends, most of all next to the jaw.",
+      params: [{ k: "F", label: "Hand force F", min: 50, max: 600, step: 10, def: 300, unit: "N" }, { k: "L", label: "Reach L", min: 0.15, max: 0.5, step: 0.01, def: 0.35, unit: "m" }],
+      // plane stress, 6 mm thick steel: a ring round the nut (held) and a 24 mm deep handle; the hand pushes down on the end
+      build(P) { const sk = newSk(solid("steel")), Ro = 0.024, ri = 0.012, c = 0.012, xj = Math.sqrt(Ro * Ro - c * c), a = Math.asin(c / Ro), L = P.L, Lx = (p, q) => sk.add(new FS.Line(p, q));
+        Lx([xj, c], [L - 0.03, c]); Lx([L - 0.03, c], [L, c]).bc.sbc = "force"; sk.entities[sk.entities.length - 1].bc.sval = [0, -P.F]; Lx([L, c], [L, -c]); Lx([L, -c], [xj, -c]);
+        sk.add(new FS.Arc([0, 0], Ro, -a, -(2 * Math.PI - 2 * a))); const hole = sk.add(new FS.Circle([0, 0], ri)); hole.bc.sbc = "fixed";
+        sk.physics.struct = { on: true, model: "stress", thickness: 0.006 }; return { sk, h: 0.004 }; },
+      fields: ["sxx", "vm", "disp"], lu: "mm",
+      probes: (P) => ({ "handle root, top": [40, 11.6], "nut": [0, 18], "hand": [P.L * 1000 - 15, 0] }),
+      hand: (P) => ({ probe: "handle root, top", field: "sxx", value: 6 * P.F * (P.L - 0.04) / (0.006 * 0.024 ** 2) / MPa, unit: "MPa", tex: "\\sigma = \\frac{6 F (L - x)}{b h^2}" }),
+      model: (P) => `Plane stress, 6 mm steel spanner, reach ${P.L} m, ${P.F} N pushed down at the end; the nut holds the ring.` },
+    shelf: { name: "Bookshelf", cat: "struct", about: "A wooden shelf resting on two brackets with books spread along it: it sags most in the middle.",
+      params: [{ k: "w", label: "Book load w", min: 50, max: 1000, step: 10, def: 400, unit: "N/m" }, { k: "L", label: "Span L", min: 0.4, max: 1.5, step: 0.05, def: 1, unit: "m" }, { k: "h", label: "Thickness h", min: 12, max: 40, step: 1, def: 18, unit: "mm" }],
+      // plane stress pine board (E = 10 GPa), 0.25 m deep. Half is modelled: it rests on a short pad at its end and the
+      // middle is a symmetry plane (held from moving along the shelf). The pad is tiny: any real width would grip a thin board
+      build(P) { const m = Object.assign(mat("plywood"), { id: "pine", name: "Pine", E: 10e9, nu: 0.3, rho: 500 }), sk = newSk(m), h = P.h / 1000, L = P.L / 2, s = h / 200, Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        Lx([0, 0], [s, 0], "roller"); Lx([s, 0], [L, 0]); Lx([L, 0], [L, h], "roller"); Lx([L, h], [0, h], "pressure", [P.w / 0.25, 0]); Lx([0, h], [0, 0]);
+        sk.physics.struct = { on: true, model: "stress", thickness: 0.25 }; return { sk, h: h / 5 }; },
+      fields: ["uy", "sxx", "vm"], lu: "mm", sy: (P) => Math.max(1, Math.round(0.1 * P.L / (P.h / 1000))),
+      probes: (P) => ({ "middle": [P.L * 500 - 0.5, 0.5], "bracket": [1, 0.5] }),
+      hand: (P) => ({ probe: "middle", field: "uy", value: -5 * P.w * P.L ** 4 / (384 * 10e9 * 0.25 * (P.h / 1000) ** 3 / 12) * 1000, unit: "mm", tex: "\\delta = \\frac{5 w L^4}{384 E I}" }),
+      model: (P) => `Plane stress, pine shelf ${P.L} m × ${P.h} mm, 0.25 m deep, on two brackets, ${P.w} N/m of books. The left half is shown (the right half is its mirror image).` },
+    dam: { name: "Concrete gravity dam", cat: "struct", about: "A triangular concrete dam holding back a lake: its weight presses on the rock while the water pushes it sideways.",
+      params: [{ k: "H", label: "Height H (water to the top)", min: 10, max: 60, step: 1, def: 30, unit: "m" }, { k: "b", label: "Base width b", min: 0.6, max: 1.2, step: 0.05, def: 0.8, unit: "× H" }],
+      // plane strain, own weight on: the concrete dam sits on a block of rock (held at its bottom, rollers at its sides);
+      // water pressure, stepped with depth, on the dam's upstream face
+      build(P) { const sk = newSk(mat("concrete")), H = P.H, B = P.b * H, D = H, n = 12, Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        Lx([-H, -D], [B + H, -D], "fixed"); Lx([B + H, -D], [B + H, 0], "roller"); Lx([B + H, 0], [B, 0]); Lx([B, 0], [0, H]); for (let i = n; i > 0; i--) { const y1 = H * i / n, y0 = H * (i - 1) / n; Lx([0, y1], [0, y0], "pressure", [1000 * 9.81 * (H - (y0 + y1) / 2), 0]); }
+        Lx([0, 0], [-H, 0]); Lx([-H, 0], [-H, -D], "roller"); Lx([0, 0], [B, 0]);
+        const rock = Object.assign(mat("concrete"), { id: "rock", name: "Rock", E: 30e9, nu: 0.25, rho: 2600 }); sk.regions.push({ seed: [B / 2, -D / 2], mat: rock, q: 0 }, { seed: [B / 3, H / 4], mat: mat("concrete"), q: 0 });
+        sk.mesh.zones.push({ type: "box", a: [-H * 0.1, -H * 0.15], b: [B * 1.1, H], h: H / 18 }); sk.physics.struct = { on: true, model: "strain", gravity: true }; return { sk, h: H / 6 }; },
+      fields: ["syy", "vm", "disp"], lu: "m", view: null,
+      probes: (P) => ({ "base, middle": [P.b * P.H / 2, P.H * 0.02], "heel (upstream)": [P.H * 0.04, P.H * 0.02], "toe (downstream)": [P.b * P.H * 0.95, P.H * 0.01] }),
+      hand: (P) => ({ probe: "base, middle", field: "syy", value: -2400 * 9.81 * P.H / 2 / MPa, unit: "MPa", tex: "\\bar\\sigma = \\frac{W}{b} = \\frac{\\rho_c g H}{2}" }),
+      model: (P) => `Plane strain, triangular concrete dam ${P.H} m high, base ${+(P.b * P.H).toFixed(1)} m, on a block of rock; own weight, and water to the top on the upstream face.` },
+    tower: { name: "Brick chimney", cat: "struct", about: "A tall brick chimney carrying only its own weight: the bricks at the bottom are squeezed hardest.",
+      params: [{ k: "H", label: "Height H", min: 20, max: 300, step: 5, def: 100, unit: "m" }],
+      build(P) { const m = Object.assign(mat("brick"), { rho: 1900 }), sk = newSk(m), H = P.H, w = 6, [b] = FS.rectangle(sk, -w / 2, 0, w / 2, H); b.bc.sbc = "fixed";
+        sk.physics.struct = { on: true, model: "strain", gravity: true }; return { sk, h: Math.max(0.5, H / 40) }; },
+      fields: ["syy", "vm"], lu: "m",
+      probes: (P) => ({ "base": [0, P.H * 0.03], "half way up": [0, P.H / 2] }),
+      hand: (P) => ({ probe: "base", field: "syy", value: -1900 * 9.81 * P.H * 0.97 / MPa, unit: "MPa", tex: "\\sigma = \\rho g H" }),
+      model: (P) => `Plane strain, a 6 m wide brick chimney ${P.H} m tall (brick 1900 kg/m³) under its own weight, resting on a level base.` },
+    mount: { name: "Rubber engine mount", cat: "struct", about: "A rubber pad bonded between two steel plates: the engine's sideways push shears the rubber.",
+      params: [{ k: "F", label: "Sideways force F", min: 50, max: 2000, step: 10, def: 600, unit: "N" }, { k: "h", label: "Rubber height h", min: 10, max: 40, step: 1, def: 20, unit: "mm" }, { k: "G", label: "Shear modulus G", min: 0.3, max: 3, step: 0.05, def: 1, unit: "MPa" }],
+      // plane stress rubber pad 150 mm long and 50 mm deep (ν 0.45); bonded to the base (held) and to a stiff top plate that
+      // is pushed sideways (the plate is modelled as a thin steel layer)
+      build(P) { const r = Object.assign(mat("rubber"), { id: "rub", name: "Rubber", E: 2 * P.G * 1e6 * 1.45, nu: 0.45, rho: 1100 }), sk = newSk(r), a = 0.15, h = P.h / 1000, tp = 0.006, Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        Lx([0, 0], [a, 0], "fixed"); Lx([a, 0], [a, h]); Lx([a, h], [a, h + tp]); Lx([a, h + tp], [0, h + tp]); Lx([0, h + tp], [0, h], "force", [P.F, 0]); Lx([0, h], [0, 0]); Lx([0, h], [a, h]);
+        sk.regions.push({ seed: [a / 2, h + tp / 2], mat: mat("steel"), q: 0 }, { seed: [a / 2, h / 2], mat: r, q: 0 }); sk.physics.struct = { on: true, model: "stress", thickness: 0.05 }; return { sk, h: Math.min(h / 5, 0.003) }; },
+      fields: ["disp", { key: "sxy", label: "Shear stress τ" }, "vm"], lu: "mm",
+      probes: (P) => ({ "top plate": [75, P.h + 3], "rubber, middle": [75, P.h / 2] }),
+      hand: (P) => ({ probe: "top plate", field: "disp", value: P.F * P.h / 1000 / (P.G * 1e6 * 0.15 * 0.05) * 1000, unit: "mm", tex: "x = \\frac{F h}{G A}" }),
+      model: (P) => `Plane stress, rubber pad 150 × 50 mm, ${P.h} mm high (G = ${P.G} MPa), bonded to a held base and a steel top plate pushed sideways with ${P.F} N.` },
+    footing: { name: "Strip footing on soil", cat: "struct", about: "A wall's long strip footing presses on the ground: the pressure spreads out and fades with depth.",
+      params: [{ k: "q", label: "Footing pressure q", min: 50, max: 500, step: 10, def: 200, unit: "kPa" }, { k: "B", label: "Footing width B", min: 0.5, max: 4, step: 0.1, def: 2, unit: "m" }, { k: "z", label: "Depth z", min: 0.5, max: 6, step: 0.1, def: 2, unit: "m" }],
+      // plane strain soil (E 30 MPa, ν 0.3), half modelled (symmetry), 12 m deep and 12 m wide: bottom held, sides on rollers
+      build(P) { const m = Object.assign(mat("concrete"), { id: "soil", name: "Soil", E: 30e6, nu: 0.3, rho: 1800 }), sk = newSk(m), D = 12, b = P.B / 2, Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        Lx([0, -D], [D, -D], "fixed"); Lx([D, -D], [D, 0], "roller"); Lx([D, 0], [b, 0]); Lx([b, 0], [0, 0], "pressure", [P.q * 1000, 0]); Lx([0, 0], [0, -D], "roller");
+        sk.mesh.zones.push({ type: "box", a: [0, -Math.max(3, P.z * 1.5)], b: [Math.max(2, 2 * b), 0], h: Math.max(0.08, b / 6) }); sk.physics.struct = { on: true, model: "strain" }; return { sk, h: 0.8 }; },
+      fields: ["syy", "vm", "disp"], lu: "m",
+      probes: (P) => ({ "below the centre, depth z": [0.02, -P.z], "edge of the footing": [P.B / 2, -0.05] }),
+      hand: (P) => { const al = 2 * Math.atan(P.B / (2 * P.z)); return { probe: "below the centre, depth z", field: "syy", value: -P.q / Math.PI * (al + Math.sin(al)) / 1000, unit: "MPa", tex: "\\sigma_z = \\frac{q}{\\pi}(\\alpha + \\sin\\alpha)" }; },
+      model: (P) => `Plane strain, soil (E 30 MPa, ν 0.3) under a ${P.B} m strip footing pressing ${P.q} kPa; half shown (symmetry).` },
+    hook: { name: "Crane hook", cat: "struct", about: "A crane hook is a curved beam: the load pulls and bends its bowl, and the inside of the curve carries the highest stress.",
+      params: [{ k: "F", label: "Load F", min: 2, max: 60, step: 1, def: 20, unit: "kN" }],
+      // plane stress, 30 mm thick steel: a half ring (inner radius 40 mm, outer 80 mm) with a straight shank held at its top; the sling presses on the bottom of the bowl
+      build(P) { const sk = newSk(solid("steel")), ri = 0.04, ro = 0.08, Ls = 0.14, ph = 20 * Math.PI / 180, t = 0.03, Lx = (p, q, bc) => { const e = sk.add(new FS.Line(p, q)); if (bc) e.bc.sbc = bc; return e; };
+        sk.add(new FS.Arc([0, 0], ro, Math.PI, Math.PI)); Lx([ro, 0], [ri, 0]);
+        sk.add(new FS.Arc([0, 0], ri, 0, -(Math.PI / 2 - ph))); const sl = sk.add(new FS.Arc([0, 0], ri, -(Math.PI / 2 - ph), -2 * ph)); sl.bc.sbc = "pressure"; sl.bc.sval = [P.F * 1000 / (2 * ri * t * Math.sin(ph)), 0];
+        sk.add(new FS.Arc([0, 0], ri, -(Math.PI / 2 + ph), -(Math.PI / 2 - ph)));
+        Lx([-ri, 0], [-ri, Ls]); Lx([-ri, Ls], [-ro, Ls], "fixed"); Lx([-ro, Ls], [-ro, 0]);
+        sk.physics.struct = { on: true, model: "stress", thickness: t }; return { sk, h: 0.006 }; },
+      fields: ["syy", "vm", "disp"], lu: "mm",
+      probes: () => ({ "inside of the bend": [-40.3, -5], "outside of the bend": [-79.5, -1], "shank": [-60, 100] }),
+      hand: (P) => { const ri = 0.04, ro = 0.08, h = 0.04, A = h * 0.03, R = 0.06, rn = h / Math.log(ro / ri), e = R - rn, F = P.F * 1000; return { probe: "inside of the bend", field: "syy", value: (F / A + F * R * (rn - ri) / (A * e * ri)) / MPa, unit: "MPa", tex: "\\sigma_i = \\frac{F}{A} + \\frac{M (r_n - r_i)}{A\\,e\\,r_i}" }; },
+      model: (P) => `Plane stress, 30 mm thick steel hook (bowl radii 40 and 80 mm) held at the top of its shank, ${P.F} kN in the sling.` },
+    lug: { name: "Lifting lug", cat: "struct", about: "A steel plate with a hole, welded to a load and lifted by a pin through the hole: the strips beside the hole carry the load.",
+      params: [{ k: "F", label: "Lift F", min: 5, max: 200, step: 5, def: 50, unit: "kN" }, { k: "d", label: "Hole diameter d", min: 10, max: 40, step: 1, def: 25, unit: "mm" }],
+      // plane stress, 20 mm thick, 80 mm wide plate; the pin pulls up on the top half of the hole; the bottom (weld) is held
+      build(P) { const sk = newSk(solid("steel")), w = 0.04, Hh = 0.16, yc = 0.12, a = P.d / 2000, [b] = FS.rectangle(sk, -w, 0, w, Hh); b.bc.sbc = "fixed";
+        const top = sk.add(new FS.Arc([0, yc], a, 0, Math.PI)); top.bc.sbc = "pressure"; top.bc.sval = [P.F * 1000 / (2 * a * 0.02), 0]; sk.add(new FS.Arc([0, yc], a, Math.PI, Math.PI));
+        sk.physics.struct = { on: true, model: "stress", thickness: 0.02 }; return { sk, h: 0.005 }; },
+      fields: ["syy", "vm", "disp"], lu: "mm",
+      probes: (P) => ({ "beside the hole": [(P.d / 2 + 40) / 2, 120], "edge of the hole": [P.d / 2 + 0.3, 120] }),
+      hand: (P) => ({ probe: "beside the hole", field: "syy", value: P.F * 1000 / ((0.08 - P.d / 1000) * 0.02) / MPa, unit: "MPa", tex: "\\sigma = \\frac{F}{(w - d)\\,t}" }),
+      model: (P) => `Plane stress, steel lug 80 mm wide and 20 mm thick with a ${P.d} mm hole, lifted with ${P.F} kN through a pin, welded at the bottom.` },
+    scarf: { name: "Glued scarf joint", cat: "struct", about: "Two bars glued along a long sloping cut and pulled: the glue carries mostly shear, much less than the bar's stress.",
+      params: [{ k: "F", label: "Pull F", min: 1, max: 40, step: 0.5, def: 10, unit: "kN" }, { k: "th", label: "Scarf angle θ", min: 5, max: 60, step: 1, def: 15, unit: "°" }],
+      // plane stress bar 20 mm × 40 mm (thickness 20 mm), 240 mm long, two parts meeting along a line at θ to the bar's length
+      build(P) { const sk = newSk(solid("al6061")), Lb = 0.24, h = 0.04, th = P.th * Math.PI / 180, dx = h / Math.tan(th) / 2, xm = Lb / 2, Lx = (p, q, bc, v) => { const e = sk.add(new FS.Line(p, q)); if (bc) { e.bc.sbc = bc; if (v) e.bc.sval = v; } return e; };
+        const xa = xm - Math.min(dx, 0.11), xb = xm + Math.min(dx, 0.11); Lx([0, 0], [xa, 0]); Lx([xa, 0], [Lb, 0]); Lx([Lb, 0], [Lb, h], "traction", [P.F * 1000 / (h * 0.02), 0]); Lx([Lb, h], [xb, h]); Lx([xb, h], [0, h]); Lx([0, h], [0, 0.002], "roller"); Lx([0, 0.002], [0, 0], "fixed"); Lx([xa, 0], [xb, h]);
+        sk.physics.struct = { on: true, model: "stress", thickness: 0.02 }; return { sk, h: 0.004 }; },
+      fields: ["sxx", "vm"], lu: "mm",
+      probes: () => ({ "glue line": [120, 20], "bar": [40, 20] }),
+      hand: (P) => ({ probe: "glue line", field: "sxx", value: P.F * 1000 / (0.04 * 0.02) / MPa, unit: "MPa", tex: "\\sigma = \\frac{F}{A}" }),
+      model: (P) => `Plane stress, aluminium bar 20 × 40 mm pulled with ${P.F} kN, glued across a ${P.th}° scarf.` },
   };
   /* ------------------------------------------------------------------ a teacher's own drawn model ("custom")
      P.m = { phys: "struct"|"heat"|"flow", unit: "mm"|"cm"|"m", thick (mm, structures), nid,
@@ -430,6 +604,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const fk = L.field && snap.f[L.field] ? L.field : fieldOf(spec, snap), p = ptOf(spec, snap, L, fk), u = sc.unit, [lo, hi] = FS.simRange(snap, fk);
     let v = p ? sc.show(FS.simValue(snap, fk, p[0], p[1])) : NaN; if (Math.abs(v) < 1e-4 * Math.max(Math.abs(sc.show(lo)), Math.abs(sc.show(hi)))) v = 0;   // numerical noise on a zero
     const val = `${fmtV(v)}${u ? " " + u : ""}`;
+    if (typeof L.fx === "function") return L.fx(v);
     return L.text ? (L.text.includes("{v}") ? L.text.replace("{v}", val) : L.text) : `${FS.simLabelName(L)}: ${val}`;
   };
 
@@ -631,6 +806,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     const clipB = st.bar ? ly - 4 : H - 2;
     // annotations, then the labels (their boxes are kept clear of the annotations and of the moving overlay)
+    if (typeof spec.over === "function") { g.save(); try { spec.over(g, M, snap); } catch (e) { /* only a picture */ } g.restore(); }   // (a live view's own marks, e.g. a glue line)
     const notes = noteLayout(spec, snap, g, W, H, M, fs, top, clipB); c.notes = notes;
     const nBoxes = notes.filter((q) => q.box).map((q) => q.box), nSegs = [].concat(...notes.map((q) => q.segs));
     // (placement is kept until the picture, the labels or the values change)
@@ -727,7 +903,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      animation's own labels. Each set of values is solved once (newest request first) and kept for a while; while a
      new result is on its way the last one stays on screen with "solving…". */
   const femDone = new Map(), femQ = []; let femBusy = false;
-  const femKey = (A, P) => A.fem.tpl + JSON.stringify(A.fem.P(P));
+  const femKey = (A, P) => A.fem.tpl + "|" + A.fem.field + "|" + JSON.stringify(A.fem.style || {}) + JSON.stringify(A.fem.P(P));   // (one result per picture: the same study can be shown as different fields)
   const femSpec = (A, P, snap) => ({ type: "sim", snap, field: A.fem.field, labels: A.fem.labels(P), style: Object.assign({ title: false }, A.fem.style || {}) });
   async function femRun() {
     if (femBusy) return; femBusy = true;
@@ -748,8 +924,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       FS.femAnimReady(A, Pc).then(() => { if (femWait.get(g.canvas) !== key) return; femWait.delete(g.canvas); g.save(); g.setTransform(m); try { FS.femAnimDraw(A, g, W, H, t, Pc); } catch (e) { /* only a picture */ } g.restore(); }); }
     if (d && d.spec) A._last = d.spec;
     const sp = d && d.spec ? d.spec : A._last;
-    if (sp) { let labs = A.fem.labels(P); if (P && P._quiz) labs = labs.map((L) => L.text ? Object.assign({}, L, { text: L.text.replace("{v}", "?") }) : L);   // (a quick check: values hidden until answered)
+    if (sp) { let labs = A.fem.labels(P); if (P && P._quiz) labs = labs.map((L) => L.text && !L.keep ? Object.assign({}, L, { text: L.text.replace("{v}", "?") }) : L);   // (a quick check: values hidden until answered)
       const lk = JSON.stringify(labs); if (sp._lk !== lk) { sp.labels = labs; sp._lk = lk; }
+      sp.over = A.fem.over ? (g2, M, snap) => A.fem.over(g2, M, P, snap) : null;
       FS.simDraw(sp, g, W, H, t, null);
       if (!d) { g.font = "600 11px system-ui"; g.textAlign = "right"; g.textBaseline = "middle"; g.fillStyle = "#ffd27f"; g.fillText("solving…", W - 8, 12); } return; }
     g.fillStyle = "#04060c"; g.fillRect(0, 0, W, H); g.textAlign = "center"; g.textBaseline = "middle"; g.font = `600 ${Math.max(10, Math.min(14, W / 26))}px system-ui`;
