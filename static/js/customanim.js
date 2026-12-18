@@ -190,8 +190,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.customStarter = () => ({ type: "custom", title: "My animation", dur: 4, loop: true,
     vars: [{ k: "k", label: "Spring stiffness k", unit: "N/m", min: 5, max: 100, step: 1, def: 20 }], params: {}, sliders: [{ k: "k" }], note: "",
     objs: [{ id: "o1", kind: "phys", ph: "spring", x: 3, y: 1.2, s: 2.2, col: "#7fe7ff", v: { k: "$k" } },
-      { id: "o2", kind: "circle", r: 0.45, col: "#ffb340", label: "ball", keys: [{ t: 0, x: 7, y: 7.5 }, { t: 4, x: 14.5, y: 7.5, rot: 360 }] },
-      { id: "o3", kind: "text", text: "Drag things on the stage; add keyframes on the timeline", size: 0.36, col: "#e9eef6", keys: [{ t: 0, x: 10.5, y: 1 }] }] });
+      { id: "o2", kind: "circle", r: 0.45, col: "#ffb340", label: "ball", keys: [{ t: 0, x: 7, y: 7.5 }, { t: 4, x: 14.5, y: 7.5, rot: 360 }] }] });
   FS.customVal = val;
 
   // hook into the lesson player: animOf / animParamsOf know the custom type
