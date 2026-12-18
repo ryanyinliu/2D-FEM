@@ -34,15 +34,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const chips = (attr, list, on) => `<div class="fun-row l">${list.map(([k, l]) => `<button class="fun-chip ${on === k ? "on" : ""}" ${attr}="${esc(k)}">${l}</button>`).join("")}</div>`;
       const section = (title, help, html) => `<section class="fe-sec"><h4>${title}${help ? ` <span class="fe-help">${help}</span>` : ""}</h4>${html}</section>`;
       const sAdd = `<label class="fe-sub">Drawn objects (move between keyframes)</label><div class="fun-row l">${Object.entries(SHAPES).map(([k, [ic, l]]) => `<button class="fun-chip" data-add="${k}">${ic} ${l}</button>`).join("")}</div>
-        <label class="fe-sub">Physics objects (move by real physics)</label><div class="fun-row l">${Object.entries(FS.CUSTOM_PHYS).map(([k, p]) => `<button class="fun-chip" data-addp="${k}">${esc(p.name)}</button>`).join("")}</div>`;
+        <label class="fe-sub">Physics objects (move by real physics)</label>${(FS.CUSTOM_SETS || [["classic", ""]]).map(([set, sn]) => `${sn ? `<div class="ae-set">${esc(sn)}</div>` : ""}<div class="fun-row l">${Object.entries(FS.CUSTOM_PHYS).filter(([, p]) => (p.set || "classic") === set).map(([k, p]) => `<button class="fun-chip" data-addp="${k}">${esc(p.name)}</button>`).join("")}</div>`).join("")}`;
       let sSel = `<p class="fl-dim">Tap an object on the stage to change it.</p>`;
       if (o) {
         const cols = `<div class="ae-cols">${FS.CUSTOM_COLS.map((c) => `<button class="ae-col ${o.col === c ? "on" : ""}" data-col="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join("")}</div>`;
         if (o.kind === "phys") {
           const PHo = FS.CUSTOM_PHYS[o.ph];
-          sSel = `<p class="ae-what"><b>${esc(PHo.name)}</b></p>${PHo.v.map(([k, l, u, d, mn, mx]) => { const cur = o.v && o.v[k], bound = typeof cur === "string" && cur[0] === "$";
-            return `<div class="ae-q"><label>${esc(l)}${u ? ` <em>${esc(u)}</em>` : ""}</label><select data-pb="${k}"><option value="" ${bound ? "" : "selected"}>A fixed number</option>${varOpts(cur)}<option value="+">＋ A new value students can change</option></select>${bound ? "" : `<input data-pv="${k}" inputmode="decimal" value="${cur != null ? esc(cur) : d}" aria-label="${esc(l)}">`}</div>`; }).join("")}
-            <div class="ae-q"><label>Drawing scale <em>stage units per metre (0 = fit)</em></label><input data-f="s" inputmode="decimal" value="${o.s ?? PHo.s}"></div>${cols}`;
+          const qRow = ([k, l, u, d]) => { const cur = o.v && o.v[k], bound = typeof cur === "string" && cur[0] === "$";
+            return `<div class="ae-q"><label>${esc(l)}${u ? ` <em>${esc(u)}</em>` : ""}</label><select data-pb="${k}"><option value="" ${bound ? "" : "selected"}>A fixed number</option>${varOpts(cur)}<option value="+">＋ A new value students can change</option></select>${bound ? "" : `<input data-pv="${k}" inputmode="decimal" value="${cur != null ? esc(cur) : d}" aria-label="${esc(l)}">`}</div>`; };
+          const stv = PHo.v.filter((q) => q[7] === "st"), corner = (attr, on) => chips(attr, [["tl", "↖ Top left"], ["tr", "↗ Top right"], ["bl", "↙ Bottom left"], ["br", "↘ Bottom right"]], on);
+          const outs = FS.customOutputs ? FS.customOutputs(S).filter((q) => q.id.startsWith(o.id + ":")) : [];
+          sSel = `<p class="ae-what"><b>${esc(PHo.name)}</b></p><label class="fe-sub">Quantities</label>${PHo.v.filter((q) => q[7] !== "st").map(qRow).join("")}
+            ${stv.length ? `<label class="fe-sub">Start conditions <span class="fe-help">how it starts moving</span></label>${stv.map(qRow).join("")}` : ""}
+            <label class="fe-sub">Show</label><div class="fun-row l"><button class="fun-chip ${o.arr ? "on" : ""}" id="aeArr">${o.arr ? "✓ " : ""}Force and speed arrows</button>${PHo.en ? `<button class="fun-chip ${o.eb ? "on" : ""}" id="aeEb">${o.eb ? "✓ " : ""}Energy bars</button>` : ""}<button class="fun-chip ${o.lab !== false ? "on" : ""}" id="aeLabs">${o.lab !== false ? "✓ " : ""}Labels</button></div>
+            ${o.eb && PHo.en ? `<label class="fe-sub">Energy bars go in the</label>${corner("data-ebc", o.eb)}` : ""}
+            ${PHo.ser ? `<div class="ae-q"><label>Live graph <em>plotted against time as it moves</em></label><select id="aeGr"><option value="">No graph</option>${PHo.ser.map(([k, l, un]) => `<option value="${esc(k)}" ${o.gr && o.gr.q === k ? "selected" : ""}>${esc(l)}${un ? ` (${esc(un)})` : ""}</option>`).join("")}</select></div>${o.gr && o.gr.q ? `<label class="fe-sub">Graph goes in the</label>${corner("data-grc", o.gr.c || "tr")}` : ""}` : ""}
+            <label class="fe-sub">Look and size</label>${chips("data-fz", [["0.85", "Small text"], ["1", "Medium text"], ["1.25", "Large text"]], String(o.fz || 1))}
+            <div class="ae-q"><label>Drawing scale <em>stage units per metre (0 = fit)</em></label><input data-f="s" inputmode="decimal" value="${o.s ?? PHo.s}"></div>${cols}
+            ${outs.length ? `<label class="fe-sub">It works out <span class="fe-help">use any as a problem's answer</span></label><table class="ae-outs">${outs.map((q) => `<tr><td>${esc(q.label.split(": ").slice(1).join(": "))}</td><td>${isFinite(q.value) ? esc(String(+q.value.toPrecision(4))) : "–"} ${esc(q.unit)}</td></tr>`).join("")}</table>` : ""}`;
         } else {
           const ks = (o.keys || []).slice().sort((a, c) => a.t - c.t), at = ks.find((k) => Math.abs(k.t - tNow) < 0.051);
           sSel = `<p class="ae-what"><b>${SHAPES[o.kind][1]}</b> · ${ks.length} keyframe${ks.length === 1 ? "" : "s"}</p>
@@ -77,8 +86,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       $("aeT").oninput = (e) => { playing = false; tNow = +e.target.value; $("aeTv").textContent = tNow.toFixed(2) + " s"; $("aePlay").textContent = "▶ Play"; };
       $("aeT").onchange = () => later();
       on("[data-add]", "onclick", (x) => { const k = x.dataset.add, id = nid(); S.objs.push(Object.assign({ id, kind: k, col: FS.CUSTOM_COLS[S.objs.length % FS.CUSTOM_COLS.length], keys: [{ t: +tNow.toFixed(2), x: 8, y: 4.5 }] }, JSON.parse(JSON.stringify(SHAPE0[k])))); sel = id; keepScroll(paint); });
-      on("[data-addp]", "onclick", (x) => { const k = x.dataset.addp, id = nid(), at = { spring: [3, 1], pendulum: [8, 1.2], projectile: [1, 8], atwood: [8, 1.5], beam: [1.5, 3.5], flow: [8, 4.5], wave: [1, 4.5] }[k];
-        S.objs.push({ id, kind: "phys", ph: k, x: at[0], y: at[1], s: FS.CUSTOM_PHYS[k].s, col: FS.CUSTOM_COLS[S.objs.length % FS.CUSTOM_COLS.length], v: {} }); sel = id; keepScroll(paint); });
+      on("[data-addp]", "onclick", (x) => { const k = x.dataset.addp, id = nid(), at = FS.CUSTOM_PHYS[k].pos || [8, 4.5];
+        S.objs.push({ id, kind: "phys", ph: k, x: at[0], y: at[1], s: FS.CUSTOM_PHYS[k].s, col: FS.CUSTOM_COLS[S.objs.length % FS.CUSTOM_COLS.length], v: {}, arr: true }); sel = id; keepScroll(paint); });
       const o = selObj();
       if (o) {
         on("[data-col]", "onclick", (x) => { o.col = x.dataset.col; keepScroll(paint); });
@@ -90,6 +99,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         on("[data-kf]", "onchange", (x) => { const k = atKey(), v = num(x.value, null); if (k && v != null) k[x.dataset.kf] = x.dataset.kf === "a" ? Math.max(0, Math.min(1, v)) : v; later(); });
         if ($("aeKey")) $("aeKey").onclick = () => { setKey(o, tNow, FS.customPose(o, tNow)); playing = false; keepScroll(paint); };
         if ($("aeKeyX")) $("aeKeyX").onclick = () => { const k = atKey(); if (k) o.keys.splice(o.keys.indexOf(k), 1); keepScroll(paint); };
+        if ($("aeArr")) $("aeArr").onclick = () => { o.arr = !o.arr; keepScroll(paint); };
+        if ($("aeEb")) $("aeEb").onclick = () => { if (o.eb) delete o.eb; else o.eb = o.gr && o.gr.c === "tl" ? "tr" : "tl"; keepScroll(paint); };
+        if ($("aeLabs")) $("aeLabs").onclick = () => { if (o.lab === false) delete o.lab; else o.lab = false; keepScroll(paint); };
+        on("[data-ebc]", "onclick", (x) => { o.eb = x.dataset.ebc; keepScroll(paint); });
+        if ($("aeGr")) $("aeGr").onchange = (e) => { if (e.target.value) o.gr = { q: e.target.value, c: (o.gr && o.gr.c) || (o.eb === "tr" ? "tl" : "tr") }; else delete o.gr; later(); };
+        on("[data-grc]", "onclick", (x) => { o.gr = Object.assign({}, o.gr, { c: x.dataset.grc }); keepScroll(paint); });
+        on("[data-fz]", "onclick", (x) => { if (x.dataset.fz === "1") delete o.fz; else o.fz = +x.dataset.fz; keepScroll(paint); });
         on("[data-pv]", "onchange", (x) => { const v = num(x.value, null); if (v != null) { o.v = o.v || {}; o.v[x.dataset.pv] = v; } later(); });
         on("[data-pb]", "onchange", (x) => { const k = x.dataset.pb, q = FS.CUSTOM_PHYS[o.ph].v.find((r) => r[0] === k); o.v = o.v || {};
           if (x.value === "+") { const kk = newKey(k), cur = FS.customVal(o, k, FS.customDefaults(S)); S.vars.push({ k: kk, label: q[1], unit: q[2], min: q[4], max: q[5], step: q[6], def: cur }); S.sliders.push({ k: kk }); o.v[k] = "$" + kk; }

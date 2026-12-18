@@ -80,20 +80,33 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const slidersHTML = (list, P, ids) => list.map((x, j) => `<div class="fl-slider"><label>${esc(x.label)}</label><input type="range" ${ids ? `id="flSl${j || ""}"` : ""} data-k="${esc(x.k)}" min="${x.min}" max="${x.max}" step="${x.step}" value="${P ? P[x.k] : x.def}"><output ${ids ? `id="flSv${j || ""}"` : ""}></output></div>`).join("");
     const bindSliders = (host, list, P, ro) => host.querySelectorAll(".fl-slider input[type=range]").forEach((el, j) => { const x = list[j]; if (!x) return; el.value = P[x.k]; const out = el.parentNode.querySelector("output"); out.textContent = fmtSl(x, P[x.k]); el.oninput = () => { P[x.k] = +el.value; out.textContent = fmtSl(x, P[x.k]); ro(); }; });
     const animHTML = (an, id, cls) => { const A = FS.animOf(an); if (!A) return "";
-      return `<div class="fl-anim ${cls || ""}" id="${id}"><div class="fl-stage"><canvas></canvas></div>${slidersHTML(slidersOf(an, A))}<div class="fl-readout"></div></div>`; };
+      return `<div class="fl-anim ${cls || ""}" id="${id}"><div class="fl-stage"><canvas></canvas></div>${playHTML(an)}${slidersHTML(slidersOf(an, A))}<div class="fl-readout"></div></div>`; };
+    // playback for teachers' own animations: pause, step, slow motion, replay, scrub
+    const playHTML = (an) => an && an.type === "custom" ? `<div class="fl-play"><button class="fun-chip" data-pb="play" aria-label="Pause">❚❚</button><button class="fun-chip" data-pb="step" aria-label="Step forward one frame">⏭</button><button class="fun-chip" data-pb="speed" aria-label="Playback speed">1×</button><button class="fun-chip" data-pb="replay" aria-label="Replay from the start">⟲</button><input type="range" data-pb="t" min="0" max="${Math.max(0.5, +an.dur || 4)}" step="0.01" value="0" aria-label="Time"><output>0.00 s</output></div>` : "";
+    function clockFor(host, an) {
+      const ck = { t: 0, last: null, on: true, sp: 1 }, dur = Math.max(0.5, +an.dur || 4), pbx = (k) => host.querySelector(`.fl-play [data-pb="${k}"]`);
+      const showT = () => { const r = pbx("t"); if (!r) return; const tt = an.loop === false ? Math.min(ck.t, dur) : ck.t % dur; r.value = tt; r.nextElementSibling.textContent = tt.toFixed(2) + " s"; const b = pbx("play"); b.textContent = ck.on ? "❚❚" : "▶"; b.setAttribute("aria-label", ck.on ? "Pause" : "Play"); };
+      if (pbx("play")) { pbx("play").onclick = () => { ck.on = !ck.on; showT(); }; pbx("step").onclick = () => { ck.on = false; ck.t += 1 / 30; showT(); };
+        pbx("speed").onclick = () => { ck.sp = ck.sp === 1 ? 0.5 : ck.sp === 0.5 ? 0.25 : 1; pbx("speed").textContent = (ck.sp === 1 ? "1" : ck.sp === 0.5 ? "½" : "¼") + "×"; };
+        pbx("replay").onclick = () => { ck.t = 0; ck.on = true; showT(); }; pbx("t").oninput = (e) => { ck.on = false; ck.t = +e.target.value; showT(); }; }
+      ck.tick = (now) => { if (ck.on && ck.last != null) { ck.t += Math.min(0.1, (now - ck.last) / 1000) * ck.sp; if (pbx("t") && now - (ck.s || 0) > 120) { ck.s = now; showT(); } } ck.last = now; return ck.t; };
+      return ck;
+    }
     function runAnim(host, an, o) {
-      const A = FS.animOf(an); if (!A || !host) return; const P = FS.animParamsOf(an), cv = host.querySelector("canvas"), g = cv.getContext("2d"), t0 = performance.now();
+      const A = FS.animOf(an); if (!A || !host) return; const P = FS.animParamsOf(an), cv = host.querySelector("canvas"), g = cv.getContext("2d");
+      const ck = clockFor(host, an);
       if (o && o.quiz) P._quiz = true;
       const ro = () => { host.querySelector(".fl-readout").innerHTML = X(A.readout(P), true); };
       bindSliders(host, slidersOf(an, A), P, ro);
       ro();
       const frame = (now) => { if (!document.body.contains(cv)) return; const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(10, r.width), Hh = Math.max(10, r.height);
         if (r.width > 0) { if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
-          g.setTransform(dpr, 0, 0, dpr, 0, 0); try { A.draw(g, W, Hh, (now - t0) / 1000, P); } catch (e) { /* keep the page usable */ } }
+          g.setTransform(dpr, 0, 0, dpr, 0, 0); try { A.draw(g, W, Hh, ck.t, P); } catch (e) { /* keep the page usable */ } }
+        ck.tick(now);
         if ((A.sim || A.fem) && now - (frame.t || 0) > 400) { frame.t = now; const t = A.readout(P); if (t !== frame.last) { frame.last = t; ro(); } }
         requestAnimationFrame(frame); };
       requestAnimationFrame(frame);
-      return { P, ro };
+      return { P, ro, clock: ck };
     }
     // a still figure that redraws at its own size (phone, tablet, rotation)
     function drawFig(cv, A, P) {
@@ -104,6 +117,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     // picker for a problem's pictures: built-in animations of the topic, a simulation, or none
     const animChoice = (an, cat) => `<option value="none" ${!an || an.type === "none" ? "selected" : ""}>None</option><option value="sim" ${an && an.type === "sim" ? "selected" : ""}>${an && an.type === "sim" ? esc(animName(an)) + " (edit…)" : "Simulation result…"}</option><option value="custom" ${an && an.type === "custom" ? "selected" : ""}>${an && an.type === "custom" ? esc(animName(an)) + " (edit…)" : "My own animation…"}</option>` +
       Object.entries(CATN).map(([c, n]) => `<optgroup label="${esc(n)}">${Object.entries(FS.LESSON_ANIMS).filter(([, a]) => a.cat === c).map(([k, a]) => `<option value="${k}" ${an && an.type === k ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("");
+
+    // an answer taken from a teacher's own animation ("anim|o1:T": that animation's object o1, its period T), so it follows its numbers
+    const autoOpts = (list) => list.filter(([, an]) => an && an.type === "custom" && FS.customOutputs).flatMap(([key, an, lab]) => FS.customOutputs(an).filter((q) => isFinite(q.value)).map((q) => [key + "|" + q.id, `${lab}${q.label} = ${+q.value.toPrecision(4)} ${q.unit}`, q.unit]));
+    const autoHTML = (opts, cur, attr) => opts.length ? `<div class="fe-field"><label>Answer from my animation <span class="fe-help">it follows the animation's numbers</span></label><select ${attr}><option value="">No: I type the answer</option>${opts.map(([k, l]) => `<option value="${esc(k)}" ${cur === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>` : "";
+    const ansOf = (owner, h) => { if (h && h.auto && FS.customAnswer) { const i = h.auto.indexOf("|"), x = FS.customAnswer(owner[h.auto.slice(0, i)], h.auto.slice(i + 1)); if (isFinite(x)) return x; } return h ? h.answer : NaN; };
+    const syncAuto = (owner, h) => { if (h && h.auto) { const x = ansOf(owner, h); if (isFinite(x)) h.answer = x; else delete h.auto; } };
+    const pickAuto = (owner, h, val, opts) => { if (!val) { delete h.auto; return; } h.auto = val; const o = opts.find((q) => q[0] === val); h.answer = ansOf(owner, h); if (o && !h.unit) h.unit = o[2]; };
+    L.ansOf = ansOf;
 
     /* ======================================================= hub sections (rendered into the fun hub) */
     L.hubLessons = (g) => {
@@ -188,7 +209,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const hintList = [].concat((p.formulas || []).map((f) => `Use ${f.name ? `the <b>${esc(f.name)}</b>` : "this formula"}: ${X(f.tex)}`), (p.steps || []).slice(0, -1).map((s) => M(s)));
       q("flHint").onclick = () => { if (hints >= hintList.length) { ctx.note("No more hints: open the full solution"); return; } q("flHints").insertAdjacentHTML("beforeend", `<div class="fl-hint"><span class="fl-hl">Hint ${hints + 1}</span>${hintList[hints]}</div>`); hints++; };
       q("flShow").onclick = () => { const s = q("flSol"); s.classList.toggle("hidden"); q("flShow").textContent = s.classList.contains("hidden") ? "Show full solution" : "Hide solution"; if (!s.classList.contains("hidden")) s.scrollIntoView({ behavior: "smooth", block: "start" }); };
-      const check = () => { const v = FS.parseAnswer(q("flAns").value), j = FS.judgeAnswer(v, p.answer, p.tol || 0.02); q("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); q("flFb").innerHTML = M(j.msg) + (j.ok ? ` ${X(p.result || "")}` : "");
+      const check = () => { const v = FS.parseAnswer(q("flAns").value), j = FS.judgeAnswer(v, ansOf(p, p), p.tol || 0.02); q("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); q("flFb").innerHTML = M(j.msg) + (j.ok ? ` ${X(p.result || "")}` : "");
         if (j.ok) { if (p.id) markSolved(p.id); if (live && live.h) { live.h.P._quiz = false; live.h.ro(); } if (opts.onSolved) opts.onSolved(); } };
       q("flCheck").onclick = check; q("flAns").onkeydown = (e) => { if (e.key === "Enter") check(); };
       let live = null;
@@ -297,7 +318,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const sls = slidersOf(s.anim, A);
         b.innerHTML = `<div class="fl-lesson ${A ? "" : "noanim"}">${A ? `<div class="fl-stage"><canvas id="flCv"></canvas></div>` : ""}
           <div class="fl-card2"><div class="fl-stepT">${esc(s.title || "")}</div><div class="fl-text">${M(s.text || "")}</div>
-          ${slidersHTML(sls, P, true)}
+          ${A ? playHTML(s.anim) : ""}${slidersHTML(sls, P, true)}
           ${A ? `<div class="fl-readout" id="flRo"></div>` : ""}
           ${s.formula && s.formula.tex ? `<div class="fl-formula">${X(s.formula.tex, true)}${(s.formula.vars || []).length ? `<div class="fl-where">where</div><table class="fl-vars">${s.formula.vars.map((v) => `<tr><td>${X(v[0])}</td><td>${M(v[1])}</td><td>${v[2] ? X(v[2]) : "<span class='fl-dim'>dimensionless</span>"}</td></tr>`).join("")}</table>` : ""}</div>` : ""}
           ${s.table && s.table.length ? `<table class="fl-given">${s.table.map((r) => `<tr><td>${M(r[0])}</td><td class="fl-sym">${r[1] ? X(r[1]) : ""}</td><td class="fl-val">${X(r[2] || "")}${r[3] ? X("\\ " + r[3]) : ""}</td></tr>`).join("")}</table>` : ""}
@@ -309,15 +330,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const ro = () => { $("flRo").innerHTML = P._quiz ? `<span class="fl-dim">The working appears here once you have checked your answer.</span>` : X(A.readout(P), true); };
           L.quizDone = () => { P._quiz = false; ro(); };
           ro(); bindSliders(b, sls, P, ro);
-          const t0 = performance.now();
-          const frame = (now) => { const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(10, r.width), Hh = Math.max(10, r.height);
+          const ck = clockFor(b, s.anim);
+          const frame = (now) => { ck.tick(now); const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), W = Math.max(10, r.width), Hh = Math.max(10, r.height);
             if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
-            g.setTransform(dpr, 0, 0, dpr, 0, 0); try { A.draw(g, W, Hh, (now - t0) / 1000, P); } catch (e) { /* keep the lesson usable */ }
+            g.setTransform(dpr, 0, 0, dpr, 0, 0); try { A.draw(g, W, Hh, ck.t, P); } catch (e) { /* keep the lesson usable */ }
             if ((A.sim || A.fem) && now - (frame.t || 0) > 400) { frame.t = now; const t = A.readout(P); if (t !== frame.last) { frame.last = t; ro(); } }   // a live re-solve lands later
             if (root.contains(cv)) L.raf = requestAnimationFrame(frame); };
           L.raf = requestAnimationFrame(frame);
         }
-        if (s.check && s.check.q) { const chk = () => { const j = FS.judgeAnswer(FS.parseAnswer($("flAns").value), s.check.answer, s.check.tol || 0.02); $("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); $("flFb").innerHTML = M(j.msg); if (j.ok && L.quizDone) L.quizDone(); };
+        if (s.check && s.check.q) { const chk = () => { const j = FS.judgeAnswer(FS.parseAnswer($("flAns").value), ansOf(s, s.check), s.check.tol || 0.02); $("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); $("flFb").innerHTML = M(j.msg); if (j.ok && L.quizDone) L.quizDone(); };
           $("flCheck").onclick = chk; $("flAns").onkeydown = (e) => { if (e.key === "Enter") chk(); }; }
       }
       if ($("flPrev")) $("flPrev").onclick = () => playLesson(lesson, i - 1, fromEditor);
@@ -418,6 +439,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const b = page(`Step ${k + 1}`, { label: "All steps", fn: render }, `<button class="fun-pill" id="fePrev">Preview ▶</button>`);
         const fText = mathField("Explanation", s.text, { rows: 5, ph: "What should students notice? Inline math: $F = m a$" });
         const fTex = mathField("Formula (LaTeX)", s.formula && s.formula.tex, { tex: true, display: true, ph: "e.g. \\sigma_h = \\frac{p r}{t}" });
+        syncAuto(s, s.check); const cAuto = autoOpts([["anim", s.anim, ""]]);
         const fQ = mathField("Question", s.check && s.check.q, { rows: 2, ph: "e.g. Find $\\sigma_h$ in MPa when $p = 4$ MPa." });
         const isSim = s.anim.type === "sim", isCus = s.anim.type === "custom", A = isSim || isCus ? null : FS.LESSON_ANIMS[s.anim.type], AS = isSim || isCus ? FS.animOf(s.anim) : null;
         b.innerHTML = `<div class="fe">
@@ -428,13 +450,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
               <div class="fe-field"><label>Sliders for students <span class="fe-help">tick the values students may change, then set each range</span></label>${slPickHTML(s.anim, A, "s")}</div>` : ""}</section>
           <section class="fe-sec"><h4>Formula <span class="fe-help">optional</span></h4>${fTex.html}<label class="fe-sub">Variables: what each symbol means</label><div id="feVars"></div><button class="fun-chip fe-add" id="feVarAdd">+ Add a variable</button></section>
           <section class="fe-sec"><h4>Data table <span class="fe-help">optional: material properties, constants…</span></h4><div id="feTab"></div><button class="fun-chip fe-add" id="feTabAdd">+ Add a row</button></section>
-          <section class="fe-sec"><h4>Quick check <span class="fe-help">optional</span></h4>${fQ.html}<div class="fe-grid3">${txt("Answer", s.check && s.check.answer, "number", 'id="feCA" inputmode="decimal"')}${txt("Unit", s.check && s.check.unit, "e.g. MPa", 'id="feCU"')}${txt("Tolerance %", s.check ? +((s.check.tol || 0.02) * 100).toFixed(2) : 2, "", 'id="feCT" inputmode="decimal"')}</div></section></div>`;
+          <section class="fe-sec"><h4>Quick check <span class="fe-help">optional</span></h4>${fQ.html}${autoHTML(cAuto, s.check && s.check.auto, 'id="feCAuto"')}<div class="fe-grid3">${txt("Answer", s.check && s.check.answer, "number", 'id="feCA" inputmode="decimal"')}${txt("Unit", s.check && s.check.unit, "e.g. MPa", 'id="feCU"')}${txt("Tolerance %", s.check ? +((s.check.tol || 0.02) * 100).toFixed(2) : 2, "", 'id="feCT" inputmode="decimal"')}</div></section></div>`;
         $("feST").oninput = (e) => { s.title = e.target.value; dirty = true; };
         bindMath(b, fText, (v) => { s.text = v; dirty = true; });
         bindMath(b, fTex, (v) => { s.formula = s.formula || { tex: "", vars: [] }; s.formula.tex = v; dirty = true; });
         bindMath(b, fQ, (v) => { s.check = s.check || { q: "", answer: 0, unit: "", tol: 0.02 }; s.check.q = v; dirty = true; });
         const num = (id, f) => { $(id).oninput = (e) => { s.check = s.check || { q: "", answer: 0, unit: "", tol: 0.02 }; f(e.target.value); dirty = true; }; };
-        num("feCA", (v) => { s.check.answer = FS.parseAnswer(v); }); num("feCU", (v) => { s.check.unit = v; }); num("feCT", (v) => { s.check.tol = Math.max(0.001, (FS.parseAnswer(v) || 2) / 100); });
+        if ($("feCAuto")) $("feCAuto").onchange = (e) => { s.check = s.check || { q: "", answer: 0, unit: "", tol: 0.02 }; pickAuto(s, s.check, e.target.value, cAuto); dirty = true; $("feCA").value = s.check.answer; $("feCU").value = s.check.unit || ""; };
+        num("feCA", (v) => { s.check.answer = FS.parseAnswer(v); delete s.check.auto; if ($("feCAuto")) $("feCAuto").value = ""; }); num("feCU", (v) => { s.check.unit = v; }); num("feCT", (v) => { s.check.tol = Math.max(0.001, (FS.parseAnswer(v) || 2) / 100); });
         // animation picker with thumbnails
         b.querySelectorAll("[data-th]").forEach((c) => { const a = FS.LESSON_ANIMS[c.dataset.th], g = c.getContext("2d"); try { a.draw(g, 160, 100, 1.2, FS.animDefaults(c.dataset.th)); } catch (e) { /* thumbnail only */ } });
         b.querySelectorAll("[data-an]").forEach((x) => x.onclick = () => { const t = x.dataset.an; if (t === s.anim.type) return; s.anim = t === "none" ? { type: "none", params: {}, slider: null } : { type: t, params: FS.animDefaults(t), slider: FS.LESSON_ANIMS[t].params[0].k }; dirty = true; editStep(k); });
@@ -473,6 +496,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           $("feOwn").onclick = () => { const p = probById(s.solution.problem); s.solution = p ? Object.assign(clone(p), { fromBank: p.id }) : FS.newLesson().steps[1].solution; delete s.solution.id; dirty = true; editSolution(k); };
         } else {
           const P = s.solution; P.given = P.given || []; P.formulas = P.formulas || []; P.steps = P.steps || [];
+          syncAuto(P, P); const pAuto = autoOpts([["anim", P.anim, "Statement: "], ["solAnim", P.solAnim, "Solution: "]]);
           const fStory = mathField("The problem (story)", P.story, { rows: 4, ph: "A gas cylinder of radius $r = 0.15$ m holds…" });
           const fAsk = mathField("What students must find", P.ask, { rows: 2, ph: "the hoop stress $\\sigma_h$ in MPa" });
           const fRes = mathField("Final result (LaTeX)", P.result, { tex: true, display: true, ph: "\\sigma_h = 50\\ \\mathrm{MPa}" });
@@ -486,7 +510,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
               <div class="te-grid2">${animHTML(P.anim, "fePAv", "mini")}${animHTML(P.solAnim, "fePSv", "mini")}</div>
               <div class="te-grid2">${["anim", "solAnim"].map((key) => { const an = P[key], A = an && FS.LESSON_ANIMS[an.type]; return A ? `<div class="fe-field"><label>Sliders for students</label>${slPickHTML(an, A, key)}</div>` : "<div></div>"; }).join("")}</div></section>
             <section class="fe-sec"><h4>Given data <span class="fe-help">everything needed to solve it: geometry, loads, material properties, constants</span></h4><div id="feGiven"></div><button class="fun-chip fe-add" id="feGAdd">+ Add a row</button></section>
-            <section class="fe-sec"><h4>The question</h4>${fAsk.html}<div class="fe-grid3">${txt("Answer", P.answer, "number", 'id="feA" inputmode="decimal"')}${txt("Unit", P.unit, "e.g. MPa", 'id="feU"')}${txt("Tolerance %", +((P.tol || 0.02) * 100).toFixed(2), "", 'id="feT" inputmode="decimal"')}</div></section>
+            <section class="fe-sec"><h4>The question</h4>${fAsk.html}${autoHTML(pAuto, P.auto, 'id="feAuto"')}<div class="fe-grid3">${txt("Answer", P.answer, "number", 'id="feA" inputmode="decimal"')}${txt("Unit", P.unit, "e.g. MPa", 'id="feU"')}${txt("Tolerance %", +((P.tol || 0.02) * 100).toFixed(2), "", 'id="feT" inputmode="decimal"')}</div></section>
             <section class="fe-sec"><h4>Formulas used</h4><div id="feForms"></div><button class="fun-chip fe-add" id="feFAdd">+ Add a formula</button></section>
             <section class="fe-sec"><h4>Worked solution, step by step</h4><div id="feWork"></div><button class="fun-chip fe-add" id="feWAdd">+ Add a working step</button></section>
             <section class="fe-sec">${fRes.html}${fExp.html}</section></div>`;
@@ -500,7 +524,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           $("fePA").onchange = () => pick("anim", $("fePA")); $("fePS").onchange = () => pick("solAnim", $("fePS"));
           runAnim($("fePAv"), P.anim); runAnim($("fePSv"), P.solAnim);
           bindSlPick(b, (key) => P[key], () => { dirty = true; keep(); });
-          $("feA").oninput = (e) => { P.answer = FS.parseAnswer(e.target.value); dirty = true; }; $("feU").oninput = (e) => { P.unit = e.target.value; dirty = true; }; $("feT").oninput = (e) => { P.tol = Math.max(0.001, (FS.parseAnswer(e.target.value) || 2) / 100); dirty = true; };
+          $("feA").oninput = (e) => { P.answer = FS.parseAnswer(e.target.value); delete P.auto; if ($("feAuto")) $("feAuto").value = ""; dirty = true; };
+          if ($("feAuto")) $("feAuto").onchange = (e) => { pickAuto(P, P, e.target.value, pAuto); $("feA").value = P.answer; $("feU").value = P.unit || ""; dirty = true; }; $("feU").oninput = (e) => { P.unit = e.target.value; dirty = true; }; $("feT").oninput = (e) => { P.tol = Math.max(0.001, (FS.parseAnswer(e.target.value) || 2) / 100); dirty = true; };
           $("feBank").onclick = () => { if (!confirm("Replace your problem with one from the bank?")) return; const p = probs().find((x) => x.cat === lesson.cat); s.solution = { problem: (p || probs()[0]).id }; dirty = true; editSolution(k); };
           const keep = () => { const y = $("flBody").scrollTop; editSolution(k); $("flBody").scrollTop = y; };
           // given rows: group chips + 4 inputs
@@ -643,7 +668,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
                 <div class="te-main">${mf("Explanation", s.text, { rows: 3, ph: "What should students notice? Math between $ signs: $F = m a$" }, (v) => { s.text = v; })}
                   ${s.formula ? `${mf("Formula (LaTeX)", s.formula.tex, { tex: true, display: true, ph: "\\sigma = \\frac{F}{A}" }, (v) => { s.formula.tex = v; })}<label class="fe-sub">What each symbol means</label><div id="teV${k}"></div><div class="te-add"><button class="fun-chip" data-va="${k}">+ Symbol</button><button class="fun-chip" data-fx="${k}">Remove formula</button></div>` : ""}
                   ${s.table ? `<label class="fe-sub">Data table</label><div id="teT${k}"></div><div class="te-add"><button class="fun-chip" data-ta="${k}">+ Row</button><button class="fun-chip" data-tx="${k}">Remove table</button></div>` : ""}
-                  ${s.check ? `${mf("Quick check question", s.check.q, { rows: 2, ph: "Find $v_2$ when …" }, (v) => { s.check.q = v; })}<div class="fe-grid3">${txt("Answer", s.check.answer, "number", `data-ca="${k}" inputmode="decimal"`)}${txt("Unit", s.check.unit, "e.g. MPa", `data-cu="${k}"`)}<div class="fe-field"><label>&nbsp;</label><button class="fun-chip" data-cx="${k}">Remove check</button></div></div>` : ""}
+                  ${s.check ? `${mf("Quick check question", s.check.q, { rows: 2, ph: "Find $v_2$ when …" }, (v) => { s.check.q = v; })}${(syncAuto(s, s.check), autoHTML(autoOpts([["anim", s.anim, ""]]), s.check.auto, `data-cauto="${k}"`))}<div class="fe-grid3">${txt("Answer", s.check.answer, "number", `data-ca="${k}" inputmode="decimal"`)}${txt("Unit", s.check.unit, "e.g. MPa", `data-cu="${k}"`)}<div class="fe-field"><label>&nbsp;</label><button class="fun-chip" data-cx="${k}">Remove check</button></div></div>` : ""}
                   <div class="te-add">${s.formula ? "" : `<button class="fun-chip" data-fa="${k}">+ Formula</button>`}${s.table ? "" : `<button class="fun-chip" data-tb="${k}">+ Data table</button>`}${s.check ? "" : `<button class="fun-chip" data-ck="${k}">+ Quick check</button>`}</div></div></div></section>`; }).join("")}
           <button class="te-big" id="teAdd">＋ Add a step</button>
           <section class="fe-sec te-end"><h4>Finish with a worked problem</h4>
@@ -668,7 +693,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         set("[data-va]", (s) => { s.formula.vars.push(["", "", ""]); keep(); });
         set("[data-tb]", (s) => { s.table = [["", "", "", ""]]; keep(); }); set("[data-tx]", (s) => { delete s.table; keep(); }); set("[data-ta]", (s) => { s.table.push(["", "", "", ""]); keep(); });
         set("[data-ck]", (s) => { s.check = { q: "", answer: 0, unit: "", tol: 0.02 }; keep(); }); set("[data-cx]", (s) => { delete s.check; keep(); });
-        set("[data-ca]", (s, x) => { s.check.answer = FS.parseAnswer(x.value); }); set("[data-cu]", (s, x) => { s.check.unit = x.value; });
+        set("[data-ca]", (s, x) => { s.check.answer = FS.parseAnswer(x.value); delete s.check.auto; });
+        set("[data-cauto]", (s, x) => { pickAuto(s, s.check, x.value, autoOpts([["anim", s.anim, ""]])); keep(); }); set("[data-cu]", (s, x) => { s.check.unit = x.value; });
         set("[data-up]", (s, x, k) => { [steps[k - 1], steps[k]] = [steps[k], steps[k - 1]]; keep(); });
         set("[data-dn]", (s, x, k) => { [steps[k + 1], steps[k]] = [steps[k], steps[k + 1]]; keep(); });
         set("[data-cp]", (s, x, k) => { steps.splice(k + 1, 0, clone(s)); keep(); });

@@ -600,3 +600,8 @@ body.hl-on #scrim { background: transparent; }
 .tool span { font-size: 12px; }
 .btn.primary { background: #1769c4; border-color: #1769c4; }
 .fl-ttl { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+/* teacher physics objects: palette sets, what an object works out, playback controls */
+.ae-set { font: 700 12px system-ui; color: #7fe7ff; letter-spacing: .04em; text-transform: uppercase; margin: 10px 0 4px; }
+.ae-outs { width: 100%; border-collapse: collapse; font: 500 13px system-ui; color: rgba(255,255,255,.85); margin-bottom: 8px; } .ae-outs td { padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.08); } .ae-outs td:last-child { text-align: right; font-weight: 700; white-space: nowrap; }
+.fl-play { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; } .fl-play button { min-width: 44px; min-height: 44px; }
+.fl-play input[type=range] { flex: 1 1 140px; min-width: 120px; } .fl-play output { font: 600 13px system-ui; color: rgba(255,255,255,.75); min-width: 54px; text-align: right; }
