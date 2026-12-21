@@ -254,5 +254,38 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     if (r > 0) for (let i = 0; i < 4; i++) FS.fillet(sk, ls[i], ls[(i + 1) % 4], r);
     return ls;
   };
+  /* A traced outline as the spline tool would draw it: split at sharp corners (turn above opt.corner degrees,
+     default 60); each smooth run of 3 or more segments becomes one spline through the points, shorter runs stay
+     straight lines. A closed outline with no corner becomes one closed spline. Returns the entities in order. */
+  FS.smoothPath = function (sk, P, opt) {
+    opt = opt || {}; const closed = !!opt.closed, n = P.length, lim = (opt.corner != null ? opt.corner : 60) * Math.PI / 180, out = [];
+    const turn = (i) => { const a = P[(i - 1 + n) % n], b = P[i], c = P[(i + 1) % n], u = [b[0] - a[0], b[1] - a[1]], v = [c[0] - b[0], c[1] - b[1]];
+      return Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])); };
+    const corner = (i) => (!closed && (i === 0 || i === n - 1)) || turn(i) > lim;
+    // a run becomes one spline if it follows the points closely (within 5 % of a typical segment), else it is
+    // split at its sharpest turn and each part is tried again
+    const segd = (p, a, b) => { const d = [b[0] - a[0], b[1] - a[1]], L2 = d[0] * d[0] + d[1] * d[1] || 1e-300, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / L2)); return Math.hypot(p[0] - a[0] - t * d[0], p[1] - a[1] - t * d[1]); };
+    const bend = (R, i) => { const a = R[i - 1], b = R[i], c = R[i + 1], u = [b[0] - a[0], b[1] - a[1]], v = [c[0] - b[0], c[1] - b[1]]; return Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])); };
+    const fit = (R) => {
+      if (R.length < 3) { for (let j = 0; j + 1 < R.length; j++) out.push(sk.add(new FS.Line(R[j], R[j + 1]))); return; }
+      const sp = new FS.Spline(R), segs = []; for (let j = 0; j + 1 < R.length; j++) segs.push(Math.hypot(R[j + 1][0] - R[j][0], R[j + 1][1] - R[j][1]));
+      const tol = Math.min(0.05 * segs.slice().sort((x, y) => x - y)[segs.length >> 1], opt.tol || Infinity); let dev = 0;
+      for (let q = 0, N = 30 * (R.length - 1); q <= N && dev <= tol; q++) { const pt = sp.point(q / N); let d = Infinity; for (let j = 0; j + 1 < R.length; j++) d = Math.min(d, segd(pt, R[j], R[j + 1])); dev = Math.max(dev, d); }
+      if (dev <= tol) { out.push(sk.add(sp)); return; }
+      let k = 1; for (let j = 2; j < R.length - 1; j++) if (bend(R, j) > bend(R, k)) k = j; if (R.length === 3) { for (let j = 0; j < 2; j++) out.push(sk.add(new FS.Line(R[j], R[j + 1]))); return; }
+      fit(R.slice(0, k + 1)); fit(R.slice(k));
+    };
+    const cs = []; for (let i = 0; i < n; i++) if (corner(i)) cs.push(i);
+    if (closed && !cs.length) { let k = 0; for (let i = 1; i < n; i++) if (turn(i) > turn(k)) k = i; cs.push(k); }   // a smooth loop starts at its sharpest point
+    const start = cs[0], end = closed ? start + n : n - 1;
+    let i0 = start;
+    for (let i = start + 1; i <= end; i++) {
+      if (!corner(i % n) && i < end) continue;
+      const run = []; for (let j = i0; j <= i; j++) run.push(P[j % n]);
+      fit(run);
+      i0 = i;
+    }
+    return out;
+  };
 })(FS);
 if (typeof module !== "undefined") module.exports = FS;

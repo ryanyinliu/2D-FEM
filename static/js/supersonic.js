@@ -29,8 +29,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.ssBullet = function () {
     const sk = base(), R = 3.91, Ln = 17, Lc = 23, Lt = 28.5, Rb = 3.2, rho = (R * R + Ln * Ln) / (2 * R), P = [];
     for (let i = 0; i <= 16; i++) { const x = Ln * i / 16; P.push([x, Math.sqrt(Math.max(0, rho * rho - (Ln - x) * (Ln - x))) + R - rho]); }
-    P[0] = [0, 0]; P.push([Lc, R], [Lt, Rb], [Lt, 0]);
-    const body = path(sk, P.map((p) => [p[0] * mm, p[1] * mm])); for (const e of body) e.h = 0.3 * mm;
+    P[0] = [0, 0];
+    const tg = P.map(([x]) => { const m = (Ln - x) / Math.sqrt(rho * rho - (Ln - x) * (Ln - x)), L = Math.hypot(1, m); return [1 / L, m / L]; });   // exact ogive slope at every point (tangent to the cylinder at the end)                            // tangent ogive: meets the cylinder smoothly
+    const body = [sk.add(new FS.Spline(P.map((p) => [p[0] * mm, p[1] * mm]), { tans: tg }))].concat(path(sk, [[Ln, R], [Lc, R], [Lt, Rb], [Lt, 0]].map((p) => [p[0] * mm, p[1] * mm])));
+    for (const e of body) e.h = 0.3 * mm;
     axiBox(sk, -12 * mm, 70 * mm, 36 * mm, 0, Lt * mm);
     sk.mesh.zones.push({ type: "rect", a: [-2 * mm, 0], b: [45 * mm, 12 * mm], h: 0.6 * mm });
     return gas(sk, { M: 2.5, axisym: true }, { h: 2 * mm });
@@ -83,7 +85,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.ssBiconvex = function () {
     const sk = base(), c = 1, t = 0.05, Rr = (c * c / 4 + t * t / 4) / t, N = 24, up = [], lo = [];
     for (let i = 0; i <= N; i++) { const x = c * i / N, y = Math.sqrt(Rr * Rr - (x - c / 2) ** 2) - (Rr - t / 2); up.push([x, y]); lo.push([x, -y]); }
-    const foil = path(sk, up.concat(lo.reverse().slice(1))); for (const e of foil) e.h = 0.006;
+    const sl = (x) => -(x - c / 2) / Math.sqrt(Rr * Rr - (x - c / 2) ** 2), dir = (m, s) => { const L = Math.hypot(1, m); return [s / L, s * m / L]; };
+    const tu = new Array(N + 1).fill(null), tl = new Array(N + 1).fill(null);    // exact circular-arc end tangents
+    tu[0] = dir(sl(0), 1); tu[N] = dir(sl(c), 1); tl[0] = dir(-sl(c), -1); tl[N] = dir(-sl(0), -1);
+    const foil = [sk.add(new FS.Spline(up, { tans: tu })), sk.add(new FS.Spline(lo.slice().reverse(), { tans: tl }))]; for (const e of foil) e.h = 0.006;
     const [b, r, tp, l] = FS.rectangle(sk, -0.8, -1.2, 2.4, 1.2); set(l, "inlet"); set(tp, "inlet"); set(b, "inlet"); set(r, "outlet");
     sk.mesh.zones.push({ type: "rect", a: [-0.15, -0.25], b: [1.6, 0.25], h: 0.012 });
     return gas(sk, { M: 2.5, angle: 3, p: 19400, T: 216.65 }, { h: 0.08 });

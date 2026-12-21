@@ -375,7 +375,7 @@
       const rd = () => ({ code: (root.querySelector("#afC").value || "0012").replace(/\D/g, "").padStart(4, "0").slice(0, 4), Re: num(root.querySelector("#afR").value), alpha: num(root.querySelector("#afA").value) || 0 });
       root.querySelector("#afNew").onclick = async () => {
         const o = rd(); if (!(o.Re > 0)) return toast("Re must be positive", true);
-        closeSheet(); loadSketch(FS.airfoilCase(Object.assign({}, A, o))); await doSolve(true); airfoilSheet();
+        closeSheet(); loadSketch(exDims(FS.airfoilCase(Object.assign({}, A, o)))); await doSolve(true); airfoilSheet();
       };
       root.querySelector("#afSw").onclick = async () => {
         closeSheet(); if (!st.mesh && !(await doMesh(false))) return;
@@ -2789,15 +2789,18 @@
   function drawRelations() {
     const rs = st.sk.rel || []; if (!rs.length && !(st.relSel || []).length) { st.dimHits = []; return; }
     ctx.save(); ctx.font = "600 11px system-ui"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
-    const count = new Map();
+    const count = new Map(), tot = new Map();
+    for (const r of rs) { if (FS.isDimension(r) && FS.dimGeom(st.sk, r)) continue; const id = r.a != null ? r.a : r.pa ? r.pa.e : null; if (id != null) tot.set(id, (tot.get(id) || 0) + 1); }
     st.dimHits = FS.drawDimensions(ctx, V, st.sk, { text: dimText, active: st.dimActive, hover: st.dimHover, bad: st.diag ? st.diag.bad : null, avoid: st.placedBoxes });   // ANSI dimensions (Y14.5 style)
     for (const r of rs) {
       if (FS.isDimension(r) && FS.dimGeom(st.sk, r)) continue;
       const id = r.a != null ? r.a : r.pa ? r.pa.e : null, e = id != null ? st.sk.byId(id) : null; if (!e) continue;
       const k = count.get(id) || 0; count.set(id, k + 1);
+      if (k > 3) continue;                                   // at most three tags per edge, then "+N"
       const base = r.pa ? FS.pointOf(st.sk.byId(r.pa.e), r.pa.k) : e.point(0.5);
       const X = V.sx(base[0]) + 14 + 18 * k, Y = V.sy(base[1]) + 14;
-      const txt = FS.isDimension(r) ? dimText(r) : FS.REL_GLYPH[r.type];
+      const more = k === 3 ? (tot.get(id) || 0) - 3 : 0; if (k === 3 && more < 2) { if (more < 1) continue; }
+      const txt = k === 3 && more >= 2 ? "+" + more : FS.isDimension(r) ? dimText(r) : FS.REL_GLYPH[r.type];
       const w = Math.max(16, ctx.measureText(txt).width + 8);
       ctx.fillStyle = FS.isDimension(r) ? FS.DIM_BACK : "rgba(46,125,50,.9)"; ctx.fillRect(X - w / 2, Y - 8, w, 16);
       ctx.fillStyle = FS.isDimension(r) ? FS.dimStyle(r, { active: st.dimActive, hover: st.dimHover, bad: st.diag ? st.diag.bad : null }).c : "#fff"; ctx.fillText(txt, X, Y);
@@ -3272,6 +3275,8 @@
     });
   }
   /* Fully define: how many degrees of freedom are left, and fix everything in place if wanted */
+  // examples open fully dimensioned (driving dimensions measured from the geometry, so nothing moves)
+  function exDims(sk) { try { FS.autoDimension(sk.sk || sk); } catch (e) { /* the example still opens */ } return sk; }
   function fullyDefineSheet() {
     const r = FS.solveRelations(st.sk), used = new Set((st.sk.rel || []).flatMap((q) => FS.relationEntities(q)));
     const free = st.sk.entities.filter((e) => !used.has(e.id) && !e.construction);
@@ -3281,8 +3286,12 @@
       <div class="sub">${dof === 0 ? "The sketch is fully defined: every point is fixed by relations and dimensions." : dof != null ? `<b>${dof}</b> degree(s) of freedom left: the geometry can still move without breaking a relation.` : "The sketch is too large to count degrees of freedom."}
       ${free.length ? ` ${free.length} edge(s) carry no relation at all (highlighted).` : ""}</div>
       <div class="sub">To define it the SolidWorks way, add dimensions and relations (Define → Smart dimension / Add relations). Or fix everything where it is now:</div>
-      <div class="btnrow"><button class="btn" id="fClose">Close</button><button class="btn primary" id="fFix" ${dof === 0 ? "disabled" : ""}>Fix all edges in place</button></div>`, (root) => {
+      <div class="btnrow"><button class="btn" id="fClose">Close</button><button class="btn" id="fFix" ${dof === 0 ? "disabled" : ""}>Fix all edges in place</button><button class="btn primary" id="fDim" ${dof === 0 ? "disabled" : ""}>Add dimensions</button></div>`, (root) => {
       root.querySelector("#fClose").onclick = closeSheet;
+      root.querySelector("#fDim").onclick = () => {          // every size and position, measured as drawn; never over-defines
+        snapshot(); const r2 = FS.autoDimension(st.sk); if (!r2.added) { st.undo.pop(); return toast("Nothing left to dimension"); }
+        changed(); toast(`${r2.added} dimension(s) and relation(s) added${r2.dof === 0 ? ": fully defined" : ""}`); fullyDefineSheet();
+      };
       root.querySelector("#fFix").onclick = () => {
         snapshot(); st.sk.rel = st.sk.rel || [];
         for (const e of st.sk.entities) if (!e.construction && !st.sk.rel.some((q) => q.type === "fix" && q.a === e.id)) st.sk.rel.push({ type: "fix", a: e.id });
@@ -3351,11 +3360,11 @@
       <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
       <p class="sub"><b>Open-source notice.</b> Includes Delaunator (github.com/mapbox/delaunator), which bundles robust-predicates (Unlicense).<br><br>ISC License<br><br>Copyright (c) 2026, Mapbox<br><br>Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.<br><br>THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>`, (root) => {
-      root.querySelectorAll("[data-mot]").forEach((b) => b.onclick = () => { const X = FS.MOTORS[+b.dataset.mot]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
-      root.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { const X = FS.STRUCTURAL[+b.dataset.st]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
-      root.querySelectorAll("[data-ss]").forEach((b) => b.onclick = () => { const X = FS.SUPERSONIC[+b.dataset.ss]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
-      root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(X.make()); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
-      root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(FS.EXAMPLES[+b.dataset.ex].make()); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
+      root.querySelectorAll("[data-mot]").forEach((b) => b.onclick = () => { const X = FS.MOTORS[+b.dataset.mot]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
+      root.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { const X = FS.STRUCTURAL[+b.dataset.st]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
+      root.querySelectorAll("[data-ss]").forEach((b) => b.onclick = () => { const X = FS.SUPERSONIC[+b.dataset.ss]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
+      root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
+      root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(exDims(FS.EXAMPLES[+b.dataset.ex].make())); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
       root.querySelector("#bSave").onclick = () => { if (saveDoc(root.querySelector("#sname").value)) menuSheet(); };
       const bf = root.querySelector("#bFun"); if (bf) bf.onclick = () => { closeSheet(); window.__fun.showStart(); };
       root.querySelectorAll("[data-open]").forEach((b) => b.onclick = (ev) => {
@@ -4108,7 +4117,7 @@
   if (saved && boots >= 2) { LS.set("fsm.current.bak", saved); setAside = true; }
   else try { if (saved && saved.entities) sk0 = FS.Sketch.fromJSON(saved); } catch (e) { sk0 = null; LS.set("fsm.current.bak", saved); setAside = true; }
   const firstRun = !LS.get("fsm.seenHelp", false);
-  st.sk = sk0 || (firstRun ? FS.EXAMPLES[0].make() : FS.newSketch(LS.get("fsm.units", null))); setTimeout(lampSoon, 0);
+  st.sk = sk0 || (firstRun ? exDims(FS.EXAMPLES[0].make()) : FS.newSketch(LS.get("fsm.units", null))); setTimeout(lampSoon, 0);
   if (firstRun) st.tab = "solve";            // open on the showcase, one tap from a result
   else if (sk0 && ["sketch", "bc", "mesh", "solve", "results"].includes(SES.tab)) st.tab = SES.tab === "results" ? "solve" : SES.tab;   // results are not kept: re-solve
   if (!sk0) st.docName = null;

@@ -32,14 +32,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* implicit relations from the current geometry: shared endpoints, endpoints lying on another edge */
   function implicit(sk, tol) {
     const out = [], pts = [];
-    for (const e of sk.entities) for (const k of FS.pointKeys(e)) if (k !== "c") pts.push({ e: e.id, k, p: FS.pointOf(e, k) });
+    for (const e of sk.entities) for (const k of FS.pointKeys(e)) if (k !== "c" && !(e.kind === "spline" && k[0] === "k")) pts.push({ e: e.id, k, p: FS.pointOf(e, k) });   // spline knots: only its ends join other edges
     const seen = new Set();
     for (let i = 0; i < pts.length; i++) {
       if (seen.has(i)) continue;
       for (let j = i + 1; j < pts.length; j++) if (!seen.has(j) && Math.hypot(pts[i].p[0] - pts[j].p[0], pts[i].p[1] - pts[j].p[1]) <= tol) { out.push({ type: "coincident", pa: pts[i], pb: pts[j], implicit: true }); seen.add(j); }
     }
+    const box = new Map(sk.entities.map((e) => {
+      const P = e.kind === "line" ? [e.p0, e.p1] : e.kind === "spline" ? e.pts : e.c ? [[e.c[0] - e.r, e.c[1] - e.r], [e.c[0] + e.r, e.c[1] + e.r]] : null; if (!P) return [e.id, null];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+      const m = tol + (e.kind === "spline" ? 0.25 * Math.max(x1 - x0, y1 - y0) : 0);      // a spline can bulge a little past its points
+      return [e.id, [x0 - m, y0 - m, x1 + m, y1 + m]]; }));
     for (const q of pts) for (const e of sk.entities) {
       if (e.id === q.e) continue;
+      const b = box.get(e.id); if (b && (q.p[0] < b[0] || q.p[0] > b[2] || q.p[1] < b[1] || q.p[1] > b[3])) continue;     // cheap reject before projecting
       const pr = e.project(q.p); if (pr.t <= 1e-6 || pr.t >= 1 - 1e-6 && !!e.endpoints()) continue;
       if (Math.hypot(pr.pt[0] - q.p[0], pr.pt[1] - q.p[1]) <= tol && !pts.some((o) => o.e === e.id && Math.hypot(o.p[0] - q.p[0], o.p[1] - q.p[1]) <= tol)) out.push({ type: "onEntity", pa: q, b: e.id, implicit: true });
     }
@@ -89,6 +95,27 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   }
 
   /* solve all relations; opt.drag = {pt:{e,k}, to:[x,y]}; returns {ok, maxRes, dof}. On failure the geometry is restored. */
+  // rank of sparse rows (Map col -> value) by row echelon elimination with a relative round-off threshold
+  function sparseRank(rows) {
+    const piv = new Map(); let rk = 0;
+    for (const row of rows) {
+      let n0 = 0; for (const v of row.values()) n0 = Math.max(n0, Math.abs(v)); if (n0 < 1e-12) continue;
+      const w = new Map(row), noise = 1e-7 * n0;
+      for (;;) {
+        let mx = 0; for (const [j, v] of w) { if (Math.abs(v) <= noise) w.delete(j); else mx = Math.max(mx, Math.abs(v)); }
+        if (mx < 1e-5 * n0) break;
+        let c = Infinity; for (const [j, v] of w) if (Math.abs(v) > 1e-5 * mx && j < c) c = j; else if (Math.abs(v) <= 1e-5 * mx) w.delete(j);
+        const pr = piv.get(c); if (!pr) { const a = w.get(c), out = new Map(); for (const [j, v] of w) out.set(j, v / a); piv.set(c, out); rk++; break; }
+        const a = w.get(c); for (const [j, v] of pr) { const x = (w.get(j) || 0) - a * v; if (j === c) w.delete(j); else w.set(j, x); }
+      }
+    }
+    return rk;
+  }
+  function colScale(ents, idx, scale) {
+    let n = 0; for (const e of ents) n += npOf(e); const cs = new Float64Array(n).fill(1);
+    for (const e of ents) if (e.kind === "arc") for (const k of [3, 4]) cs[idx.get(e.id) + k] = Math.max(Math.abs(e.r), 1e-9 * scale);
+    return cs;
+  }
   FS.solveRelations = function (sk, opt) {
     opt = opt || {};
     const rel = (sk.rel || []).filter((r) => !r.off && !r.ref);   // (reference dimensions only measure)
@@ -147,8 +174,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     if (ok && n <= 600) {
       const J = [], base = F(x);
       for (let i = 0; i < base.nh; i++) J.push(new Float64Array(n));
-      for (let j = 0; j < n; j++) { const xp = x.slice(); xp[j] += hstep[j]; const rp = F(xp).r; for (let i = 0; i < base.nh; i++) J[i][j] = (rp[i] - base.r[i]) / hstep[j]; }
+      const cs = colScale(ents, idx, scale);          // arc angles measured as arc length, so small arcs rank right
+      for (let j = 0; j < n; j++) { const xp = x.slice(); xp[j] += hstep[j]; const rp = F(xp).r; for (let i = 0; i < base.nh; i++) J[i][j] = (rp[i] - base.r[i]) / hstep[j] / cs[j]; }
       dof = n - rank(J, 1e-6);
+    } else if (ok && n <= 4000 && opt.dof) {         // (only when asked: the lamp, not every drag)                     // large sketch: sparse elimination (each relation touches one or two edges)
+      const base = F(x), cs = colScale(ents, idx, scale), rows = Array.from({ length: base.nh }, () => new Map());
+      for (const e of ents) { const i0 = idx.get(e.id); for (let k = 0; k < npOf(e); k++) { const j = i0 + k, xp = x.slice(); xp[j] += hstep[j]; const rp = F(xp).r;
+        for (let i = 0; i < base.nh; i++) { const d = (rp[i] - base.r[i]) / hstep[j] / cs[j]; if (Math.abs(d) > 1e-9) rows[i].set(j, d); } } }
+      dof = n - sparseRank(rows);
     }
     return { ok, maxRes, dof, n };
   };
@@ -156,7 +189,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      cannot all be met), unknown (too large to rank) or empty */
   FS.sketchStatus = function (sk) {
     if (!sk.entities.length) return { state: "empty", dof: 0 };
-    const r = FS.solveRelations(sk);
+    const r = FS.solveRelations(sk, { dof: true });
     if (!r.ok) return { state: "conflict", dof: null };
     let dof = r.dof;
     if (dof == null && r.n == null) dof = sk.entities.reduce((a, e) => a + npOf(e), 0);   // no relations at all: every parameter is free
@@ -180,9 +213,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     // conflicts: relations not met by the geometry as it stands
     for (let i = 0; i < m; i++) if (Math.abs(base.r[i]) > 1e-7 * scale && user.includes(base.own[i])) out.bad.set(base.own[i], "conflict");
     if (n > 400 || m * n > 120000) { out.state = out.bad.size ? "conflict" : "unknown"; return out; }
-    const J = Array.from({ length: m }, () => new Float64Array(n));
+    const J = Array.from({ length: m }, () => new Float64Array(n)), cs = colScale(ents, idx, scale);
     for (let j = 0; j < n; j++) { const h = (ents.find((e) => j >= idx.get(e.id) && j < idx.get(e.id) + npOf(e)) || {}).kind === "arc" && j - idx.get(ents.find((e) => j >= idx.get(e.id) && j < idx.get(e.id) + npOf(e)).id) >= 3 ? 1e-7 : 1e-7 * scale;
-      const xp = x.slice(); xp[j] += h; const rp = rows(xp).r; for (let i = 0; i < m; i++) J[i][j] = (rp[i] - base.r[i]) / h; }
+      const xp = x.slice(); xp[j] += h; const rp = rows(xp).r; for (let i = 0; i < m; i++) J[i][j] = (rp[i] - base.r[i]) / h / cs[j]; }
     const rk = rank(J, 1e-6);
     // redundant: dropping the relation's rows does not lower the rank (newest first, so the one added last is flagged)
     let Jr = J.filter((_, i) => !out.bad.has(base.own[i])), own = base.own.filter((c) => !out.bad.has(c)), rr = rank(Jr, 1e-6);
@@ -262,6 +295,116 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
   function restore(sk, save) { const d = JSON.parse(save); sk.entities.forEach((e, i) => { const f = FS.entityFromJSON(d[i]); setP(e, getP(f)); }); sk._reg = null; }
   FS.restoreGeometry = restore;
+  /* Dimension a sketch fully, the way a drawing is dimensioned: one anchor point, horizontal / vertical, tangent,
+     concentric and perpendicular relations where the geometry already has them, then every size (lengths,
+     diameters, radii, angles of sloped edges) and the position of every point from its nearest neighbour.
+     Each candidate is kept only if it removes a degree of freedom that is still free (its Jacobian rows are
+     independent of those already kept), so the result is never over-defined. All values are measured from
+     the geometry as it stands, so nothing moves. Splines are held with Fix. Returns { added, dof }. */
+  FS.autoDimension = function (sk) {
+    const ents = sk.entities; sk.rel = sk.rel || []; if (!ents.length) return { added: 0, dof: 0 };
+    const scale = sk.scale(), tol = 1e-6 * scale, idx = new Map(); let n = 0;
+    for (const e of ents) { idx.set(e.id, n); n += npOf(e); }
+    const params = new Map(ents.map((e) => [e.id, getP(e)])), byId = new Map(ents.map((e) => [e.id, e]));
+    const P = (id) => params.get(id), K = (id) => { const e = byId.get(id); return e.kind === "spline" ? e : e.kind; };
+    const rowsOf = (c) => {
+      const ids = [...new Set(FS.relationEntities(c))]; if (ids.some((id) => !idx.has(id))) return null;
+      const r0 = resid(c, P, K, scale), m = r0.length, rows = Array.from({ length: m }, () => new Map());
+      for (const id of ids) { const v = params.get(id), i0 = idx.get(id), e = byId.get(id), arc = e.kind === "arc";
+        for (let k = 0; k < v.length; k++) { const h = arc && k >= 3 ? 1e-7 : 1e-7 * scale, o = v[k], cs = arc && k >= 3 ? Math.max(Math.abs(e.r), 1e-9 * scale) : 1;   // angles in arc length
+          v[k] = o + h; const rp = resid(c, P, K, scale); v[k] = o; for (let i = 0; i < m; i++) { const d = (rp[i] - r0[i]) / h / cs; if (d) rows[i].set(i0 + k, d); } } }
+      return rows;
+    };
+    // sparse row echelon form of the kept rows: pivot column -> row (Map col -> value, pivot 1, no column left of it)
+    const piv = new Map(); let rank = 0;
+    const reduce = (row, extra) => {         // what is left of the row after the kept rows (null if nothing)
+      let n0 = 0; for (const v of row.values()) n0 = Math.max(n0, Math.abs(v)); if (n0 < 1e-12) return null;
+      const w = new Map(row), noise = 1e-7 * n0;
+      for (;;) {
+        let mx = 0; for (const [j, v] of w) { if (Math.abs(v) <= noise) w.delete(j); else mx = Math.max(mx, Math.abs(v)); }
+        if (mx < 1e-5 * n0) return null;                        // what is left is round-off: dependent
+        let c = Infinity; for (const [j, v] of w) if (Math.abs(v) > 1e-5 * mx && j < c) c = j; else if (Math.abs(v) <= 1e-5 * mx) w.delete(j);
+        const pr = piv.get(c) || extra.get(c); if (!pr) { const a = w.get(c), out = new Map(); for (const [j, v] of w) out.set(j, v / a); return [c, out]; }
+        const a = w.get(c); for (const [j, v] of pr) { const x = (w.get(j) || 0) - a * v; if (j === c) w.delete(j); else w.set(j, x); }
+      }
+    };
+    let added = 0;
+    const tryAdd = (c, all) => {             // all: every row must be new (a dimension the user will see); a relation counts if any row is new
+      if (rank >= n) return false;
+      const rows = rowsOf(c); if (!rows) return false; const ex = new Map();
+      for (const r of rows) { const w = reduce(r, ex); if (w) ex.set(w[0], w[1]); else if (all !== false) return false; }
+      if (!ex.size) return false; for (const [k, v] of ex) piv.set(k, v); rank += ex.size; return true;
+    };
+    for (const c of implicit(sk, tol).concat(sk.rel.filter((r) => !r.off && !r.ref))) tryAdd(c, false);
+    const keep = (c) => { if (FS.isDimension(c)) { c.v = FS.measureDim(sk, c); if (!isFinite(c.v)) return false; if (c.type !== "angle" && !(c.v > tol)) return false; }
+      if (!tryAdd(c, FS.isDimension(c))) return false; sk.rel.push(c); added++; return true; };       // a relation counts if any of its rows is new
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
+    for (const e of ents) if (e.kind === "spline") keep({ type: "fix", a: e.id, at: getP(e).slice() });     // splines are held where they are (they anchor the sketch)
+    // points of the sketch (shared ones once), splines aside
+    const pts = [];
+    for (const e of ents) if (e.kind !== "spline") for (const k of FS.pointKeys(e)) { const p = FS.pointOf(e, k); if (!pts.some((q) => near(q.p, p))) pts.push({ e: e.id, k, p }); }
+    const lines = ents.filter((e) => e.kind === "line"), round = ents.filter((e) => e.kind === "arc" || e.kind === "circle");
+    // 1 anchor: the point nearest the origin
+    pts.sort((a, b) => Math.hypot(...a.p) - Math.hypot(...b.p));
+    if (pts.length && !ents.some((e) => e.kind === "spline")) keep({ type: "fix", pa: { e: pts[0].e, k: pts[0].k }, at: pts[0].p.slice() });
+    // 2 relations the geometry already shows
+    const dirOf = (l) => { const d = [l.p1[0] - l.p0[0], l.p1[1] - l.p0[1]], L = Math.hypot(d[0], d[1]) || 1; return [d[0] / L, d[1] / L]; };
+    for (const l of lines) { const u = dirOf(l); if (Math.abs(u[1]) < 1e-9) keep({ type: "horizontal", a: l.id }); else if (Math.abs(u[0]) < 1e-9) keep({ type: "vertical", a: l.id }); }
+    const ends = (e) => e.endpoints ? (e.endpoints() || []) : [];
+    const touch = (a, b) => ends(a).some((p) => ends(b).some((q) => near(p, q)));
+    for (const c of round) for (const o of ents) {
+      if (o === c || c.kind !== "arc" || !touch(c, o)) continue;
+      if (o.kind === "line") { const u = dirOf(o), dd = Math.abs((c.c[0] - o.p0[0]) * u[1] - (c.c[1] - o.p0[1]) * u[0]); if (Math.abs(dd - c.r) <= 1e-6 * scale) keep({ type: "tangent", a: o.id, b: c.id }); }
+      else if (o.kind === "arc" && o.id > c.id) { const d = Math.hypot(c.c[0] - o.c[0], c.c[1] - o.c[1]); const inner = Math.abs(d - Math.abs(c.r - o.r)) < Math.abs(d - (c.r + o.r));
+        if (Math.min(Math.abs(d - Math.abs(c.r - o.r)), Math.abs(d - (c.r + o.r))) <= 1e-6 * scale && d > tol) keep({ type: "tangent", a: c.id, b: o.id, inner }); }
+    }
+    for (let i = 0; i < round.length; i++) for (let j = i + 1; j < round.length; j++) if (near(round[i].c, round[j].c)) keep({ type: "concentric", a: round[i].id, b: round[j].id });
+    for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) { const a = dirOf(lines[i]), b = dirOf(lines[j]);
+      if (Math.abs(a[0] * b[0] + a[1] * b[1]) < 1e-9 && touch(lines[i], lines[j]) && Math.abs(a[0] * a[1]) > 1e-9) keep({ type: "perpendicular", a: lines[i].id, b: lines[j].id }); }
+    // 3 every size
+    for (const l of lines) keep({ type: "length", a: l.id });
+    for (const c of round) keep({ type: c.kind === "circle" ? "diameter" : "radius", a: c.id });
+    // 4 slope of every sloped edge: angle to a neighbouring edge, else to any horizontal / vertical edge
+    const axis = lines.filter((l) => { const u = dirOf(l); return Math.abs(u[0]) < 1e-9 || Math.abs(u[1]) < 1e-9; });
+    for (const l of lines) { const u = dirOf(l); if (Math.abs(u[0]) < 1e-9 || Math.abs(u[1]) < 1e-9) continue;
+      const nb = lines.filter((o) => o !== l && touch(o, l)).concat(axis).filter((o) => { const w = dirOf(o); return Math.abs(u[0] * w[1] - u[1] * w[0]) > 1e-6; });
+      for (const o of nb.slice(0, 4)) { const a = Math.acos(Math.min(1, Math.abs(u[0] * dirOf(o)[0] + u[1] * dirOf(o)[1]))) * 180 / Math.PI; if (keep({ type: "angle", a: o.id, b: l.id, v: a })) break; } }
+    // 5 position of every point from its nearest earlier point (horizontal and vertical), or aligned with it
+    for (let i = 1; i < pts.length; i++) {
+      const p = pts[i], refs = pts.slice(0, i).sort((a, b) => Math.hypot(a.p[0] - p.p[0], a.p[1] - p.p[1]) - Math.hypot(b.p[0] - p.p[0], b.p[1] - p.p[1])).slice(0, 8);
+      for (const [ax, dim, al] of [[0, "hdist", "vertical"], [1, "vdist", "horizontal"]])
+        for (const q of refs) { const pa = { e: q.e, k: q.k }, pb = { e: p.e, k: p.k };
+          if (Math.abs(p.p[ax] - q.p[ax]) <= tol ? keep({ type: al, pa, pb }) : keep({ type: dim, pa, pb })) break; }
+    }
+    // 6 anything still free is fixed in place
+    for (const q of pts) keep({ type: "fix", pa: { e: q.e, k: q.k }, at: q.p.slice() });
+    for (const c of round) keep({ type: c.kind === "circle" ? "diameter" : "radius", a: c.id });
+    // splines are held in place, so show their overall size as reference (read-only) dimensions: chord, rise
+    const shown = new Set();
+    for (const e of ents) if (e.kind === "spline" && !e.closed) for (const t of ["hdist", "vdist"]) {
+      const c = { type: t, pa: { e: e.id, k: "s" }, pb: { e: e.id, k: "t" }, ref: true }; c.v = FS.measureDim(sk, c);
+      const key = t + (+c.v).toPrecision(6); if (!(c.v > tol) || shown.has(key)) continue; shown.add(key); sk.rel.push(c); added++;
+    }
+    // last check with the pivoted rank of the whole sketch: drop anything it calls repeated
+    let dof = n - rank;
+    if (added && n <= 400) try {
+      let D = FS.sketchDiagnose(sk);
+      for (const [c, why] of D.bad) if (why === "over" && sk.rel.includes(c)) { sk.rel.splice(sk.rel.indexOf(c), 1); added--; }
+      D = FS.sketchDiagnose(sk); dof = D.dof;
+      // top up: positions of the points of edges that can still move, each kept only if it takes a freedom away
+      if (D.state === "under" && pts.length) {
+        const free = new Set([...D.ent].filter(([, v]) => v === "under").map(([id]) => id)), a = pts[0];
+        for (const q of pts.slice(1)) { if (!free.has(q.e) || !(dof > 0)) continue;
+          for (const [ax, dim, al] of [[0, "hdist", "vertical"], [1, "vdist", "horizontal"]]) {
+            const pa = { e: a.e, k: a.k }, pb = { e: q.e, k: q.k }, c = Math.abs(q.p[ax] - a.p[ax]) <= tol ? { type: al, pa, pb } : { type: dim, pa, pb };
+            if (FS.isDimension(c)) c.v = FS.measureDim(sk, c);
+            sk.rel.push(c); const D2 = FS.sketchDiagnose(sk);
+            if (D2.bad.size || !(D2.dof < dof)) sk.rel.pop(); else { added++; dof = D2.dof; }
+          } }
+      }
+    } catch (e) { /* keep what was added */ }
+    return { added, dof };
+  };
   FS.relationEntities = (r) => [r.a, r.b, r.pa && r.pa.e, r.pb && r.pb.e].filter((v) => v != null);
 })(FS);
 if (typeof module !== "undefined") module.exports = FS;

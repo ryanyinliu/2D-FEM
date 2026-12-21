@@ -47,16 +47,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const sk = base("water"), xe = Math.max(...G.outer.map((p) => p[0])), ends = {};
     const k = (p) => [-p[1] * mm, p[0] * mm];
     const yi = (G.inlet[0][1] + G.inlet[1][1]) / 2, w = G.inlet[1][1] - G.inlet[0][1], yo = (G.outlet[0][1] + G.outlet[1][1]) / 2;
-    const add = (P, tag) => {
-      for (let i = 0; i < P.length; i++) {
-        const a = P[i], b = P[(i + 1) % P.length], e = sk.add(new FS.Line(k(a), k(b)));
-        if (Math.abs(a[0]) < 1e-9 && Math.abs(b[0]) < 1e-9) ends[tag + "0"] = e;
-        if (Math.abs(a[0] - xe) < 1e-9 && Math.abs(b[0] - xe) < 1e-9) ends[tag + "1"] = e;
+    const add = (P, tag) => {         // curved walls as splines (the outline is split at its sharp corners)
+      for (const e of FS.smoothPath(sk, P.map(k), { closed: true, tol: 0.02 * mm })) {
+        if (e.kind !== "line") continue; const a = e.p0[1] / mm, b = e.p1[1] / mm;     // k() turns (x, y) into (-y, x)
+        if (Math.abs(a) < 1e-9 && Math.abs(b) < 1e-9) ends[tag + "0"] = e;
+        if (Math.abs(a - xe) < 1e-9 && Math.abs(b - xe) < 1e-9) ends[tag + "1"] = e;
       }
     };
     const dP = 2 * o.gap, dF = o.gap;
     add([[0, yi - w / 2 + dP], [xe, yi - w / 2 + dP], [xe, yi + w / 2 + dP], [0, yi + w / 2 + dP]], "p");
-    for (const [dy, tag] of [[dF, "f"], [0, "r"]]) { add(G.outer.map((p) => [p[0], p[1] + dy]), tag); for (const H of G.holes) loop(sk, H.map((p) => k([p[0], p[1] + dy]))); }
+    for (const [dy, tag] of [[dF, "f"], [0, "r"]]) { add(G.outer.map((p) => [p[0], p[1] + dy]), tag); for (const H of G.holes) FS.smoothPath(sk, H.map((p) => k([p[0], p[1] + dy])), { closed: true, tol: 0.02 * mm }); }
     // the same inflow everywhere, outlets at 0 Pa: the inlet pressure is each channel's pressure drop
     inlet(ends.p0, o.U); pres(ends.p1); inlet(ends.f0, o.U); pres(ends.f1); inlet(ends.r1, o.U); pres(ends.r0);
     const part = { mode: "part" };
@@ -261,7 +261,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (let i = 0; i <= N; i++) { const b = Math.PI * i / N, x = 0.5 * (1 - Math.cos(b)); P.push([x, yt(x)]); }
     for (let i = N - 1; i >= 1; i--) { const b = Math.PI * i / N, x = 0.5 * (1 - Math.cos(b)); P.push([x, -yt(x)]); }
     const rot = P.map(([x, y]) => { const X = (x - 0.25) * c, Y = y * c; return [X * Math.cos(al) + Y * Math.sin(al), -X * Math.sin(al) + Y * Math.cos(al)]; });
-    const foil = loop(sk, rot); for (const e of foil) e.h = 0.25 * mm;
+    const lt = [Math.sin(al), Math.cos(al)], tn = (k) => { const t = new Array(k).fill(null); return t; };
+    const tu = tn(N + 1); tu[0] = lt; const tl = tn(N + 1); tl[N] = lt;            // smooth through the leading edge
+    const foil = [sk.add(new FS.Spline(rot.slice(0, N + 1), { tans: tu })), sk.add(new FS.Spline(rot.slice(N).concat([rot[0]]), { tans: tl }))];
+    for (const e of foil) e.h = 0.25 * mm;
     const [b, r, t, l] = FS.rectangle(sk, -3 * c, -3 * c, 7 * c, 3 * c);
     inlet(l, 0.75, 0); b.bc.flow = "slip"; t.bc.flow = "slip"; pres(r);
     phys(sk, { solveHeat: false, h: 4 * mm, Tref: 293.15, showField: "p", display: { overlay: "lines" } });

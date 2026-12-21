@@ -23,6 +23,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return { up, lo };
   };
   /* the model. o: { code, chord (m), alpha (deg), Re, fluid ("air"), up, down, side (chords) } */
+  FS.nacaLE = (code) => { const c = String(code).padStart(4, "0"), M = +c[0] / 100, P = +c[1] / 10; return !M || !P ? 0 : 2 * M / P; };   // camber slope at the leading edge
   FS.airfoilCase = function (o) {
     o = Object.assign({ code: "0012", chord: 1, alpha: 4, Re: 1000, fluid: "air", up: 10, down: 20, side: 10, n: 70, fine: 1 }, o || {});
     const f = o.fine;                                     // mesh fineness: 1 standard, 2 twice as fine
@@ -30,17 +31,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     sk.regionDefaults.outer = FS.matCopy(FS.matById(o.fluid)); sk.regionDefaults.inner = FS.matCopy(FS.matById("void"));
     const mp = FS.matProps(FS.matById(o.fluid), 293.15, 101325), c = o.chord, U = o.Re * mp.mu / (mp.rho * c);
     const { up, lo } = FS.nacaPoints(o.code, o.n), P = up.concat(lo).map(([x, y]) => [x * c, y * c]);
-    const body = [], upper = [];
-    for (let i = 0; i < P.length; i++) {
-      const e = sk.add(new FS.Line(P[i], P[(i + 1) % P.length])); body.push(e.id); if (i < up.length - 1) upper.push(e.id);
-      const x = Math.min(P[i][0], P[(i + 1) % P.length][0]) / c;
-      e.h = c * (x < 0.05 ? 0.006 : x > 0.95 ? 0.006 : 0.016) / f;            // fine at the leading and trailing edges
-    }
+    // the section as two splines (upper: trailing edge -> leading edge; lower: back), smooth through the leading edge
+    const nu = up.length, U0 = P.slice(0, nu), L0 = P.slice(nu - 1).concat([P[0]]);
+    const ang = Math.atan(FS.nacaLE(o.code)), le = [Math.sin(ang), -Math.cos(ang)];
+    const tu = new Array(U0.length).fill(null), tl = new Array(L0.length).fill(null); tu[U0.length - 1] = le; tl[0] = le;
+    const su = sk.add(new FS.Spline(U0, { tans: tu })), sl = sk.add(new FS.Spline(L0, { tans: tl }));
+    const body = [su.id, sl.id], upper = [su.id];
+    for (const e of [su, sl]) e.h = 0.016 * c / f;
+    const fineZ = (x) => ({ type: "circle", c: [x * c, 0], r: 0.05 * c, h: 0.006 * c / f, blend: 0.25 });   // fine at the leading and trailing edges
     const [b, r, t, l] = FS.rectangle(sk, -o.up * c, -o.side * c, (1 + o.down) * c, o.side * c);
     for (const e of [b, t, l]) { e.bc.flow = "moving"; e.bc.flowVal = [0, 0, 0]; }            // free stream (set below)
     r.bc.flow = "pressure"; r.bc.flowVal = [0];
     Object.assign(sk.physics, { solveFlow: true, solveHeat: false, g: 0, gdir: [0, -1], h: 1.2 * c, Tref: 293.15, showField: "p", display: { overlay: "lines", range: { p: { mode: "view" }, speed: { mode: "view" } } } });
-    sk.mesh = Object.assign(sk.mesh || {}, { growth: 0.3, zones: [
+    sk.mesh = Object.assign(sk.mesh || {}, { growth: 0.3, zones: [fineZ(0), fineZ(1),
       { type: "rect", a: [-0.3 * c, -0.3 * c], b: [1.6 * c, 0.3 * c], h: 0.04 * c / f, blend: 0.25 },          // around the section
       { type: "rect", a: [0.9 * c, -0.4 * c], b: [4 * c, 0.4 * c], h: 0.1 * c / f, blend: 0.25 }] });          // near wake
     if (o.Re > 2e4) {                 // turbulent (Spalart-Allmaras): boundary-layer cells down to y+ ~ 1 on the section
