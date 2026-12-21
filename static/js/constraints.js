@@ -91,7 +91,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* solve all relations; opt.drag = {pt:{e,k}, to:[x,y]}; returns {ok, maxRes, dof}. On failure the geometry is restored. */
   FS.solveRelations = function (sk, opt) {
     opt = opt || {};
-    const rel = (sk.rel || []).filter((r) => !r.off);
+    const rel = (sk.rel || []).filter((r) => !r.off && !r.ref);   // (reference dimensions only measure)
     for (const r of rel) if (r.type === "fix" && !r.at) { const e = r.pa ? sk.byId(r.pa.e) : sk.byId(r.a); if (e) r.at = r.pa ? FS.pointOf(e, r.pa.k) : getP(e); }   // a Fix without a stored position holds the current one
     const scale = sk.scale(), tol = 1e-6 * scale;
     const all = implicit(sk, tol).concat(rel);
@@ -162,6 +162,65 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     if (dof == null && r.n == null) dof = sk.entities.reduce((a, e) => a + npOf(e), 0);   // no relations at all: every parameter is free
     if (dof == null) return { state: "unknown", dof: null };
     return { state: dof === 0 ? "full" : "under", dof };
+  };
+  /* what each piece of the sketch is: per entity "under" (can still move), "full" (fully defined) or "over"
+     (touched by a relation that over-defines it), and the relations that conflict (cannot be met) or are
+     redundant (met, but already implied by the others). Returns { ent: Map(id → state), bad: Map(relation → "conflict" | "over"), state }. */
+  FS.sketchDiagnose = function (sk) {
+    const out = { ent: new Map(), bad: new Map(), state: "empty" }, ents = sk.entities; if (!ents.length) return out;
+    const user = (sk.rel || []).filter((r) => !r.off && !r.ref), scale = sk.scale(), tol = 1e-6 * scale;
+    const all = implicit(sk, tol).concat(user), idx = new Map(); let n = 0;
+    for (const e of ents) { idx.set(e.id, n); n += npOf(e); }
+    const x = new Float64Array(n); for (const e of ents) getP(e).forEach((v, i) => { x[idx.get(e.id) + i] = v; });
+    const kindOf = new Map(ents.map((e) => [e.id, e.kind === "spline" ? e : e.kind])), npId = new Map(ents.map((e) => [e.id, npOf(e)]));
+    const live = (c) => !((c.a != null && !idx.has(c.a)) || (c.b != null && !idx.has(c.b)) || (c.pa && !idx.has(c.pa.e)) || (c.pb && !idx.has(c.pb.e)));
+    const rows = (xx) => { const P = (id) => Array.from(xx.subarray(idx.get(id), idx.get(id) + npId.get(id))), K = (id) => kindOf.get(id), r = [], own = [];
+      for (const c of all) { if (!live(c)) continue; for (const v of resid(c, P, K, scale)) { r.push(v); own.push(c); } } return { r, own }; };
+    const base = rows(x), m = base.r.length;
+    // conflicts: relations not met by the geometry as it stands
+    for (let i = 0; i < m; i++) if (Math.abs(base.r[i]) > 1e-7 * scale && user.includes(base.own[i])) out.bad.set(base.own[i], "conflict");
+    if (n > 400 || m * n > 120000) { out.state = out.bad.size ? "conflict" : "unknown"; return out; }
+    const J = Array.from({ length: m }, () => new Float64Array(n));
+    for (let j = 0; j < n; j++) { const h = (ents.find((e) => j >= idx.get(e.id) && j < idx.get(e.id) + npOf(e)) || {}).kind === "arc" && j - idx.get(ents.find((e) => j >= idx.get(e.id) && j < idx.get(e.id) + npOf(e)).id) >= 3 ? 1e-7 : 1e-7 * scale;
+      const xp = x.slice(); xp[j] += h; const rp = rows(xp).r; for (let i = 0; i < m; i++) J[i][j] = (rp[i] - base.r[i]) / h; }
+    const rk = rank(J, 1e-6);
+    // redundant: dropping the relation's rows does not lower the rank (newest first, so the one added last is flagged)
+    let Jr = J.filter((_, i) => !out.bad.has(base.own[i])), own = base.own.filter((c) => !out.bad.has(c)), rr = rank(Jr, 1e-6);
+    const t0 = Date.now();
+    if (rr < Jr.length) for (const c of user.slice().reverse()) { if (out.bad.has(c)) continue; if (Date.now() - t0 > 150) break; const k = own.map((q) => q !== c), keep = Jr.filter((_, i) => k[i]);
+      if (keep.length < Jr.length && rank(keep, 1e-6) === rr) { out.bad.set(c, "over"); Jr = keep; own = own.filter((_, i) => k[i]); } }
+    // which parameters are fixed: reduced row echelon form, then a parameter is determined if no free column moves it
+    const M = J.map((r) => Array.from(r)), piv = []; let r0 = 0;
+    for (let c = 0; c < n && r0 < m; c++) { let p = r0, mx = 0; for (let r = r0; r < m; r++) if (Math.abs(M[r][c]) > mx) { mx = Math.abs(M[r][c]); p = r; } if (mx < 1e-6) continue;
+      [M[r0], M[p]] = [M[p], M[r0]]; const d = M[r0][c]; for (let k = c; k < n; k++) M[r0][k] /= d;
+      for (let r = 0; r < m; r++) if (r !== r0) { const f = M[r][c]; if (f) for (let k = c; k < n; k++) M[r][k] -= f * M[r0][k]; }
+      piv.push(c); r0++; }
+    const pset = new Set(piv), free = []; for (let c = 0; c < n; c++) if (!pset.has(c)) free.push(c);
+    const fixed = new Uint8Array(n); piv.forEach((c, i) => { fixed[c] = free.every((f) => Math.abs(M[i][f]) < 1e-6) ? 1 : 0; });
+    const overEnt = new Set(); for (const [c] of out.bad) for (const id of FS.relationEntities(c)) overEnt.add(id);
+    for (const e of ents) { const i0 = idx.get(e.id); let all1 = true; for (let k = 0; k < npOf(e); k++) if (!fixed[i0 + k]) all1 = false;
+      out.ent.set(e.id, overEnt.has(e.id) ? "over" : all1 ? "full" : "under"); }
+    out.state = [...out.bad.values()].includes("conflict") ? "conflict" : out.bad.size ? "over" : n - rk === 0 ? "full" : "under"; out.dof = n - rk;
+    return out;
+  };
+  // the value a dimension measures in the sketch as it stands (for reference dimensions)
+  FS.measureDim = function (sk, r) {
+    const P = (q) => { const e = sk.byId(q.e); return e ? FS.pointOf(e, q.k) : null; }, E = (id) => sk.byId(id);
+    try {
+      if (r.type === "length") return E(r.a).length();
+      if (r.type === "radius") return E(r.a).r;
+      if (r.type === "diameter") return 2 * E(r.a).r;
+      if (r.type === "hdist" || r.type === "vdist") { const p = P(r.pa), q = P(r.pb), k = r.type === "hdist" ? 0 : 1; return Math.abs(q[k] - p[k]); }
+      if (r.type === "distance") {
+        const dl = (p, e) => { const d = [e.p1[0] - e.p0[0], e.p1[1] - e.p0[1]], L = Math.hypot(d[0], d[1]); return Math.abs((p[0] - e.p0[0]) * d[1] - (p[1] - e.p0[1]) * d[0]) / L; };
+        if (r.pa && r.pb) { const p = P(r.pa), q = P(r.pb); return Math.hypot(q[0] - p[0], q[1] - p[1]); }
+        if (r.pa) return dl(P(r.pa), E(r.b));
+        return dl(E(r.a).point(0.5), E(r.b));
+      }
+      if (r.type === "angle") { const A = E(r.a), B = E(r.b), ua = [A.p1[0] - A.p0[0], A.p1[1] - A.p0[1]], ub = [B.p1[0] - B.p0[0], B.p1[1] - B.p0[1]];
+        const a = Math.acos(Math.min(1, Math.abs(ua[0] * ub[0] + ua[1] * ub[1]) / (Math.hypot(...ua) * Math.hypot(...ub)))) * 180 / Math.PI; return (r.v % 180) > 90 ? 180 - a : a; }
+    } catch (e) { /* a missing entity */ }
+    return NaN;
   };
   function gauss(A, b) {
     const n = b.length, M = A.map((r, i) => Array.from(r).concat([b[i]]));

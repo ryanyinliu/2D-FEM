@@ -148,6 +148,11 @@
     const txt = document.getElementById("lampTxt"); txt.textContent = t; txt.setAttribute("font-size", t.length > 2 ? 8 : t.length > 1 ? 10 : 13);
     const say = S.state === "full" ? "Fully defined" : S.state === "conflict" ? "Relations conflict" : S.state === "under" ? `Not fully defined: ${S.dof} degree(s) of freedom left` : "Definition unknown (sketch too large to check)";
     b.title = say; b.setAttribute("aria-label", say); st.defState = S;
+    // per-edge definition state and the dimensions that over-define the sketch (sketch-tab colours)
+    let D = null; try { D = MODE !== "simple" ? FS.sketchDiagnose(st.sk) : null; } catch (e) { D = null; }
+    const key = D ? [...D.ent].join() + "|" + [...D.bad.values()].join() : "";
+    if (D && D.state === "over") { txt.textContent = "!"; txt.setAttribute("font-size", 13); const s2 = `Over-defined: ${D.bad.size} dimension(s) or relation(s) repeat what is already set`; b.title = s2; b.setAttribute("aria-label", s2); }
+    const old = st.diagKey; st.diag = D; st.diagKey = key; if (old !== key && st.tab === "sketch") { const c = $("coord"), on = !c.classList.contains("hidden"), h = $("hint").classList.contains("hidden"); render(); if (on) { c.classList.remove("hidden"); if (h) $("hint").classList.add("hidden"); } }
   }
   function redo() {
     if (!st.redo.length) return toast("Nothing to redo");
@@ -233,7 +238,7 @@
     if (st.tab === "mesh" && st.showSize) drawSizeMap();
     if ((st.tab === "mesh" || st.tab === "solve" || (res && st.showMesh)) && st.mesh) drawMeshFast(st.tab === "mesh");
     const placed = []; st.placedBoxes = placed;
-    FS.drawSketch(ctx, V, st.sk, { hl: (st.hl || []).concat(st.hlHover || []), hl2: st.hl2 || [], sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh" || (st.tab === "sketch" && LS.get("fsm.bcArrows", "on") !== "off"), arrows: !res && LS.get("fsm.bcArrows", "on") === "on", thin: !!res, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
+    FS.drawSketch(ctx, V, st.sk, { hl: (st.hl || []).concat(st.hlHover || []), hl2: st.hl2 || [], sel: st.sel, hover: st.hover, labels: st.tab === "bc" || st.tab === "solve" || st.tab === "mesh" || (st.tab === "sketch" && LS.get("fsm.bcArrows", "on") !== "off"), arrows: !res && LS.get("fsm.bcArrows", "on") === "on", thin: !!res, defStyle: !res && st.tab === "sketch" && MODE !== "simple" && st.diag && st.diag.state !== "unknown" ? st.diag.ent : null, internal: st.internal, placed, outline: res && st.disp.background === "dark" ? "rgba(225,235,245,.9)" : null });
     if (Rg && (st.tab !== "sketch" || st.tool === "select")) FS.drawRegionLabels(ctx, V, Rg, placed);
     if (Rg && st.selFace != null && Rg.faces[st.selFace]) FS.drawFaceHighlight(ctx, V, Rg.faces[st.selFace], "Area " + (st.selFace + 1), placed);   // tag on top, dodging labels
     if (!res) FS.drawOrigin(ctx, V);                    // origin: red x / y arrows and a point
@@ -1117,8 +1122,9 @@
       if (e.pointerType === "mouse" || e.pointerType === "pen") {
         if (isDraw()) { const s = snap(x, y); st.placing = { p: s.p, kind: s.kind, sx: x, sy: y, hover: true }; render(); loupe.style.display = "none"; cv.style.cursor = "crosshair"; }
         else {
-          const h = (boxMode() || (st.tab === "sketch")) ? pick(x, y) : null;
-          if (h !== st.hover) { st.hover = h; render(); }
+          const dh = st.tab === "sketch" && MODE !== "simple" ? hitDim(x, y) : null, dr = dh ? dh.r : null;
+          const h = dh ? null : (boxMode() || (st.tab === "sketch")) ? pick(x, y) : null;
+          if (h !== st.hover || dr !== st.dimHover) { st.hover = h; st.dimHover = dr; render(); }
           cv.style.cursor = st.hand ? "grab" : h ? "pointer" : st.tab === "results" && st.solver ? "crosshair" : "default";
           if (st.tab) { const c = $("coord"); c.textContent = `x ${fU(V.wx(x), "length")}  y ${fU(V.wy(y), "length")}`; c.classList.remove("hidden"); $("hint").classList.add("hidden"); }
         }
@@ -1241,7 +1247,7 @@
   cv.addEventListener("pointerleave", (e) => {
     if (e.pointerType !== "mouse" && e.pointerType !== "pen") return;
     if (st.placing && st.placing.hover) st.placing = null;
-    if (st.hover) st.hover = null;
+    if (st.hover) st.hover = null; st.dimHover = null;
     $("coord").classList.add("hidden"); $("hint").classList.remove("hidden"); render();
   });
   cv.addEventListener("wheel", (e) => {
@@ -2656,7 +2662,7 @@
   }
   function relationsList() {
     const rs = st.sk.rel || [];
-    return rs.length ? `<div class="rlist">${rs.map((r, i) => `<div class="rrow" data-hl="${FS.relationEntities(r).join(",")}"><span>${FS.REL_NAMES[r.type]}${FS.isDimension(r) ? " = " + (r.type === "angle" ? fU(r.v, "angle") : fU(r.v, "length")) : ""} · ${FS.relationEntities(r).map((id) => "#" + id).join(", ")}</span><button class="chip" data-rdel="${i}">Delete</button></div>`).join("")}</div>` : '<p class="sub">None yet.</p>';
+    return rs.length ? `<div class="rlist">${rs.map((r, i) => `<div class="rrow" data-hl="${FS.relationEntities(r).join(",")}"><span>${FS.REL_NAMES[r.type]}${FS.isDimension(r) ? (r.ref ? " (reference) = " + dimText(r) : " = " + (r.type === "angle" ? fU(r.v, "angle") : fU(r.v, "length"))) : ""} · ${FS.relationEntities(r).map((id) => "#" + id).join(", ")}</span><button class="chip" data-rdel="${i}">Delete</button></div>`).join("")}</div>` : '<p class="sub">None yet.</p>';
   }
   function bindRelList(root, again) {
     root.querySelectorAll("[data-rdel]").forEach((b) => b.onclick = () => { snapshot(); st.sk.rel.splice(+b.dataset.rdel, 1); FS.solveRelations(st.sk); changed(); again(); });
@@ -2664,6 +2670,10 @@
   function applyRel(type, args, label) {
     snapshot();
     const r = FS.addRelation(st.sk, Object.assign({ type }, args));
+    if (!r.ok && FS.isDimension({ type })) {        // over-defines: keep it as a read-only reference dimension (measured value)
+      const d = Object.assign({ type }, args, { ref: true }); d.v = FS.measureDim(st.sk, d);
+      if (isFinite(d.v)) { st.sk.rel.push(d); st.relSel = []; changed(); toast(`${FS.REL_NAMES[type]} would over-define the sketch: added as a reference dimension ${dimText(d)}`, false, 4500); return true; }
+    }
     if (!r.ok) { st.undo.pop(); toast(`${label || FS.REL_NAMES[type]} conflicts with the existing relations`, true, 4000); return false; }
     st.relSel = []; changed();
     toast(`${label || FS.REL_NAMES[type]} added · ${r.dof === 0 ? "fully defined" : r.dof != null ? r.dof + " degree(s) of freedom left" : ""}`);
@@ -2721,10 +2731,17 @@
   }
   // glyphs for relations and labels for dimensions, drawn next to their entities
   // dimension text as on a drawing: the number in the display unit (the unit is on the grid label), ⌀ / R / °
+  // driving: "120 mm", "R25", "Ø50", "45°"; reference (read-only, measured): the same in parentheses, "(85.0)"
   function dimText(r) {
-    if (r.type === "angle") return (+(+r.v).toPrecision(4)) + "°";
-    const n = +(+U.toDisp(r.v, "length")).toPrecision(4);
-    return (r.type === "diameter" || r.dia ? "⌀" : r.type === "radius" ? "R" : "") + n;
+    const v = r.ref ? FS.measureDim(st.sk, r) : r.v; if (!isFinite(v)) return r.ref ? "(–)" : "–";
+    let t;
+    if (r.type === "angle") t = (+(+v).toPrecision(4)) + "°";
+    else {
+      const raw = +U.toDisp(v, "length"), n = r.ref ? (Math.abs(raw) >= 1 && Math.abs(raw) < 1000 ? raw.toFixed(1) : String(+raw.toPrecision(4))) : String(+raw.toPrecision(4));
+      const u = U.unit("length"), unit = u && u !== "–" && u !== "-" && !U.nd() ? " " + u : "";
+      t = r.type === "diameter" || r.dia ? "Ø" + n : r.type === "radius" ? "R" + n : n + unit;
+    }
+    return r.ref ? "(" + t + ")" : t;
   }
   function hitDim(x, y) { for (const h of st.dimHits || []) if (h.box && x >= h.box[0] - 4 && x <= h.box[2] + 4 && y >= h.box[1] - 4 && y <= h.box[3] + 4) return h; return null; }
   function dragDim(h, x, y) {             // move a dimension: offset of the dimension line, leader angle, or arc radius
@@ -2739,13 +2756,24 @@
     const STY = { hdist: [["", "Linear (baseline / continuous)"], ["ord", "Basepoint (ordinate from the first point)"]], vdist: [["", "Linear (baseline / continuous)"], ["ord", "Basepoint (ordinate from the first point)"]],
       radius: [["", "Leader from outside"], ["in", "Radial (from the centre)"]], diameter: [["", "Leader from outside"], ["in", "Across the circle"]] };
     st.dimActive = r; st.nextHL = { a: entsOf(FS.relationEntities(r)) }; render();
-    openSheet(`<h2>${FS.REL_NAMES[r.type]}</h2><div class="sub">Driving dimension: changing the value moves the geometry. Drag the dimension text on the drawing to place it.</div>
-      <div class="row" style="align-items:flex-end">${inpU("deV", FS.REL_NAMES[r.type], r.v, q)}<button class="btn primary" id="deSet" style="flex:0 0 auto">Set</button></div>
+    if (r.ref) r.v = FS.measureDim(st.sk, r);
+    openSheet(`<h2>${FS.REL_NAMES[r.type]}</h2><div class="sub">${r.ref ? "Reference dimension: it measures the geometry and cannot be edited. Make it driving to set the value." : "Driving dimension: changing the value moves the geometry."} Drag the dimension text on the drawing to place it.</div>
+      ${chipRow("deKind", [["", "Driving"], ["ref", "Reference (read-only)"]], r.ref ? "ref" : "")}
+      ${r.ref ? `<p class="sub">Measured: <b>${dimText(r)}</b></p>` : `<div class="row" style="align-items:flex-end">${inpU("deV", FS.REL_NAMES[r.type], r.v, q)}<button class="btn primary" id="deSet" style="flex:0 0 auto">Set</button></div>`}
       ${lin ? `<h3>Shown as</h3>${chipRow("deDia", [["", "Length"], ["1", "⌀ Diameter (solid part)"]], r.dia ? "1" : "")}` : ""}
       ${STY[r.type] ? `<h3>Style</h3>${chipRow("deSty", STY[r.type], r.style || "")}` : ""}
       <div class="btnrow"><button class="btn" id="dePlace">Default placement</button><button class="btn danger" id="deDel">Delete</button><button class="btn primary" id="deOk">Done</button></div>`, (root) => {
       const done = () => { st.dimActive = null; closeSheet(); render(); };
-      root.querySelector("#deSet").onclick = () => {
+      root.querySelectorAll("[data-deKind]").forEach((b) => b.onclick = () => {
+        const toRef = b.dataset.dekind === "ref"; if (!!r.ref === toRef) return;
+        snapshot();
+        if (toRef) { r.v = FS.measureDim(st.sk, r); r.ref = true; FS.solveRelations(st.sk); changed(); toast("Reference dimension: it only measures"); return dimEditSheet(r); }
+        const at = st.sk.rel.indexOf(r); r.v = FS.measureDim(st.sk, r); delete r.ref;
+        const res = FS.solveRelations(st.sk);
+        if (!res.ok) { st.sk = restoreDoc(st.undo.pop()); const r2 = st.sk.rel[at]; st.dimActive = r2; render(); toast("A driving value here would over-define the sketch: it stays a reference dimension", true, 4500); return r2 ? dimEditSheet(r2) : null; }
+        changed(); toast("Driving dimension: edit the value to change the geometry"); dimEditSheet(r);
+      });
+      if (root.querySelector("#deSet")) root.querySelector("#deSet").onclick = () => {
         const v = numU(root.querySelector("#deV").value, q); if (!(v > 0)) return toast("Enter a positive value", true);
         snapshot(); const old = r.v; r.v = v; const res = FS.solveRelations(st.sk);
         if (!res.ok) { r.v = old; FS.solveRelations(st.sk); st.undo.pop(); return toast("That value conflicts with the other relations", true, 4000); }
@@ -2762,17 +2790,17 @@
     const rs = st.sk.rel || []; if (!rs.length && !(st.relSel || []).length) { st.dimHits = []; return; }
     ctx.save(); ctx.font = "600 11px system-ui"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
     const count = new Map();
-    st.dimHits = FS.drawDimensions(ctx, V, st.sk, { text: dimText, active: st.dimActive, avoid: st.placedBoxes });   // ANSI dimensions (Y14.5 style)
+    st.dimHits = FS.drawDimensions(ctx, V, st.sk, { text: dimText, active: st.dimActive, hover: st.dimHover, bad: st.diag ? st.diag.bad : null, avoid: st.placedBoxes });   // ANSI dimensions (Y14.5 style)
     for (const r of rs) {
       if (FS.isDimension(r) && FS.dimGeom(st.sk, r)) continue;
       const id = r.a != null ? r.a : r.pa ? r.pa.e : null, e = id != null ? st.sk.byId(id) : null; if (!e) continue;
       const k = count.get(id) || 0; count.set(id, k + 1);
       const base = r.pa ? FS.pointOf(st.sk.byId(r.pa.e), r.pa.k) : e.point(0.5);
       const X = V.sx(base[0]) + 14 + 18 * k, Y = V.sy(base[1]) + 14;
-      const txt = FS.isDimension(r) ? (r.type === "angle" ? fU(r.v, "angle", 4) : (r.type === "diameter" ? "⌀" : r.type === "radius" ? "R" : "") + fU(r.v, "length", 4)) : FS.REL_GLYPH[r.type];
+      const txt = FS.isDimension(r) ? dimText(r) : FS.REL_GLYPH[r.type];
       const w = Math.max(16, ctx.measureText(txt).width + 8);
-      ctx.fillStyle = FS.isDimension(r) ? "rgba(30,136,229,.92)" : "rgba(46,125,50,.9)"; ctx.fillRect(X - w / 2, Y - 8, w, 16);
-      ctx.fillStyle = "#fff"; ctx.fillText(txt, X, Y);
+      ctx.fillStyle = FS.isDimension(r) ? FS.DIM_BACK : "rgba(46,125,50,.9)"; ctx.fillRect(X - w / 2, Y - 8, w, 16);
+      ctx.fillStyle = FS.isDimension(r) ? FS.dimStyle(r, { active: st.dimActive, hover: st.dimHover, bad: st.diag ? st.diag.bad : null }).c : "#fff"; ctx.fillText(txt, X, Y);
     }
     for (const it of st.relSel || []) {
       ctx.strokeStyle = "#ff9800"; ctx.lineWidth = 6; ctx.lineCap = "round";

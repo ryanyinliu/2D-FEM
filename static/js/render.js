@@ -302,6 +302,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     ctx.restore();
   };
+  /* Sketch line styles by definition state: under-defined sky blue, fully defined black, over-defined coral,
+     construction slate dashed. state: Map(entity id -> "under" | "full" | "over"). */
+  FS.DEF_COLORS = { under: "#4FB3FF", full: "#000000", over: "#FF5C6C", construction: "#7A8594" };
+  FS.defLineStyle = function (e, state) {
+    if (e.construction) return { c: FS.DEF_COLORS.construction, w: 1, dash: [6, 4] };
+    const k = (state.get && state.get(e.id)) || "under";
+    return { c: FS.DEF_COLORS[k] || FS.DEF_COLORS.under, w: 2 };
+  };
   FS.drawSketch = function (ctx, v, sk, opt) {
     opt = opt || {};
     const sel = opt.sel || [];
@@ -313,6 +321,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (const e of sk.entities) {
       if (sel.includes(e)) { ctx.strokeStyle = "#ff9800"; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke(); }
       else if (opt.hover === e) { ctx.strokeStyle = "rgba(30,136,229,.45)"; ctx.lineWidth = 9; ctx.lineCap = "round"; ctx.beginPath(); entPath(ctx, v, e); ctx.stroke(); }
+      const ds = opt.defStyle && !opt.thin ? FS.defLineStyle(e, opt.defStyle) : null;   // sketch tab: colour by how well defined the edge is
+      if (ds) { ctx.save(); ctx.strokeStyle = ds.c; ctx.lineWidth = ds.w; ctx.lineCap = ds.dash ? "butt" : "round"; if (ds.dash) ctx.setLineDash(ds.dash); ctx.beginPath(); entPath(ctx, v, e); ctx.stroke(); ctx.restore(); continue; }
       ctx.strokeStyle = opt.outline || FS.FLOW_COLOR[e.bc.flow]; ctx.lineWidth = (opt.thin ? 2 : 3) * (opt.px || 1); ctx.lineCap = "round";
       ctx.beginPath(); entPath(ctx, v, e); ctx.stroke();
     }
@@ -680,7 +690,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
    - angles with an arc dimension line centred on the vertex
    Placement is kept per dimension (r.doff: offset in model units, r.ang: leader angle) so it follows the geometry. */
 (function (FS) {
-  const GAP = 3, OVER = 6, AL = 10, AW = 3.4, DEF = 30;              // px: ext-line gap / overshoot, arrow length / half-width, default offset
+  const GAP = 2, OVER = 3, AL = 8, AW = 2.7, DEF = 16, STEP = 20;              // px: ext-line gap / overshoot, arrow length / half-width, default offset
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1]], add = (a, b) => [a[0] + b[0], a[1] + b[1]], mul = (a, k) => [a[0] * k, a[1] * k];
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1], len = (a) => Math.hypot(a[0], a[1]), nrm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
   function arrow(g, tip, dir) {        // dir: screen unit vector the arrow points along
@@ -709,6 +719,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     return null;
   };
+  /* Dimension colours: driving amber (bold value), reference gray-teal (thinner, value in parentheses, read-only),
+     selected / hover violet at 2 px, conflicting or over-defining coral red. */
+  FS.DIM_COLORS = { driving: "#FFB547", reference: "#5FA8A0", hot: "#B28CFF", conflict: "#FF5C6C" };
+  FS.DIM_BACK = "rgba(20,26,36,.92)";
+  FS.dimStyle = function (r, opt) {
+    opt = opt || {}; const C = FS.DIM_COLORS, hot = opt.active === r || opt.hover === r, bad = opt.bad && opt.bad.get && opt.bad.get(r);
+    const font = (r.ref ? "500" : "700") + " 12.5px system-ui";
+    if (hot) return { c: C.hot, w: 2, font, hot: true };
+    if (bad) return { c: C.conflict, w: 1, font, bad };
+    if (r.ref) return { c: C.reference, w: 0.75, font };
+    return { c: C.driving, w: 1, font };
+  };
   FS.drawDimensions = function (g, v, sk, opt) {
     opt = opt || {}; const out = [], rs = (sk.rel || []).filter((r) => FS.isDimension(r));
     if (!rs.length) return out;
@@ -717,18 +739,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     try { [lo, hi] = sk.bbox(); } catch (e) { }
     const mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
     g.save(); g.lineCap = "butt"; g.lineJoin = "miter"; const levels = [], ordBases = new Set();
-    const font = "500 12.5px system-ui"; g.font = font; g.textAlign = "center"; g.textBaseline = "middle";
+    g.textAlign = "center"; g.textBaseline = "middle";
+    const later = [];
+    const pill = (x, y, w, h) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, h / 2); else g.rect(x, y, w, h); g.fill(); };
     for (const r of rs) {
       const G = FS.dimGeom(sk, r); if (!G) continue;
-      const sel = opt.active === r, col = sel ? "#e65100" : opt.color || "#0d3c78";
-      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1;
-      const txt = opt.text(r), tw = g.measureText(txt).width + 8, th = 16;
+      const st = FS.dimStyle(r, opt), col = st.c, sel = st.hot;
+      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = st.w; g.font = st.font;
+      const txt = opt.text(r), tw = g.measureText(txt).width + 12, th = 17;
       let box = null;
-      const label = (c) => {               // text with a white backing so it reads over the grid and geometry
-        box = [c[0] - tw / 2, c[1] - th / 2, c[0] + tw / 2, c[1] + th / 2];
-        g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(box[0], box[1], tw, th);
-        if (sel) { g.strokeStyle = col; g.lineWidth = 1.2; g.strokeRect(box[0], box[1], tw, th); g.lineWidth = 1; }
-        g.fillStyle = col; g.fillText(txt, c[0], c[1] + 0.5);
+      const label = (c) => {               // value on a dark pill so the amber / teal / violet text reads on the white sketch (drawn after every line)
+        const bx = box = [c[0] - tw / 2, c[1] - th / 2, c[0] + tw / 2, c[1] + th / 2];
+        later.push(() => { g.font = st.font; g.fillStyle = FS.DIM_BACK; pill(bx[0], bx[1], tw, th);
+          if (sel) { g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath(); if (g.roundRect) g.roundRect(bx[0], bx[1], tw, th, th / 2); else g.rect(bx[0], bx[1], tw, th); g.stroke(); }
+          g.fillStyle = col; g.fillText(txt, c[0], c[1] + 0.5); });
       };
       if (G.kind === "lin" && r.style === "ord" && (r.type === "hdist" || r.type === "vdist")) {
         // ordinate / basepoint: every value measured from the base point, written along a common row
@@ -739,7 +763,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (len(sub(e, a)) > GAP + 1) line(g, add(a, mul(d, GAP)), e);
           const w = g.measureText(t).width + 6;
           g.save(); g.translate(e[0] + (hz ? 0 : 3), e[1] + (hz ? 3 + w : 0)); if (hz) g.rotate(-Math.PI / 2);   // reads upwards, below the row end
-          g.textAlign = "left"; g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(-1, -th / 2, w, th);
+          g.textAlign = "left"; g.fillStyle = FS.DIM_BACK; pill(-3, -th / 2, w + 4, th);
           g.fillStyle = col; g.fillText(t, 2, 0.5); g.restore();
           return hz ? [e[0] - th / 2, e[1] + 3, e[0] + th / 2, e[1] + 3 + w] : [e[0] + 3, e[1] - th / 2, e[0] + 3 + w, e[1] + th / 2];
         };
@@ -758,8 +782,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const span = [Math.min(dot(u, G.p), dot(u, G.q)), Math.max(dot(u, G.p), dot(u, G.q))];
           for (let tries = 0; tries < 12; tries++) {
             const L0 = off >= 0 ? smax + off : smin + off;
-            if (!levels.some((q) => Math.abs(Math.abs(dot(q.n, n)) - 1) < 1e-6 && Math.abs(q.L * dot(q.n, n) - L0) * v.s < 18 && q.s0 < span[1] && span[0] < q.s1)) break;
-            off += side * 22 / v.s;
+            if (!levels.some((q) => Math.abs(Math.abs(dot(q.n, n)) - 1) < 1e-6 && Math.abs(q.L * dot(q.n, n) - L0) * v.s < STEP - 2 && q.s0 < span[1] && span[0] < q.s1)) break;
+            off += side * STEP / v.s;
           }
         }
         const Lv = off >= 0 ? smax + off : smin + off;                      // level of the dimension line along n
@@ -800,7 +824,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           let rot = Math.atan2(dir[1], dir[0]); if (rot > Math.PI / 2) rot -= Math.PI; if (rot < -Math.PI / 2) rot += Math.PI;   // keep the text upright
           const at = G.kind === "diameter" ? add(C, mul(dir, Math.min(R * 0.5, R - tw / 2 - AL))) : add(C, mul(dir, R * 0.55));
           const nn = [Math.sin(rot), -Math.cos(rot)], tc = add(at, mul(nn, th / 2 + 1));
-          g.save(); g.translate(tc[0], tc[1]); g.rotate(rot); g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(-tw / 2, -th / 2, tw, th); g.fillStyle = col; g.fillText(txt, 0, 0.5); g.restore();
+          g.save(); g.translate(tc[0], tc[1]); g.rotate(rot); g.fillStyle = FS.DIM_BACK; pill(-tw / 2, -th / 2, tw, th); g.fillStyle = col; g.fillText(txt, 0, 0.5); g.restore();
           box = [tc[0] - Math.max(tw, th) / 2, tc[1] - Math.max(tw, th) / 2, tc[0] + Math.max(tw, th) / 2, tc[1] + Math.max(tw, th) / 2];
           out.push({ r, box, kind: "rad", c: G.c, R: G.r }); continue;
         }
@@ -835,6 +859,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         out.push({ r, box, kind: "ang", O });
       }
     }
+    for (const f of later) f();
     g.restore();
     return out;
   };
