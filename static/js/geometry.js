@@ -352,6 +352,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.regions = [];        // material assignments: {seed:[x,y], mat:{...}, q: W/m3}
       this.ifaces = {};         // entity id -> "wall" | "open" for fluid|fluid interfaces
       this.regionDefaults = null; this.units = null;   // null: legacy non-dimensional model (see FS.ensureModel)
+      this.patterns = [];       // pattern features {id, src, n, dir, d, nExpr?, dExpr?, def?} (sketchtools.js)
+      this.vars = [];           // design variables {name, v (SI: m, or ° for angles), q} used by dimension expressions
       this.rel = [];            // persistent relations and dimensions (constraints.js)
     }
     add(e) { e.id = this.nextId++; this.entities.push(e); return e; }
@@ -403,7 +405,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return { loops, errors, bad };
     }
-    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, rel: this.rel || [], labels: this.labels || [], airfoil: this.airfoil || undefined, entities: this.entities.map((e) => e.construction ? Object.assign(e.toJSON(), { construction: true }) : e.toJSON()) }; }
+    toJSON() { return { physics: this.physics, mesh: this.mesh, regions: this.regions, ifaces: this.ifaces, regionDefaults: this.regionDefaults, units: this.units, rel: this.rel || [], vars: this.vars && this.vars.length ? this.vars : undefined, patterns: this.patterns && this.patterns.length ? this.patterns : undefined, studies: this.studies && this.studies.length ? this.studies : undefined, labels: this.labels || [], airfoil: this.airfoil || undefined, entities: this.entities.map((e) => { const j = e.toJSON(); j.id = e.id; if (e.construction) j.construction = true; if (e.pat) { j.pat = e.pat; j.patI = e.patI; j.patSrc = e.patSrc; } return j; }) }; }
     static fromJSON(d) {
       const s = new Sketch();
       Object.assign(s.physics, d.physics || {});
@@ -415,7 +417,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (d.airfoil) s.airfoil = JSON.parse(JSON.stringify(d.airfoil));      // an airfoil analysis model (airfoil.js)      // the user's labels on result plots
       s.units = d.units ? Object.assign({}, d.units) : null;
       s.rel = (d.rel || []).map((r) => JSON.parse(JSON.stringify(r)));
-      for (const ed of d.entities || []) { const e = s.add(FS.entityFromJSON(ed)); if (ed.construction) e.construction = true; }
+      s.vars = (d.vars || []).map((v) => ({ name: String(v.name), v: +v.v, q: ["angle", "count"].includes(v.q) ? v.q : "length" }));   // design variables (constraints.js)
+      s.patterns = (d.patterns || []).map((P) => JSON.parse(JSON.stringify(P)));
+      s.studies = (d.studies || []).map((x) => JSON.parse(JSON.stringify(x)));   // saved design-study set-ups   // pattern features (sketchtools.js)
+      for (const ed of d.entities || []) { const e = s.add(FS.entityFromJSON(ed)); if (ed.construction) e.construction = true; if (ed.pat) { e.pat = ed.pat; e.patI = ed.patI; e.patSrc = ed.patSrc; } }
+      // entity ids are kept (relations, interfaces and patterns refer to them); older files without ids number in order
+      if ((d.entities || []).every((ed) => Number.isInteger(ed.id)) && new Set(d.entities.map((ed) => ed.id)).size === s.entities.length) { s.entities.forEach((e, i) => { e.id = d.entities[i].id; }); s.nextId = s.entities.reduce((m, e) => Math.max(m, e.id + 1), 0); }
       return s;
     }
     clone() { return Sketch.fromJSON(JSON.parse(JSON.stringify(this.toJSON()))); }

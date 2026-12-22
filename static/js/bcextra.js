@@ -9,6 +9,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     exp: Math.exp, log: Math.log, ln: Math.log, sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, min: Math.min, max: Math.max, pow: Math.pow };
   const ARITY = { min: 2, max: 2, pow: 2 };
   const CONST = { pi: Math.PI, e: Math.E };
+  FS.exprReserved = (n) => n in FN || n in CONST;        // names a sketch variable may not take
   const OPS = { "+": [1, "L"], "-": [1, "L"], "*": [2, "L"], "/": [2, "L"], "^": [4, "R"], "neg": [3, "R"] };
   FS.compileExpr = function (src, vars) {
     vars = vars || ["x", "y", "s", "r", "t"];
@@ -85,6 +86,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return { Nu, Ra, Pr, note: "Ra < 1e12" };
     } },
   ];
+  /* natural convection between vertical parallel fins (Bar-Cohen & Rohsenow 1984, symmetric isothermal plates):
+     Nu_S = h S / k = [576 / El² + 2.873 / El^½]^(−½),  El = Ra_S S / L,  Ra_S = g β ΔT S³ / (ν α).
+     S: gap between fins, L: fin length along gravity, dT: surface − air. Properties at the film temperature. */
+  FS.finChannelH = function (mat, Tinf, dT, S, L, g, pref) {
+    dT = Math.max(Math.abs(dT), 0.5);
+    const p = FS.matProps(mat, Tinf + dT / 2, pref), nu = p.mu / p.rho, al = p.k / (p.rho * p.cp), beta = p.beta || 1 / (Tinf + dT / 2);
+    const Ra = (g || 9.81) * beta * dT * S ** 3 / (nu * al), El = Ra * S / L;
+    const Nu = Math.pow(576 / (El * El) + 2.873 / Math.sqrt(El), -0.5);
+    return { h: Nu * p.k / S, Nu, El, Ra };
+  };
   FS.correlationH = function (id, mat, Tfilm, pref, U, dT, L, g) {
     const c = FS.CORRELATIONS.find((x) => x.id === id), p = FS.matProps(mat, Tfilm, pref);
     const r = c.nu(p, U, dT, L, g); r.h = r.Nu * p.k / L; r.k = p.k; return r;

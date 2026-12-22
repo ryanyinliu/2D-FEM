@@ -377,7 +377,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             }
           }
           else if (h === "flux") this.flux.push([b, +e.bc.heatVal[0]]);
-          else if (h === "convection") this.robin.push([b, +e.bc.heatVal[0], +e.bc.heatVal[1]]);
+          else if (h === "convection") { this.robin.push([b, +e.bc.heatVal[0], +e.bc.heatVal[1]]); if (e.bc.hcorr && e.bc.hcorr.Sv) (this.liveH = this.liveH || []).push({ r: this.robin[this.robin.length - 1], c: e.bc.hcorr, b }); }
           else if (h === "radiation") this.rad.push([b, +e.bc.heatVal[0], +e.bc.heatVal[1]]);
           else if (h === "convrad") { this.robin.push([b, +e.bc.heatVal[0], +e.bc.heatVal[1]]); this.rad.push([b, +e.bc.heatVal[2], +e.bc.heatVal[1]]); }
         }
@@ -956,6 +956,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.log("  Stokes/conduction start (s = 0)");
       let [ok, Us] = await this.newton(U, 0, tol, this.flow ? 3 : 40, hist);     // heat only: converge fully (radiation is nonlinear)
       U = Us;
+      if (!this.flow && this.liveH && this.liveH.length) {
+        /* live natural-convection coefficients (fin channels, bcextra.js): h depends on the surface temperature, so
+           conduction and h are iterated until h changes by less than 0.2 % (usually 4-6 passes) */
+        const m = this.m, air = FS.matById("air");
+        for (let pass = 0; pass < 25; pass++) {
+          let sT = 0, sw = 0;
+          for (const L of this.liveH) for (let a = 0; a < 3; a++) { const n = m.bNodes[3 * L.b + a]; sT += U[this.oT + n]; sw++; }
+          const Tinf = this.liveH[0].r[2], Tm = sT / sw;
+          let worst = 0;
+          for (const L of this.liveH) { const r = FS.finChannelH(air, Tinf, Tm - Tinf, L.c.Sv, L.c.Lv, +this.ph.g || 9.81, this.ph.pref), h1 = pass ? 0.5 * L.r[1] + 0.5 * r.h : r.h; worst = Math.max(worst, Math.abs(h1 - L.r[1]) / h1); L.r[1] = h1; L.c.h = h1; L.c.Nu = r.Nu; }
+          this.info.liveH = { h: this.liveH[0].r[1], dT: Tm - Tinf, passes: pass + 1 };
+          [ok, Us] = await this.newton(U, 0, tol, 40, hist); U = Us;
+          if (worst < 2e-3) break;
+        }
+        this.log(`  fin-channel convection: h = ${this.info.liveH.h.toFixed(2)} W/(m²·K) at a mean surface rise of ${this.info.liveH.dT.toFixed(1)} K (${this.info.liveH.passes} passes)`);
+      }
       if (this.flow) {
         /* Continuation in s (convection, buoyancy and heat sources ramp from 0 to 1). Intermediate steps are
            solved loosely (only the end point must be exact). Newton falls back on a few Picard (Oseen)
@@ -1341,7 +1357,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         else if (h === "convection" || h === "radiation" || h === "convrad") for (let g = 0; g < 3; g++) {
           let T = 0; for (let a = 0; a < 3; a++) T += NE[g][a] * this.U[this.oT + m.bNodes[3 * b + a]];
           const Tinf = +e.bc.heatVal[1], w = m.bw[3 * b + g];
-          if (h !== "radiation") q -= +e.bc.heatVal[0] * (T - Tinf) * w;
+          if (h !== "radiation") q -= (e.bc.hcorr && e.bc.hcorr.h ? e.bc.hcorr.h : +e.bc.heatVal[0]) * (T - Tinf) * w;   // (live fin-channel h when set)
           if (h !== "convection") q -= +e.bc.heatVal[h === "radiation" ? 0 : 2] * SIGMA * (T ** 4 - Tinf ** 4) * w;
         }
       }

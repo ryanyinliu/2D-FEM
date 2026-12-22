@@ -389,13 +389,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         let t = "";
         const U = FS.U, V3 = (x, q) => U.fmt(+x, q, 3);
         if (opt.internal && opt.internal.has(e.id)) continue;           // interfaces between areas carry no BC label
+        if (e.pat) continue;                                             // pattern copies carry their source's condition: one label is enough
         const f = e.bc.flow, fv = e.bc.flowVal, ph = sk.physics || {};
         if (ph.struct && ph.struct.on) {                                   // structural: supports and loads
           const sb = e.bc.sbc || "free", sv = e.bc.sval || [0, 0], vec = (q) => sv[1] ? `(${V3(sv[0], q)}, ${V3(sv[1], q)})` : V3(sv[0], q);
           t = ({ fixed: "fixed", roller: "roller", pressure: "p=" + V3(sv[0], "stress"), traction: "t=" + vec("stress"), force: "F=" + (sv[1] ? `(${(+sv[0]).toPrecision(3)}, ${(+sv[1]).toPrecision(3)}) N` : (+sv[0]).toPrecision(3) + " N"), disp: "u=" + vec("length") })[sb] || "";
         } else if (ph.mag && ph.mag.on) t = "";
         else if (f !== "wall") t += ({ inlet: "inlet " + (+fv[1] === 2 ? "f(x,y,s)" : V3(fv[0], "velocity")), moving: "moving " + V3(Math.hypot(+fv[0], +fv[1]), "velocity"), rotating: "ω=" + V3(fv[0], "angvel"), flowrate: "Q=" + V3(fv[0], "flowline"), pressure: "p=" + V3(fv[0], "pressure"), periodic: "periodic" + (e.bc.per && +e.bc.per.dp ? " Δp=" + V3(e.bc.per.dp, "pressure") : ""), outlet: "outlet", slip: "symmetry" })[f] || f;
-        if (e.bc.heat !== "insulated" && !(ph.struct && ph.struct.on) && !(ph.mag && ph.mag.on)) t += (t ? " · " : "") + ({ temperature: e.bc.texpr ? "T(x,y,s)" : "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature"), radiation: "ε=" + (+e.bc.heatVal[0]).toPrecision(2) + ", T_sur=" + V3(e.bc.heatVal[1], "temperature"), convrad: "h=" + V3(e.bc.heatVal[0], "htc") + ", ε=" + (+e.bc.heatVal[2]).toPrecision(2) })[e.bc.heat];
+        if (e.bc.heat !== "insulated" && !(ph.struct && ph.struct.on) && !(ph.mag && ph.mag.on)) t += (t ? " · " : "") + ({ temperature: e.bc.texpr ? "T(x,y,s)" : "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: e.bc.hcorr ? "h: fin channel" + (e.bc.hcorr.h ? " ≈ " + V3(e.bc.hcorr.h, "htc") : "") + ", T∞=" + V3(e.bc.heatVal[1], "temperature") : "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature"), radiation: "ε=" + (+e.bc.heatVal[0]).toPrecision(2) + ", T_sur=" + V3(e.bc.heatVal[1], "temperature"), convrad: "h=" + V3(e.bc.heatVal[0], "htc") + ", ε=" + (+e.bc.heatVal[2]).toPrecision(2) })[e.bc.heat];
         if (!t) continue;
         const p = e.point(e.kind === "circle" ? 0.125 : 0.5), w = ctx.measureText(t).width + 10, ab = opt.arrowBoxes || [];
         const ov = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];

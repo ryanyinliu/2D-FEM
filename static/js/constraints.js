@@ -30,20 +30,22 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.isDimension = (r) => ["length", "radius", "diameter", "distance", "hdist", "vdist", "angle"].includes(r.type);
 
   /* implicit relations from the current geometry: shared endpoints, endpoints lying on another edge */
+  const ownEnts = (sk) => sk.entities.filter((e) => !e.pat);    // pattern-feature copies are rebuilt from their source, never solved
+  FS.ownEntities = ownEnts;
   function implicit(sk, tol) {
-    const out = [], pts = [];
-    for (const e of sk.entities) for (const k of FS.pointKeys(e)) if (k !== "c" && !(e.kind === "spline" && k[0] === "k")) pts.push({ e: e.id, k, p: FS.pointOf(e, k) });   // spline knots: only its ends join other edges
+    const out = [], pts = [], ents = ownEnts(sk);
+    for (const e of ents) for (const k of FS.pointKeys(e)) if (k !== "c" && !(e.kind === "spline" && k[0] === "k")) pts.push({ e: e.id, k, p: FS.pointOf(e, k) });   // spline knots: only its ends join other edges
     const seen = new Set();
     for (let i = 0; i < pts.length; i++) {
       if (seen.has(i)) continue;
       for (let j = i + 1; j < pts.length; j++) if (!seen.has(j) && Math.hypot(pts[i].p[0] - pts[j].p[0], pts[i].p[1] - pts[j].p[1]) <= tol) { out.push({ type: "coincident", pa: pts[i], pb: pts[j], implicit: true }); seen.add(j); }
     }
-    const box = new Map(sk.entities.map((e) => {
+    const box = new Map(ents.map((e) => {
       const P = e.kind === "line" ? [e.p0, e.p1] : e.kind === "spline" ? e.pts : e.c ? [[e.c[0] - e.r, e.c[1] - e.r], [e.c[0] + e.r, e.c[1] + e.r]] : null; if (!P) return [e.id, null];
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
       const m = tol + (e.kind === "spline" ? 0.25 * Math.max(x1 - x0, y1 - y0) : 0);      // a spline can bulge a little past its points
       return [e.id, [x0 - m, y0 - m, x1 + m, y1 + m]]; }));
-    for (const q of pts) for (const e of sk.entities) {
+    for (const q of pts) for (const e of ents) {
       if (e.id === q.e) continue;
       const b = box.get(e.id); if (b && (q.p[0] < b[0] || q.p[0] > b[2] || q.p[1] < b[1] || q.p[1] > b[3])) continue;     // cheap reject before projecting
       const pr = e.project(q.p); if (pr.t <= 1e-6 || pr.t >= 1 - 1e-6 && !!e.endpoints()) continue;
@@ -118,12 +120,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   }
   FS.solveRelations = function (sk, opt) {
     opt = opt || {};
+    FS.applyVars(sk);                                              // dimensions written as expressions take their values from the variables
+    if (opt.drag) { const de = sk.byId(opt.drag.pt.e); if (!de || de.pat) return { ok: true, maxRes: 0, dof: null }; }   // a pattern copy follows its source
+    const res = solveRel(sk, opt);
+    if (res.ok && !opt.drag && FS.regenPatterns) FS.regenPatterns(sk);
+    return res;
+  };
+  function solveRel(sk, opt) {
     const rel = (sk.rel || []).filter((r) => !r.off && !r.ref);   // (reference dimensions only measure)
     for (const r of rel) if (r.type === "fix" && !r.at) { const e = r.pa ? sk.byId(r.pa.e) : sk.byId(r.a); if (e) r.at = r.pa ? FS.pointOf(e, r.pa.k) : getP(e); }   // a Fix without a stored position holds the current one
     const scale = sk.scale(), tol = 1e-6 * scale;
     const all = implicit(sk, tol).concat(rel);
     if (!all.length && !opt.drag) return { ok: true, maxRes: 0, dof: null };
-    const ents = sk.entities, idx = new Map(); let n = 0;
+    const ents = ownEnts(sk), idx = new Map(); let n = 0;
     for (const e of ents) { idx.set(e.id, n); n += npOf(e); }
     const x0 = new Float64Array(n); for (const e of ents) getP(e).forEach((v, i) => { x0[idx.get(e.id) + i] = v; });
     const kindOf = new Map(ents.map((e) => [e.id, e.kind === "spline" ? e : e.kind])), npId = new Map(ents.map((e) => [e.id, npOf(e)]));
@@ -184,7 +193,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       dof = n - sparseRank(rows);
     }
     return { ok, maxRes, dof, n };
-  };
+  }
   /* state of the sketch for the "fully defined" lamp: full (0 DOF), under (DOF left), conflict (relations
      cannot all be met), unknown (too large to rank) or empty */
   FS.sketchStatus = function (sk) {
@@ -192,7 +201,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const r = FS.solveRelations(sk, { dof: true });
     if (!r.ok) return { state: "conflict", dof: null };
     let dof = r.dof;
-    if (dof == null && r.n == null) dof = sk.entities.reduce((a, e) => a + npOf(e), 0);   // no relations at all: every parameter is free
+    if (dof == null && r.n == null) dof = ownEnts(sk).reduce((a, e) => a + npOf(e), 0);   // no relations at all: every parameter is free
     if (dof == null) return { state: "unknown", dof: null };
     return { state: dof === 0 ? "full" : "under", dof };
   };
@@ -200,7 +209,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      (touched by a relation that over-defines it), and the relations that conflict (cannot be met) or are
      redundant (met, but already implied by the others). Returns { ent: Map(id → state), bad: Map(relation → "conflict" | "over"), state }. */
   FS.sketchDiagnose = function (sk) {
-    const out = { ent: new Map(), bad: new Map(), state: "empty" }, ents = sk.entities; if (!ents.length) return out;
+    const out = diagnose(sk);
+    for (const e of sk.entities) if (e.pat && out.ent.has(e.patSrc)) out.ent.set(e.id, out.ent.get(e.patSrc));
+    return out;
+  };
+  function diagnose(sk) {
+    const out = { ent: new Map(), bad: new Map(), state: "empty" }, ents = ownEnts(sk); if (!ents.length) return out;
     const user = (sk.rel || []).filter((r) => !r.off && !r.ref), scale = sk.scale(), tol = 1e-6 * scale;
     const all = implicit(sk, tol).concat(user), idx = new Map(); let n = 0;
     for (const e of ents) { idx.set(e.id, n); n += npOf(e); }
@@ -235,7 +249,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       out.ent.set(e.id, overEnt.has(e.id) ? "over" : all1 ? "full" : "under"); }
     out.state = [...out.bad.values()].includes("conflict") ? "conflict" : out.bad.size ? "over" : n - rk === 0 ? "full" : "under"; out.dof = n - rk;
     return out;
-  };
+  }
   // the value a dimension measures in the sketch as it stands (for reference dimensions)
   FS.measureDim = function (sk, r) {
     const P = (q) => { const e = sk.byId(q.e); return e ? FS.pointOf(e, q.k) : null; }, E = (id) => sk.byId(id);
@@ -302,7 +316,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      independent of those already kept), so the result is never over-defined. All values are measured from
      the geometry as it stands, so nothing moves. Splines are held with Fix. Returns { added, dof }. */
   FS.autoDimension = function (sk) {
-    const ents = sk.entities; sk.rel = sk.rel || []; if (!ents.length) return { added: 0, dof: 0 };
+    const ents = ownEnts(sk); sk.rel = sk.rel || []; if (!ents.length) return { added: 0, dof: 0 };
     const scale = sk.scale(), tol = 1e-6 * scale, idx = new Map(); let n = 0;
     for (const e of ents) { idx.set(e.id, n); n += npOf(e); }
     const params = new Map(ents.map((e) => [e.id, getP(e)])), byId = new Map(ents.map((e) => [e.id, e]));
@@ -404,6 +418,71 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
     } catch (e) { /* keep what was added */ }
     return { added, dof };
+  };
+
+  /* ---- design variables: named values that drive dimensions through expressions ("gap", "2*gap + 1")
+     sk.vars = [{name, v, q}] with v in SI (m; degrees for angles). A driving dimension r may hold r.expr, written in
+     the display unit of its quantity at the time (r.ef = SI per display unit, so a later unit change keeps its meaning);
+     variables of the same quantity enter the expression in that unit. */
+  FS.dimQuantity = (r) => r.type === "angle" ? "angle" : "length";
+  FS.varNameError = function (sk, name, self) {
+    if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name || "")) return "Use letters, digits and _ (starting with a letter)";
+    if (FS.exprReserved && FS.exprReserved(name)) return `“${name}” is a function or constant name`;
+    if ((sk.vars || []).some((v) => v !== self && v.name === name)) return `“${name}” already exists`;
+    return null;
+  };
+  FS.exprNames = (src) => (String(src).match(/[A-Za-z_][A-Za-z_0-9]*/g) || []);
+  // the value of r.expr in SI, or throws with a readable message
+  // an expression of quantity q (length, angle or count): variables of q in the display unit ef, counts as plain numbers
+  const QN = { length: "a length", angle: "an angle", count: "a count" };
+  FS.evalExpr = function (sk, src, q, ef) {
+    ef = q === "count" ? 1 : ef || 1;
+    const vs = (sk.vars || []).filter((v) => v.q === q || v.q === "count");
+    for (const n of FS.exprNames(src)) { const o = (sk.vars || []).find((v) => v.name === n); if (o && o.q !== q && o.q !== "count") throw new Error(`“${n}” is ${QN[o.q]}; this value is ${QN[q]}`); }
+    const f = FS.compileExpr(src, vs.map((v) => v.name)), env = {};
+    for (const v of vs) env[v.name] = v.q === "count" ? v.v : v.v / ef;
+    const x = f(env) * ef;
+    if (!isFinite(x)) throw new Error("the expression has no finite value");
+    return x;
+  };
+  FS.evalDimExpr = function (sk, r, src, ef) {
+    src = src == null ? r.expr : src; ef = ef || r.ef || 1;
+    const x = FS.evalExpr(sk, src, FS.dimQuantity(r), ef);
+    if (!(x > 0) && r.type !== "angle") throw new Error("the expression gives " + (+(x / ef).toPrecision(4)) + ", not a positive size");
+    return x;
+  };
+  // sets every expression-driven dimension from the variables; returns [{r, err}] for those that cannot be evaluated
+  FS.applyVars = function (sk) {
+    const bad = [];
+    for (const r of sk.rel || []) if (r.expr && !r.ref) { try { r.v = FS.evalDimExpr(sk, r); delete r.exprErr; } catch (e) { r.exprErr = e.message; bad.push({ r, err: e.message }); } }
+    for (const e of sk.entities) { const c = e.bc && e.bc.hcorr; if (!c || e.pat) continue;   // live fin-channel convection: gap S and length L may be expressions
+      try { for (const k of ["S", "L"]) { const x = isFinite(+c[k]) && String(c[k]).trim() !== "" ? +c[k] * (c.ef || 1) : FS.evalExpr(sk, String(c[k]), "length", c.ef || 1); if (!(x > 0)) throw new Error(`the fin ${k === "S" ? "gap" : "length"} ${c[k]} is not positive`); c[k + "v"] = x; } delete c.err; }
+      catch (er) { c.err = er.message; bad.push({ e, err: er.message }); } }
+    for (const P of sk.patterns || []) {                      // pattern features: count and spacing may be expressions too
+      try {
+        if (P.nExpr) { const n = Math.round(FS.evalExpr(sk, P.nExpr, "count")); if (!(n >= 1 && n <= (FS.MAX_COUNT || 500))) throw new Error(`the count ${P.nExpr} = ${n} is not a whole number from 1 to ${FS.MAX_COUNT || 500}`); P.n = n; }
+        if (P.dExpr) { const d = FS.evalExpr(sk, P.dExpr, "length", P.def); if (!(d > 0)) throw new Error(`the spacing ${P.dExpr} is not positive`); P.d = d; }
+        delete P.err;
+      } catch (e) { P.err = e.message; bad.push({ p: P, err: e.message }); }
+    }
+    return bad;
+  };
+  FS.varUses = (sk, name) => (sk.rel || []).filter((r) => r.expr && !r.ref && FS.exprNames(r.expr).includes(name));
+  FS.varPatterns = (sk, name) => (sk.patterns || []).filter((P) => [P.nExpr, P.dExpr].some((x) => x && FS.exprNames(x).includes(name)));
+  FS.varCorr = (sk, name) => sk.entities.filter((e) => !e.pat && e.bc && e.bc.hcorr && ["S", "L"].some((k) => typeof e.bc.hcorr[k] === "string" && FS.exprNames(e.bc.hcorr[k]).includes(name)));
+  FS.varUseCount = (sk, name) => FS.varUses(sk, name).length + FS.varPatterns(sk, name).length + (FS.varCorr(sk, name).length ? 1 : 0);
+  FS.renameVar = function (sk, v, name) {
+    const re = new RegExp("\\b" + v.name + "\\b", "g");
+    for (const r of sk.rel || []) if (r.expr) r.expr = r.expr.replace(re, name);
+    for (const P of sk.patterns || []) { if (P.nExpr) P.nExpr = P.nExpr.replace(re, name); if (P.dExpr) P.dExpr = P.dExpr.replace(re, name); }
+    for (const e of sk.entities) { const c = e.bc && e.bc.hcorr; if (c) for (const k of ["S", "L"]) if (typeof c[k] === "string") c[k] = c[k].replace(re, name); }
+    v.name = name;
+  };
+  // removing a variable freezes the dimensions that used it at their current values
+  FS.deleteVar = function (sk, v) {
+    for (const r of FS.varUses(sk, v.name)) { delete r.expr; delete r.ef; delete r.exprErr; }
+    for (const P of FS.varPatterns(sk, v.name)) { if (P.nExpr && FS.exprNames(P.nExpr).includes(v.name)) delete P.nExpr; if (P.dExpr && FS.exprNames(P.dExpr).includes(v.name)) delete P.dExpr; }
+    sk.vars = (sk.vars || []).filter((x) => x !== v);
   };
   FS.relationEntities = (r) => [r.a, r.b, r.pa && r.pa.e, r.pb && r.pb.e].filter((v) => v != null);
 })(FS);

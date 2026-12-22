@@ -334,6 +334,36 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     sk.mesh.zones.push({ type: "rect", a: [0.029, 0], b: [0.051, 0.1], h: 0.0025 });
     return sk;
   };
+  /* Heat-sink design study (natural convection, as in the classic fin-count studies): a plate-fin aluminium heat sink
+     (side view) on a 100 mm base heated with 1500 W/m² from below (150 W per metre of depth: 6 W for a 40 mm deep
+     sink) and cooled by room air at 20 °C rising between the fins. The aluminium is solved for conduction; every
+     air-side surface has the natural-convection coefficient of a vertical fin channel (Bar-Cohen & Rohsenow), worked
+     out from the gap S, the fin length L and the surface temperature, and iterated with the solution.
+     The fins are one fin repeated by a live linear pattern: the variable n sets how many, and the spacing (W − t)/(n − 1)
+     spreads them across the base. Too few fins give too little area; too many choke the air between them, so the
+     peak temperature has a minimum at some n. Two design studies are set up: n from 5 to 25 and L from 30 to 50 mm. */
+  FS.heatSinkStudy = function (o) {
+    o = Object.assign({ n: 9, L: 0.04, t: 0.0015, W: 0.1, q: 1500 }, o || {});
+    const sk = FS.newSketch({ system: "mm", over: {} }), Ln = (a, b) => sk.add(new FS.Line(a, b));
+    const W = o.W, tb = 0.005, x0 = -W / 2;
+    const base = Ln([x0, 0], [-x0, 0]), bR = Ln([-x0, 0], [-x0, tb]), bT = Ln([-x0, tb], [x0, tb]), bL = Ln([x0, tb], [x0, 0]);
+    const f1 = Ln([x0, tb], [x0, tb + o.L]), f2 = Ln([x0, tb + o.L], [x0 + o.t, tb + o.L]), f3 = Ln([x0 + o.t, tb + o.L], [x0 + o.t, tb]);
+    base.bc.heat = "flux"; base.bc.heatVal = [o.q, 0];
+    const hc = { S: "(W - t)/(n - 1) - t", L: "L", ef: 1e-3 };
+    for (const e of [bR, bT, bL, f1, f2, f3]) { e.bc.heat = "convection"; e.bc.heatVal = [5, 293.15]; e.bc.hcorr = Object.assign({}, hc); }
+    for (const e of [f1, f2, f3]) e.h = 0.0005;
+    sk.regionDefaults = { outer: FS.matCopy(FS.matById("al")), inner: FS.matCopy(FS.matById("al")) };
+    sk.vars = [{ name: "n", v: o.n, q: "count" }, { name: "L", v: o.L, q: "length" }, { name: "t", v: o.t, q: "length" }, { name: "W", v: W, q: "length" }];
+    const H_ = (a) => ({ type: "horizontal", a: a.id }), V_ = (a) => ({ type: "vertical", a: a.id });
+    sk.rel.push(H_(base), V_(bR), H_(bT), V_(bL), V_(f1), H_(f2), V_(f3),
+      { type: "length", a: base.id, v: W, expr: "W", ef: 1e-3 }, { type: "length", a: f1.id, v: o.L, expr: "L", ef: 1e-3 },
+      { type: "length", a: f3.id, v: o.L, expr: "L", ef: 1e-3 }, { type: "length", a: f2.id, v: o.t, expr: "t", ef: 1e-3 });
+    sk.patterns = [{ id: 1, src: [f1.id, f2.id, f3.id], n: o.n, dir: [1, 0], d: (W - o.t) / (o.n - 1), nExpr: "n", dExpr: "(W - t)/(n - 1)", def: 1e-3 }];
+    sk.studies = [{ name: "Number of fins n = 5 … 25", id: "var:n", lo: 5, hi: 25, n: 11, out: "Tmax" }, { name: "Fin length L = 30 … 50 mm", id: "var:L", lo: 0.03, hi: 0.05, n: 5, out: "Tmax" }];
+    Object.assign(sk.physics, { solveFlow: false, solveHeat: true, h: 0.002, Tref: 293.15, g: 9.81, gdir: [0, -1], showField: "T" });
+    FS.solveRelations(sk);
+    return sk;
+  };
   const C = 273.15;
 
   FS.EXAMPLES = [
@@ -424,5 +454,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       about: "NACA 0012, chord 1 m in air at Re = 1000, α = 4°, far field 10 chords upstream and 20 downstream. Results → Airfoil: lift, drag (pressure + friction), pitching moment about c/4, Cp on both surfaces, convergence, and a 0–10° sweep with the lift curve and drag polar. Change the section (any NACA 4-digit), Re and α there.",
       make() { return FS.airfoilCase({ code: "0012", Re: 1000, alpha: 4 }); }
     },
+    {
+      name: "Heat-sink design study: fin count and length",
+      about: "A passive plate-fin aluminium heat sink on a 100 mm base heated with 1500 W/m² (150 W per metre of depth: 6 W for a 40 mm deep sink), cooled by 20 °C room air rising between the fins (natural convection; h from the Bar-Cohen–Rohsenow fin-channel correlation, updated with the gap, the fin length and the temperature). The fins are a live linear pattern: the variable n sets the number of fins, L their length. Too few fins give too little area, too many choke the flow. Two design studies are set up (Design study button): n from 5 to 25, and L from 30 to 50 mm; each run rebuilds the sketch, meshes it and solves for the steady temperature.",
+      make() { return FS.heatSinkStudy(); }
+    }
   ];
 })(FS);

@@ -799,7 +799,7 @@
       else h += btn("refine", "refine", "Sizes") + btn("madd:circle", "circle", "+ Circle") + btn("madd:rect", "rect", "+ Box") + btn("madd:poly", "line", "+ Polygon") + btn("madd:point", "probe", "+ Point") +
         btn("marcs", "carc", "Radii") + btn("mcorners", "refine", "Corners") + btn("msize", "sliders", "Size map", st.showSize) + btn("mquality", "sum", "Quality") + btn("mesh", "mesh", "Mesh", false, "big green");
     } else if (st.tab === "solve") {
-      h += btn("phys", "phys", "Physics") + (st.sk.physics.struct && st.sk.physics.struct.on ? "" : btn("trans", "clock", st.sk.physics.transient && st.sk.physics.transient.on ? "Transient" : "Steady", !!(st.sk.physics.transient && st.sk.physics.transient.on))) + btn("check", "sum", "Check") + btn("sweep", "linpat", "Sweep") + btn("vibrant", "neonflow", "Vibrant") + btn("solve", "play", "Solve", false, "big green");
+      h += btn("phys", "phys", "Physics") + (st.sk.physics.struct && st.sk.physics.struct.on ? "" : btn("trans", "clock", st.sk.physics.transient && st.sk.physics.transient.on ? "Transient" : "Steady", !!(st.sk.physics.transient && st.sk.physics.transient.on))) + btn("check", "sum", "Check") + btn("sweep", "linpat", "Design study") + btn("vibrant", "neonflow", "Vibrant") + btn("solve", "play", "Solve", false, "big green");
     } else {
       const s = st.solver;
       const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["diss", "Φ"], ["T", "T"]].concat(s && s.sa ? [["nut", "ν<sub>t</sub>"]] : []);
@@ -1622,7 +1622,9 @@
     let heatIn = "";
     if (bc.heat === "temperature") heatIn = chipRow("tmode", [["val", "Value"], ["expr", "Expression"]], bc.texpr ? "expr" : "val") + (bc.texpr != null ? `<div class="field" style="margin-top:8px"><label for="tx">T(x, y, s) in K (SI: x, y in m; s = 0…1 along the edge)</label><input id="tx" type="text" value="${(bc.texpr || "").replace(/"/g, "&quot;")}" placeholder="e.g. 300 + 50*s" spellcheck="false" autocapitalize="off"></div>` : sliderU("hv0", "Temperature T", bc.heatVal[0], "temperature", U.nd() ? 0 : 250, U.nd() ? 1 : 450));
     if (bc.heat === "flux") heatIn = sliderU("hv0", "Heat flux into the domain q″", bc.heatVal[0], "heatflux", U.nd() ? -10 : -1e5, U.nd() ? 10 : 1e5);
-    if (bc.heat === "convection") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div>${bc.corr ? `<div class="sub">From ${bc.corr.name}: Nu = ${fU(bc.corr.Nu, "ratio", 4)}</div>` : ""}<button class="btn block" id="bCorr" style="margin-top:6px">h from a correlation…</button>`;
+    if (bc.heat === "convection" && bc.hcorr) heatIn = `<div class="sub"><b>Natural convection between vertical fins</b> (Bar-Cohen &amp; Rohsenow): h follows the gap S = <code>${escA(bc.hcorr.S)}</code>${bc.hcorr.Sv ? " = " + fU(bc.hcorr.Sv, "length", 3) : ""}, the fin length L = <code>${escA(bc.hcorr.L)}</code>${bc.hcorr.Lv ? " = " + fU(bc.hcorr.Lv, "length", 3) : ""} and the surface temperature, and is updated during the solve${bc.hcorr.h ? `; last solve: h = <b>${fU(bc.hcorr.h, "htc", 3)}</b>` : ""}.${bc.hcorr.err ? ` <b style="color:var(--bad)">${escA(bc.hcorr.err)}</b>` : ""}</div>
+      <div class="row">${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div><button class="btn block" id="bFixH" style="margin-top:6px">Use a fixed h instead</button>`;
+    else if (bc.heat === "convection") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div>${bc.corr ? `<div class="sub">From ${bc.corr.name}: Nu = ${fU(bc.corr.Nu, "ratio", 4)}</div>` : ""}<button class="btn block" id="bCorr" style="margin-top:6px">h from a correlation…</button>`;
     if (bc.heat === "radiation") heatIn = `<div class="row">${inpU("hv0", "Emissivity ε", bc.heatVal[0], "ratio", "0…1, grey surface")}${inpU("hv1", "Surroundings T_sur", bc.heatVal[1], "temperature")}</div><div class="sub">q″ = εσ(T⁴ − T_sur⁴) leaves the surface (absolute temperatures).</div>`;
     if (bc.heat === "convrad") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞ = T_sur", bc.heatVal[1], "temperature")}${inpU("hv2", "Emissivity ε", bc.heatVal[2] == null ? 0.9 : bc.heatVal[2], "ratio")}</div>`;
     const pq = (i) => /°$/.test(e.paramNames()[i]) ? "angle" : "length";
@@ -1672,7 +1674,7 @@
       }, false));
       root.querySelectorAll("[data-heat]").forEach((b) => b.onclick = () => apply((x) => {
         const h = b.dataset.heat; if (h !== x.bc.heat) { if (h === "radiation") x.bc.heatVal = [0.9, Tdef]; if (h === "convrad") x.bc.heatVal = [10, Tdef, 0.9]; if (h === "convection") x.bc.heatVal = [10, Tdef]; if (h === "temperature") x.bc.heatVal = [Tdef, 0]; }
-        x.bc.heat = h; x.bc.corr = null;
+        x.bc.heat = h; x.bc.corr = null; delete x.bc.hcorr;
       }, false));
       root.querySelectorAll("[data-tmode]").forEach((b) => b.onclick = () => apply((x) => { x.bc.texpr = b.dataset.tmode === "expr" ? (x.bc.texpr || `${+x.bc.heatVal[0] || 0}`) : null; }, false));
       const exprIn = (id, key, label) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { try { FS.compileExpr(el.value); } catch (err) { return toast(`${label}: ${err.message}`, true, 5000); } snapshot(); for (const x of st.sel) x.bc[key] = el.value.trim(); changed(false); toast(`${label} set`); }; };
@@ -1698,7 +1700,8 @@
       root.querySelectorAll("[data-idir]").forEach((b) => b.onclick = () => apply((x) => { x.bc.flowVal[2] = b.dataset.idir === "a" ? Math.round(Math.atan2(-edgeNormal(x)[1], -edgeNormal(x)[0]) * R2D) : null; }, false));
       bind("ia", "angle", (x, v) => { x.bc.flowVal[2] = v; });
       const hq = { temperature: "temperature", flux: "heatflux", convection: "htc", radiation: "ratio", convrad: "htc" }[bc.heat] || "temperature";
-      bind("hv0", hq, (x, v) => { x.bc.heatVal[0] = v; }); bind("hv1", "temperature", (x, v) => { x.bc.heatVal[1] = v; }); bind("hv2", "ratio", (x, v) => { x.bc.heatVal[2] = v; });
+      bind("hv0", hq, (x, v) => { x.bc.heatVal[0] = v; delete x.bc.hcorr; });
+      { const fx = root.querySelector("#bFixH"); if (fx) fx.onclick = () => { snapshot(); for (const x of st.sel) if (x.bc.hcorr) { if (x.bc.hcorr.h) x.bc.heatVal[0] = +x.bc.hcorr.h.toPrecision(4); delete x.bc.hcorr; } changed(false); bcSheet(); toast("Fixed h: set its value"); }; } bind("hv1", "temperature", (x, v) => { x.bc.heatVal[1] = v; }); bind("hv2", "ratio", (x, v) => { x.bc.heatVal[2] = v; });
       const eh = root.querySelector("#eh");
       eh.onchange = () => { const v = numU(eh.value, "length"); snapshot(); for (const x of st.sel) x.h = v != null && v > 0 ? v : null; changed(true); };
       const bEq = root.querySelector("#bEq"); if (bEq) bEq.onclick = () => eqCurveSheet(e);
@@ -2744,6 +2747,7 @@
       const u = U.unit("length"), unit = u && u !== "–" && u !== "-" && !U.nd() ? " " + u : "";
       t = r.type === "diameter" || r.dia ? "Ø" + n : r.type === "radius" ? "R" + n : n + unit;
     }
+    if (r.expr && !r.ref) { const e = r.expr.trim(); t = (r.exprErr ? "⚠ " : "") + (/^[A-Za-z_][A-Za-z_0-9]*$/.test(e) ? e + " = " : "Σ ") + t; }   // driven by a variable / an expression
     return r.ref ? "(" + t + ")" : t;
   }
   function hitDim(x, y) { for (const h of st.dimHits || []) if (h.box && x >= h.box[0] - 4 && x <= h.box[2] + 4 && y >= h.box[1] - 4 && y <= h.box[3] + 4) return h; return null; }
@@ -2754,6 +2758,83 @@
     else if (h.kind === "ang") r.doff = Math.max(1e-12, Math.hypot(W[0] - h.O[0], W[1] - h.O[1]));
     else if (h.kind === "ord") r.doff = h.hz ? h.top - W[1] : W[0] - h.top;
   }
+  /* ---- design variables (constraints.js): named values that drive dimensions and pattern features through expressions */
+  const isPlainNum = (t) => /^[-+]?(\d+[.,]?\d*|[.,]\d+)([eE][-+]?\d+)?$/.test(String(t).trim());
+  const escA = (v) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const fVar = (v) => v.q === "count" ? String(Math.round(v.v)) : fU(v.v, v.q, 4);
+  function suggestVarName(q) { const b = q === "angle" ? "a" : q === "count" ? "n" : "d"; for (let i = 1; ; i++) if (!FS.varNameError(st.sk, b + i)) return b + i; }
+  function dimValueRow(r, q) {
+    const vs = (st.sk.vars || []).filter((v) => v.q === q || v.q === "count"), cur = r.expr || fmtIn(U.toDisp(r.v, q));
+    return `<div class="row" style="align-items:flex-end"><div class="field"><label for="deV">${FS.REL_NAMES[r.type]} ${U.label(q)}</label>
+        <input id="deV" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escA(cur)}">
+        <small>${r.exprErr ? `<b style="color:var(--bad)">${escA(r.exprErr)}</b> · ` : r.expr ? `= <b>${fU(r.v, q, 4)}</b> · ` : ""}A number, a variable or an expression such as <code>2*gap + 1</code> (in ${U.unit(q)})</small></div>
+        <button class="btn primary" id="deSet" style="flex:0 0 auto">Set</button></div>
+      <h3>Variables</h3>
+      ${vs.length ? `<div class="chips">${vs.map((v) => `<button class="chip" data-devar="${escA(v.name)}">${escA(v.name)} = ${fVar(v)}</button>`).join("")}</div>` : ""}
+      <div class="field"><label for="deVn">New variable from this value (name)</label><input id="deVn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${suggestVarName(q)}"></div>
+      <div class="btnrow"><button class="btn" id="deMkVar">Make variable</button><button class="btn" id="deVars">All variables…</button></div>
+      <div class="sub">A variable can drive several dimensions, and a design study can vary it: the geometry is rebuilt and meshed again for each run.</div>`;
+  }
+  // applies a change to variables / patterns; rebuilds the sketch, or undoes the change with a message
+  function applyGeomChange(fn, what) {
+    snapshot(); fn();
+    const res = FS.regionsFollow(st.sk, () => FS.solveRelations(st.sk)), bad = FS.applyVars(st.sk);
+    if (!res.ok || bad.length) { st.sk = restoreDoc(st.undo.pop()); FS.solveRelations(st.sk); render(); toast(`${what}: ${bad.length ? bad[0].err : "conflicts with the other relations"}`, true, 4500); return false; }
+    changed(); return true;
+  }
+  function varsSheet(back) {
+    st.sk.vars = st.sk.vars || []; const vs = st.sk.vars, pats = st.sk.patterns || [];
+    const again = () => varsSheet(back), V0 = st.varNew = Object.assign({ q: "length" }, st.varNew || {});
+    st.nextHL = { a: [] };
+    openSheet(`<h2>Variables</h2><div class="sub">Named values that drive dimensions and patterns. In a dimension, type a variable's name or an expression such as <code>2*gap + 1</code>; change the variable here and everything that uses it follows. Values are in the display units; counts are whole numbers.</div>
+      ${vs.length ? vs.map((v, i) => { const n = FS.varUseCount(st.sk, v.name); return `<div class="row" style="align-items:flex-end">
+          <div class="field"><label for="vn${i}">Name</label><input id="vn${i}" data-vn="${i}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escA(v.name)}"></div>
+          ${v.q === "count" ? inp("vv" + i, "Count", Math.round(v.v), n ? `drives ${n} item${n > 1 ? "s" : ""}` : "not used yet") : inpU("vv" + i, v.q === "angle" ? "Angle" : "Length", v.v, v.q, n ? `drives ${n} item${n > 1 ? "s" : ""}` : "not used yet")}
+          <button class="btn" data-vhl="${i}" style="flex:0 0 auto">Show</button><button class="btn danger" data-vdel="${i}" style="flex:0 0 auto" aria-label="Delete ${escA(v.name)}">Delete</button></div>`; }).join("")
+        : '<p class="sub">No variables yet. Tap a dimension on the sketch and choose <b>Make variable</b>, or add one here.</p>'}
+      <h3>Add a variable</h3>
+      ${chipRow("vq", [["length", "Length"], ["angle", "Angle"], ["count", "Count (whole number)"]], V0.q)}
+      <div class="row" style="align-items:flex-end"><div class="field"><label for="vNew">Name</label><input id="vNew" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${suggestVarName(V0.q)}"></div>
+        ${V0.q === "count" ? inp("vNewV", "Value", "") : inpU("vNewV", "Value", "", V0.q)}<button class="btn" id="vAdd" style="flex:0 0 auto">Add</button></div>
+      ${pats.length ? `<h3>Pattern features</h3><div class="sub">Live linear patterns: the copies are rebuilt from the source edges. Count and spacing take a number, a variable or an expression such as <code>(W - t)/(n - 1)</code>.</div>` + pats.map((P, i) => `<div class="row" style="align-items:flex-end">
+          <div class="field"><label for="pn${i}">Count</label><input id="pn${i}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escA(P.nExpr || P.n)}"><small>${P.nExpr ? "= " + P.n : P.src.length + " edge(s) repeated"}</small></div>
+          <div class="field"><label for="pd${i}">Spacing ${U.label("length")}</label><input id="pd${i}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escA(P.dExpr || fmtIn(U.toDisp(P.d, "length")))}"><small>${P.err ? `<b style="color:var(--bad)">${escA(P.err)}</b>` : P.dExpr ? "= " + fU(P.d, "length", 4) : ""}</small></div>
+          <button class="btn" data-pset="${i}" style="flex:0 0 auto">Set</button><button class="btn" data-pdis="${i}" style="flex:0 0 auto">Make plain edges</button><button class="btn danger" data-pdel="${i}" style="flex:0 0 auto">Delete copies</button></div>`).join("") : ""}
+      <div class="btnrow">${back ? '<button class="btn" id="vBack">Back</button>' : ""}<button class="btn" id="vStudy">Design study…</button><button class="btn primary" id="vOk">Done</button></div>`, (root) => {
+      root.querySelectorAll("[data-vq]").forEach((b) => b.onclick = () => { V0.q = b.dataset.vq; again(); });
+      root.querySelectorAll("[data-vn]").forEach((el) => el.onchange = () => {
+        const v = vs[+el.dataset.vn], name = el.value.trim(); if (name === v.name) return;
+        const bad = FS.varNameError(st.sk, name, v); if (bad) { el.value = v.name; return toast(bad, true, 4000); }
+        snapshot(); FS.renameVar(st.sk, v, name); autosave(); render(); again();
+      });
+      vs.forEach((v, i) => { const el = root.querySelector("#vv" + i); if (el) el.onchange = () => {
+        let x = v.q === "count" ? Math.round(num(el.value)) : numU(el.value, v.q); if (!(x > 0)) { toast(v.q === "count" ? "Enter a whole number of 1 or more" : "Enter a positive value", true); return again(); }
+        const k = vs.indexOf(v);
+        if (applyGeomChange(() => { st.sk.vars[k].v = x; }, `${v.name} = ${v.q === "count" ? x : fU(x, v.q, 4)}`)) toast(`${v.name} = ${v.q === "count" ? x : fU(x, v.q, 4)}`);
+        varsSheet(back);
+      }; });
+      root.querySelectorAll("[data-vhl]").forEach((b) => b.onclick = () => { const v = vs[+b.dataset.vhl]; const ids = [].concat(...FS.varUses(st.sk, v.name).map((r) => FS.relationEntities(r)), ...FS.varPatterns(st.sk, v.name).map((P) => st.sk.entities.filter((e) => e.pat === P.id || P.src.includes(e.id)).map((e) => e.id))); st.nextHL = { a: entsOf(ids) }; render(); });
+      root.querySelectorAll("[data-vdel]").forEach((b) => b.onclick = () => { const v = vs[+b.dataset.vdel]; snapshot(); FS.deleteVar(st.sk, v); autosave(); render(); toast(`${v.name} deleted; what it drove keeps its value`); again(); });
+      root.querySelector("#vAdd").onclick = () => {
+        const name = root.querySelector("#vNew").value.trim() || suggestVarName(V0.q), bad = FS.varNameError(st.sk, name); if (bad) return toast(bad, true, 4000);
+        const x = V0.q === "count" ? Math.round(num(root.querySelector("#vNewV").value)) : numU(root.querySelector("#vNewV").value, V0.q); if (!(x > 0)) return toast("Enter a positive value", true);
+        snapshot(); st.sk.vars.push({ name, v: x, q: V0.q }); autosave(); again();
+      };
+      root.querySelectorAll("[data-pset]").forEach((b) => b.onclick = () => {
+        const i = +b.dataset.pset, nt = root.querySelector("#pn" + i).value.trim(), dt = root.querySelector("#pd" + i).value.trim(), ef = U.conv("length")[0];
+        try { if (!isPlainNum(nt)) FS.evalExpr(st.sk, nt, "count"); if (!isPlainNum(dt)) FS.evalExpr(st.sk, dt, "length", ef); } catch (e) { return toast(e.message, true, 4500); }
+        const n = isPlainNum(nt) ? Math.round(num(nt)) : null, d = isPlainNum(dt) ? numU(dt, "length") : null;
+        if ((n != null && !(n >= 1 && n <= FS.MAX_COUNT)) || (d != null && !(d > 0))) return toast(`Count: a whole number from 1 to ${FS.MAX_COUNT}; spacing: positive`, true, 4000);
+        if (applyGeomChange(() => { const P = st.sk.patterns[i]; if (n != null) { P.n = n; delete P.nExpr; } else P.nExpr = nt; if (d != null) { P.d = d; delete P.dExpr; } else { P.dExpr = dt; P.def = ef; } }, "Pattern")) toast("Pattern updated");
+        varsSheet(back);
+      });
+      root.querySelectorAll("[data-pdis]").forEach((b) => b.onclick = () => { snapshot(); FS.dissolvePattern(st.sk, st.sk.patterns[+b.dataset.pdis]); changed(); toast("The copies are plain edges now"); again(); });
+      root.querySelectorAll("[data-pdel]").forEach((b) => b.onclick = () => { snapshot(); FS.deletePattern(st.sk, st.sk.patterns[+b.dataset.pdel]); changed(); toast("Pattern and its copies deleted"); again(); });
+      if (root.querySelector("#vBack")) root.querySelector("#vBack").onclick = back;
+      root.querySelector("#vStudy").onclick = () => sweepSheet();
+      root.querySelector("#vOk").onclick = () => { closeSheet(); render(); };
+    });
+  }
   function dimEditSheet(r) {
     const ang = r.type === "angle", q = ang ? "angle" : "length", lin = ["length", "distance", "hdist", "vdist"].includes(r.type);
     const STY = { hdist: [["", "Linear (baseline / continuous)"], ["ord", "Basepoint (ordinate from the first point)"]], vdist: [["", "Linear (baseline / continuous)"], ["ord", "Basepoint (ordinate from the first point)"]],
@@ -2762,7 +2843,7 @@
     if (r.ref) r.v = FS.measureDim(st.sk, r);
     openSheet(`<h2>${FS.REL_NAMES[r.type]}</h2><div class="sub">${r.ref ? "Reference dimension: it measures the geometry and cannot be edited. Make it driving to set the value." : "Driving dimension: changing the value moves the geometry."} Drag the dimension text on the drawing to place it.</div>
       ${chipRow("deKind", [["", "Driving"], ["ref", "Reference (read-only)"]], r.ref ? "ref" : "")}
-      ${r.ref ? `<p class="sub">Measured: <b>${dimText(r)}</b></p>` : `<div class="row" style="align-items:flex-end">${inpU("deV", FS.REL_NAMES[r.type], r.v, q)}<button class="btn primary" id="deSet" style="flex:0 0 auto">Set</button></div>`}
+      ${r.ref ? `<p class="sub">Measured: <b>${dimText(r)}</b></p>` : dimValueRow(r, q)}
       ${lin ? `<h3>Shown as</h3>${chipRow("deDia", [["", "Length"], ["1", "⌀ Diameter (solid part)"]], r.dia ? "1" : "")}` : ""}
       ${STY[r.type] ? `<h3>Style</h3>${chipRow("deSty", STY[r.type], r.style || "")}` : ""}
       <div class="btnrow"><button class="btn" id="dePlace">Default placement</button><button class="btn danger" id="deDel">Delete</button><button class="btn primary" id="deOk">Done</button></div>`, (root) => {
@@ -2770,18 +2851,32 @@
       root.querySelectorAll("[data-deKind]").forEach((b) => b.onclick = () => {
         const toRef = b.dataset.dekind === "ref"; if (!!r.ref === toRef) return;
         snapshot();
-        if (toRef) { r.v = FS.measureDim(st.sk, r); r.ref = true; FS.solveRelations(st.sk); changed(); toast("Reference dimension: it only measures"); return dimEditSheet(r); }
+        if (toRef) { r.v = FS.measureDim(st.sk, r); r.ref = true; delete r.expr; delete r.ef; delete r.exprErr; FS.solveRelations(st.sk); changed(); toast("Reference dimension: it only measures"); return dimEditSheet(r); }
         const at = st.sk.rel.indexOf(r); r.v = FS.measureDim(st.sk, r); delete r.ref;
         const res = FS.solveRelations(st.sk);
         if (!res.ok) { st.sk = restoreDoc(st.undo.pop()); const r2 = st.sk.rel[at]; st.dimActive = r2; render(); toast("A driving value here would over-define the sketch: it stays a reference dimension", true, 4500); return r2 ? dimEditSheet(r2) : null; }
         changed(); toast("Driving dimension: edit the value to change the geometry"); dimEditSheet(r);
       });
       if (root.querySelector("#deSet")) root.querySelector("#deSet").onclick = () => {
-        const v = numU(root.querySelector("#deV").value, q); if (!(v > 0)) return toast("Enter a positive value", true);
-        snapshot(); const old = r.v; r.v = v; const res = FS.solveRelations(st.sk);
-        if (!res.ok) { r.v = old; FS.solveRelations(st.sk); st.undo.pop(); return toast("That value conflicts with the other relations", true, 4000); }
-        changed(); toast(`${FS.REL_NAMES[r.type]} ${ang ? fU(v, "angle") : fU(v, "length")}`); dimEditSheet(r);
+        const txt = root.querySelector("#deV").value.trim(), ef = U.conv(q)[0];
+        let v, expr = null;
+        if (isPlainNum(txt)) v = numU(txt, q);
+        else { try { v = FS.evalDimExpr(st.sk, r, txt, ef); expr = txt; } catch (e) { return toast(e.message, true, 4500); } }
+        if (!(v > 0)) return toast("Enter a positive value", true);
+        snapshot(); const at = st.sk.rel.indexOf(r);
+        r.v = v; if (expr) { r.expr = expr; r.ef = ef; } else { delete r.expr; delete r.ef; } delete r.exprErr;
+        const res = FS.regionsFollow(st.sk, () => FS.solveRelations(st.sk));
+        if (!res.ok) { st.sk = restoreDoc(st.undo.pop()); FS.solveRelations(st.sk); const r2 = st.sk.rel[at]; st.dimActive = r2; render(); toast("That value conflicts with the other relations", true, 4000); return r2 ? dimEditSheet(r2) : null; }
+        changed(); toast(`${FS.REL_NAMES[r.type]} ${expr ? expr + " = " : ""}${ang ? fU(v, "angle") : fU(v, "length")}`); dimEditSheet(r);
       };
+      root.querySelectorAll("[data-devar]").forEach((b) => b.onclick = () => { const el = root.querySelector("#deV"); const t = el.value.trim(); el.value = !t || isPlainNum(t) ? b.dataset.devar : t + " " + b.dataset.devar; el.focus(); });
+      if (root.querySelector("#deMkVar")) root.querySelector("#deMkVar").onclick = () => {
+        const name = root.querySelector("#deVn").value.trim() || suggestVarName(q), bad = FS.varNameError(st.sk, name);
+        if (bad) return toast(bad, true, 4000);
+        snapshot(); st.sk.vars = st.sk.vars || []; st.sk.vars.push({ name, v: r.v, q }); r.expr = name; r.ef = U.conv(q)[0]; delete r.exprErr;
+        autosave(); render(); toast(`Variable ${name} = ${fU(r.v, q, 4)} now drives this dimension`); dimEditSheet(r);
+      };
+      if (root.querySelector("#deVars")) root.querySelector("#deVars").onclick = () => varsSheet(() => dimEditSheet(r));
       root.querySelectorAll("[data-deDia]").forEach((b) => b.onclick = () => { snapshot(); r.dia = b.dataset.dedia === "1"; autosave(); dimEditSheet(r); });
       root.querySelectorAll("[data-deSty]").forEach((b) => b.onclick = () => { snapshot(); if (b.dataset.desty) r.style = b.dataset.desty; else delete r.style; delete r.doff; autosave(); dimEditSheet(r); });
       root.querySelector("#dePlace").onclick = () => { snapshot(); delete r.doff; delete r.ang; delete r.loff; autosave(); render(); };
@@ -2824,7 +2919,7 @@
       <div class="btnrow"><button class="btn" id="bFil" ${lines.length === 2 ? "" : "disabled"}>Fillet</button><button class="btn" id="bCha" ${lines.length === 2 ? "" : "disabled"}>Chamfer</button></div>
       <h3 id="msOff">Offset (one edge)</h3><div class="row">${inpU("od", "Offset distance", st.lastOffset || "", "length", "lines: to the left of start → end; arcs: outwards")}</div><div class="btnrow"><button class="btn" id="bOff" ${n === 1 ? "" : "disabled"}>Offset copy</button></div>
       <h3 id="msMir">Mirror</h3><div class="sub">Mirrors the other selected edges about the last selected line.</div><div class="btnrow"><button class="btn" id="bMir" ${n >= 2 && axis ? "" : "disabled"}>Mirror</button></div>
-      <h3 id="msLin">Linear pattern</h3><div class="row">${inp("ln", "Count (incl. original)", st.patN || 3)}${inpU("ldx", "Spacing Δx", st.patDx || 0, "length")}${inpU("ldy", "Spacing Δy", st.patDy || 0, "length")}</div><div class="btnrow"><button class="btn" id="bLin" ${n ? "" : "disabled"}>Linear pattern</button></div>
+      <h3 id="msLin">Linear pattern</h3>${chipRow("lLive", [["1", "Live pattern (count and spacing can use variables)"], ["0", "Plain copies"]], st.patLive === false ? "0" : "1")}<div class="row">${inp("ln", "Count (incl. original)", st.patN || 3)}${inpU("ldx", "Spacing Δx", st.patDx || 0, "length")}${inpU("ldy", "Spacing Δy", st.patDy || 0, "length")}</div><div class="btnrow"><button class="btn" id="bLin" ${n ? "" : "disabled"}>Linear pattern</button></div>
       <h3 id="msCir">Circular pattern</h3><div class="row">${inp("cn", "Count (incl. original)", st.patCn || 6)}${inpU("ca", "Total angle", st.patCa || 360, "angle")}</div><div class="row">${inpU("ccx", "Centre x", st.patC ? st.patC[0] : 0, "length")}${inpU("ccy", "Centre y", st.patC ? st.patC[1] : 0, "length")}</div><div class="btnrow"><button class="btn" id="bCir" ${n ? "" : "disabled"}>Circular pattern</button></div>
       <h3>Other</h3><div class="btnrow"><button class="btn" id="bCon" ${n ? "" : "disabled"}>Toggle construction</button><button class="btn danger" id="bDel" ${n ? "" : "disabled"}>Delete</button></div>
       <div class="btnrow"><button class="btn primary" id="bOk">Done</button></div>`, (root) => {
@@ -2834,7 +2929,8 @@
       root.querySelector("#bCha").onclick = () => { const d = g("cd", "length"); if (!(d > 0)) return toast("Enter a chamfer length", true); st.lastChamfer = d; run(() => FS.chamfer(st.sk, lines[0], lines[1], d), () => `Chamfer ${fU(d, "length")}`); };
       root.querySelector("#bOff").onclick = () => { const d = g("od", "length"); if (!d) return toast("Enter an offset distance", true); st.lastOffset = d; run(() => FS.offset(st.sk, sel[0], d), () => "Offset copy added"); };
       root.querySelector("#bMir").onclick = () => run(() => FS.mirror(st.sk, sel.filter((e) => e !== axis), axis), (r) => `${r.length} edge(s) mirrored`);
-      root.querySelector("#bLin").onclick = () => { st.patN = Math.max(2, Math.round(g("ln") || 2)); st.patDx = g("ldx", "length") || 0; st.patDy = g("ldy", "length") || 0; run(() => FS.linearPattern(st.sk, sel, st.patN, st.patDx, st.patDy), (r) => `${r.length} edge(s) added`); };
+      root.querySelector("#bLin").onclick = () => { st.patN = Math.max(2, Math.round(g("ln") || 2)); st.patDx = g("ldx", "length") || 0; st.patDy = g("ldy", "length") || 0; run(() => st.patLive === false ? FS.linearPattern(st.sk, sel, st.patN, st.patDx, st.patDy) : FS.addPatternFeature(st.sk, sel, st.patN, st.patDx, st.patDy), (r) => st.patLive === false ? `${r.length} edge(s) added` : `Live pattern: ${r.length} edge(s) · set its count from a variable in Variables`); };
+      root.querySelectorAll("[data-lLive]").forEach((b) => b.onclick = () => { st.patLive = b.dataset.llive === "1"; modifySheet(); });
       root.querySelector("#bCir").onclick = () => { st.patCn = Math.max(2, Math.round(g("cn") || 2)); st.patCa = g("ca", "angle") || 360; st.patC = [g("ccx", "length") || 0, g("ccy", "length") || 0]; run(() => FS.circularPattern(st.sk, sel, st.patCn, st.patC, st.patCa * D2R), (r) => `${r.length} edge(s) added`); };
       root.querySelector("#bCon").onclick = () => run(() => { for (const e of sel) e.construction = !e.construction; }, () => "Construction toggled (construction edges bound no area)");
       if (focus) { const h = root.querySelector("#" + focus); if (h) { h.scrollIntoView({ block: "start" }); h.style.color = "var(--acc)"; } }
@@ -3644,7 +3740,7 @@
 
   /* ---- parameter sweeps: one input varied over a range, steady solves, outputs compared in a table and a plot */
   function sweepParams() {
-    const P = [], ents = st.sk.entities.filter((e) => !e.construction);
+    const P = [], ents = st.sk.entities.filter((e) => !e.construction && !e.pat);   // (pattern copies take their source's values)
     for (const e of ents) {
       const b = e.bc, nm = `edge #${e.id}`;
       if (b.flow === "inlet" || b.flow === "flowrate") P.push({ id: "fv" + e.id, label: `Inlet ${b.flow === "flowrate" ? "flow rate" : "speed"} · ${nm}`, q: b.flow === "flowrate" ? "flowline" : "velocity", get: () => +b.flowVal[0], set: (v) => { b.flowVal[0] = v; }, e });
@@ -3652,8 +3748,9 @@
       if (b.flow === "moving") P.push({ id: "fm" + e.id, label: `Wall speed · ${nm}`, q: "velocity", get: () => +b.flowVal[0], set: (v) => { b.flowVal[0] = v; }, e });
       if (b.heat === "temperature") P.push({ id: "ht" + e.id, label: `Temperature · ${nm}`, q: "temperature", get: () => +b.heatVal[0], set: (v) => { b.heatVal[0] = v; }, e });
       if (b.heat === "flux") P.push({ id: "hq" + e.id, label: `Heat flux · ${nm}`, q: "heatflux", get: () => +b.heatVal[0], set: (v) => { b.heatVal[0] = v; }, e });
-      if (b.heat === "convection" || b.heat === "convrad") P.push({ id: "hh" + e.id, label: `Heat transfer coeff. h · ${nm}`, q: "htc", get: () => +b.heatVal[0], set: (v) => { b.heatVal[0] = v; }, e });
+      if ((b.heat === "convection" && !b.hcorr) || b.heat === "convrad") P.push({ id: "hh" + e.id, label: `Heat transfer coeff. h · ${nm}`, q: "htc", get: () => +b.heatVal[0], set: (v) => { b.heatVal[0] = v; }, e });
     }
+    for (const v of (st.sk.vars || []).slice().reverse()) { const n = FS.varUseCount(st.sk, v.name); if (n) P.unshift({ id: "var:" + v.name, label: `Variable ${v.name} · drives ${n} item${n > 1 ? "s" : ""}`, q: v.q, geo: true, get: () => v.v, set: (x) => { v.v = x; } }); }
     (st.sk.regions || []).forEach((r, i) => { if (+r.q) P.push({ id: "aq" + i, label: `Heat source · ${r.label || r.mat.name}`, q: "volheat", get: () => +r.q, set: (v) => { r.q = v; } }); });
     return P;
   }
@@ -3668,16 +3765,23 @@
   }
   const SWEEP_OUT = [["Tmax", "Peak temperature", "temperature"], ["vmax", "Maximum speed", "velocity"], ["Q", "Flow rate (per unit depth)", "flowline"], ["dp", "Pressure difference (max − min)", "pressure"]];
   function sweepSheet() {
-    const P = sweepParams(), S = st.sweep = Object.assign({ pid: P[0] && P[0].id, n: 5 }, st.sweep || {});
+    const P = sweepParams(), studies = (st.sk.studies || []).filter((x) => P.some((p) => p.id === x.id));
+    if (st.sweep && st.sweep.sk !== st.sk) st.sweep = null;                 // a new model: start from its own set-ups
+    const S = st.sweep = st.sweep || Object.assign({ pid: P[0] && P[0].id, n: 5, sk: st.sk }, studies[0] ? { pid: studies[0].id, lo: studies[0].lo, hi: studies[0].hi, n: studies[0].n, out: studies[0].out, pidUsed: studies[0].id } : {});
     const par = P.find((x) => x.id === S.pid) || P[0];
     if (par && (S.lo == null || S.pidUsed !== par.id)) { const v = par.get(); S.lo = v * 0.5 || 0; S.hi = v * 1.5 || 1; S.pidUsed = par.id; }
     st.nextHL = { a: par && par.e ? [par.e] : [] };
-    openSheet(`<h2>Parameter sweep</h2><div class="sub">Solve the model several times with one input changed, then compare the results. Each run is a steady solve on the current mesh.</div>
-      ${P.length ? `<div class="field"><label for="swp">Input to vary</label><select id="swp">${P.map((x) => `<option value="${x.id}" ${par && x.id === par.id ? "selected" : ""}>${x.label} (now ${fU(x.get(), x.q, 3)})</option>`).join("")}</select></div>
-      <div class="row">${inpU("swlo", "From", S.lo, par.q)}${inpU("swhi", "To", S.hi, par.q)}${inp("swn", "Runs", S.n)}</div>` : '<p class="sub">No boundary condition or heat source with a value to vary: set an inlet, pressure, temperature, heat flux or heat source first.</p>'}
+    if (par && par.geo) { const nm = par.id.slice(4); st.nextHL = { a: entsOf([].concat(...FS.varUses(st.sk, nm).map((r) => FS.relationEntities(r)), ...FS.varPatterns(st.sk, nm).map((Q) => st.sk.entities.filter((e) => e.pat === Q.id || Q.src.includes(e.id)).map((e) => e.id)))) }; }
+    openSheet(`<h2>Design study</h2><div class="sub">Solve the model several times with one input changed, then compare the results. Each run is a steady solve. ${par && par.geo ? "This variable changes the geometry, so each run rebuilds the sketch and meshes it again." : "Inputs can be boundary values, heat sources, or variables that drive dimensions and patterns."}</div>
+      ${studies.length ? `<h3>Studies set up in this model</h3><div class="chips">${studies.map((x, i) => `<button class="chip ${S.pid === x.id && S.lo === x.lo && S.hi === x.hi ? "on" : ""}" data-swst="${i}">${escA(x.name)}</button>`).join("")}</div>` : ""}
+      ${P.length ? `<div class="field"><label for="swp">Input to vary</label><select id="swp">${P.map((x) => `<option value="${escA(x.id)}" ${par && x.id === par.id ? "selected" : ""}>${x.label} (now ${fU(x.get(), x.q, 3)})</option>`).join("")}</select></div>
+      <div class="row">${inpU("swlo", "From", S.lo, par.q)}${inpU("swhi", "To", S.hi, par.q)}${inp("swn", "Runs", S.n)}</div>` : '<p class="sub">Nothing to vary yet: make a dimension a variable, or set an inlet, pressure, temperature, heat flux or heat source first.</p>'}
       ${S.res && S.res.pid === (par && par.id) ? sweepTable(S.res) : ""}
-      <div class="btnrow"><button class="btn" id="swClose">Close</button>${P.length ? '<button class="btn primary" id="swGo">Run sweep ▶</button>' : ""}</div>`, (root) => {
+      ${(st.sk.vars || []).some((v) => FS.varUseCount(st.sk, v.name)) ? "" : '<p class="sub">To vary a size, make its dimension a variable: tap the dimension on the sketch and choose <b>Make variable</b>.</p>'}
+      <div class="btnrow"><button class="btn" id="swClose">Close</button><button class="btn" id="swVars">Variables…</button>${P.length ? '<button class="btn primary" id="swGo">Run study ▶</button>' : ""}</div>`, (root) => {
       root.querySelector("#swClose").onclick = closeSheet;
+      root.querySelector("#swVars").onclick = () => varsSheet(sweepSheet);
+      root.querySelectorAll("[data-swst]").forEach((b) => b.onclick = () => { const x = studies[+b.dataset.swst]; Object.assign(S, { pid: x.id, lo: x.lo, hi: x.hi, n: x.n, out: x.out || S.out, pidUsed: x.id }); sweepSheet(); });
       const sel = root.querySelector("#swp"); if (sel) sel.onchange = () => { S.pid = sel.value; S.lo = null; sweepSheet(); };
       const go = root.querySelector("#swGo"); if (go) go.onclick = () => {
         S.lo = numU(root.querySelector("#swlo").value, par.q); S.hi = numU(root.querySelector("#swhi").value, par.q); S.n = Math.max(2, Math.min(25, Math.round(num(root.querySelector("#swn").value) || 5)));
@@ -3685,7 +3789,7 @@
         runSweep(par, S);
       };
       const cp = root.querySelector("#swCsv"); if (cp) cp.onclick = () => copyText(S.res.csv);
-      root.querySelectorAll("[data-swrun]").forEach((b) => b.onclick = () => { const v = S.res.rows[+b.dataset.swrun].v; snapshot(); par.set(v); changed(false); closeSheet(); toast(`${par.label} = ${fU(v, par.q, 4)}: solving`); doSolve(true); });
+      root.querySelectorAll("[data-swrun]").forEach((b) => b.onclick = () => { const v = S.res.rows[+b.dataset.swrun].v; snapshot(); par.set(v); if (par.geo) { FS.regionsFollow(st.sk, () => FS.solveRelations(st.sk)); changed(); } else changed(false); closeSheet(); toast(`${par.label} = ${fU(v, par.q, 4)}: solving`); doSolve(true); });
       const c = root.querySelector("#swPlot"); if (c && S.res) plotSweep(c, S.res, S.out || "Tmax");
       root.querySelectorAll("[data-swo]").forEach((b) => b.onclick = () => { S.out = b.dataset.swo; sweepSheet(); });
     });
@@ -3706,23 +3810,39 @@
   async function runSweep(par, S) {
     if (unsetInterfaces().length) return toast("Choose thin wall / open for the fluid interfaces first (Solve once)", true);
     if (!st.mesh) { if (!(await doMesh(false))) return; }
-    const v0 = par.get(), vals = Array.from({ length: S.n }, (_, i) => S.lo + (S.hi - S.lo) * i / (S.n - 1)), rows = [];
+    let vals = Array.from({ length: S.n }, (_, i) => S.lo + (S.hi - S.lo) * i / (S.n - 1));
+    if (par.q === "count") vals = [...new Set(vals.map((v) => Math.max(1, Math.round(v))))];   // whole numbers, each once
+    const v0 = par.get(), rows = [];
+    const geo = !!par.geo, mesh0 = st.mesh, saveDoc0 = geo ? JSON.stringify(st.sk.toJSON()) : null;
     const tr = st.sk.physics.transient, trOn = tr && tr.on; if (trOn) tr.on = false;
-    busy(true, `Sweep: run 1 of ${S.n}…`); await sleep(30);
+    busy(true, `Study: run 1 of ${vals.length}…`); await sleep(30);
     let cancelled = false;
     try {
       for (let i = 0; i < vals.length; i++) {
-        $("busyTitle").textContent = `Sweep: run ${i + 1} of ${vals.length} · ${fU(vals[i], par.q, 3)}`;
+        $("busyTitle").textContent = `Study: run ${i + 1} of ${vals.length} · ${fU(vals[i], par.q, 3)}`;
         par.set(vals[i]); st.sk._reg = null;
-        const s = new FS.Solver(st.mesh, st.sk, blog); current = s; s.onProgress = onSolveProgress;
+        let mesh = st.mesh;
+        if (geo) {                                   // a variable that drives dimensions / patterns: rebuild the sketch, then mesh it
+          const res = FS.regionsFollow(st.sk, () => FS.solveRelations(st.sk)), bad = FS.applyVars(st.sk);
+          if (!res.ok || bad.length) { rows.push({ v: vals[i], o: {}, err: bad.length ? bad[0].err : "the sketch cannot take this value" }); continue; }
+          $("busyTitle").textContent = `Study: run ${i + 1} of ${vals.length} · ${fU(vals[i], par.q, 3)} · meshing`; await sleep(15);
+          try { mesh = FS.buildFEMesh(st.sk, await FS.meshSketch(st.sk, st.sk.physics.h)); }
+          catch (e) { rows.push({ v: vals[i], o: {}, err: "mesh failed: " + e.message }); continue; }
+          $("busyTitle").textContent = `Study: run ${i + 1} of ${vals.length} · ${fU(vals[i], par.q, 3)} · ${mesh.nt.toLocaleString()} elements`;
+        }
+        const s = new FS.Solver(mesh, st.sk, blog); current = s; s.onProgress = onSolveProgress;
         try { await s.solve(); rows.push({ v: vals[i], o: sweepOutputs(s) }); }
         catch (e) { if (e.message === "cancelled") { cancelled = true; break; } rows.push({ v: vals[i], o: {}, err: e.message }); }
       }
-    } finally { par.set(v0); if (trOn) tr.on = true; current = null; busy(false); }
+    } finally {
+      if (geo) { const keep = st.sweep; st.sk = FS.Sketch.fromJSON(JSON.parse(saveDoc0)); st.mesh = mesh0; if (keep) keep.sk = st.sk; par = sweepParams().find((x) => x.id === par.id) || par; render(); }   // the model exactly as it was
+      else par.set(v0);
+      if (trOn) { const t2 = st.sk.physics.transient; if (t2) t2.on = true; } current = null; busy(false);
+    }
     const cols = SWEEP_OUT.filter(([k]) => rows.some((r) => r.o[k] != null && isFinite(r.o[k])));
-    S.res = { pid: par.id, label: par.label.split(" · ")[0] + " [" + U.label(par.q).replace(/[\[\]]/g, "") + "]", q: par.q, rows,
+    S.res = { pid: par.id, label: par.label.split(" · ")[0] + (U.label(par.q) ? " [" + U.label(par.q).replace(/[\[\]]/g, "") + "]" : ""), q: par.q, rows,
       csv: [par.label].concat(cols.map(([, l, q]) => `${l} ${U.label(q)}`)).join(",") + "\n" + rows.map((r) => [U.toDisp(r.v, par.q)].concat(cols.map(([k, , q]) => r.o[k] != null ? U.toDisp(r.o[k], q) : "")).join(",")).join("\n") };
-    toast(cancelled ? "Sweep cancelled" : `Sweep done: ${rows.length} runs`); sweepSheet();
+    toast(cancelled ? "Study cancelled" : `Study done: ${rows.length} runs${rows.some((r) => r.err) ? ` (${rows.filter((r) => r.err).length} could not run)` : ""}`); sweepSheet();
   }
 
   /* ======== super vibrant mode: full screen, interactive, no annotations ========
@@ -4194,6 +4314,6 @@
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { teachBridge, airfoilSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { teachBridge, airfoilSheet, dimEditSheet, varsSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 

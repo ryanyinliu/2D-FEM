@@ -161,7 +161,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (const v of adjV.keys()) { if (comp[v] >= 0) continue; const st = [v]; comp[v] = nc; while (st.length) { const x = st.pop(); for (const y of adjV.get(x)) if (comp[y] < 0) { comp[y] = nc; st.push(y); } } nc++; }
     const cycComp = (c) => comp[orig(c.hs[0])];
     const faces = [];
-    cycles.forEach((c, i) => { if (c.area > 0) { c.face = faces.length; faces.push({ cyc: i, outer: c.poly, holes: [], area: c.area, comp: cycComp(c) }); } });
+    cycles.forEach((c, i) => { if (c.area > 0) { c.face = faces.length; faces.push({ cyc: i, outer: c.poly, holes: [], area: c.area, comp: cycComp(c), ents: [...new Set(c.hs.map((h) => pieces[h >> 1].e.id))] }); } });
     for (const c of cycles) {
       if (c.area > 0) continue;
       const p0 = c.poly[0], cc = cycComp(c);
@@ -222,12 +222,25 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* materials of the faces: user assignments (seed points) first, then defaults by depth */
   FS.defaultRegionDefaults = () => ({ outer: FS.matCopy(FS.matById("air")), inner: FS.matCopy(FS.matById("al")) });
   FS.regions = function (sk) {
-    const key = JSON.stringify([sk.entities.map((e) => e.toJSON()), sk.regions, sk.regionDefaults, sk.ifaces]);
+    const key = JSON.stringify([sk.entities.map((e) => e.toJSON()), sk.regions, sk.regionDefaults, sk.ifaces, sk.patterns]);
     if (sk._reg && sk._reg.key === key) return sk._reg;
     const arr = arrangement(sk), loc = new Locator(arr);
     const D = sk.regionDefaults || FS.defaultRegionDefaults();
     for (const f of arr.faces) { f.mat = f.depth % 2 === 0 ? D.outer : D.inner; f.q = +(sk.physics && sk.physics.Q) || 0; f.assigned = -1; }
     (sk.regions || []).forEach((r, i) => { const fi = loc.face(r.seed[0], r.seed[1]); if (fi >= 0) { const f = arr.faces[fi]; f.mat = r.mat; f.q = +r.q || 0; f.assigned = i; } });
+    // a region in a face bounded by a pattern's source edges (and none of its copies) repeats along the pattern
+    for (const P of sk.patterns || []) {
+      if (!(P.n > 1)) continue;
+      const src = new Set(P.src), cop = new Set(sk.entities.filter((e) => e.pat === P.id).map((e) => e.id));
+      (sk.regions || []).forEach((r, i) => {
+        const fi = loc.face(r.seed[0], r.seed[1]); if (fi < 0) return;
+        const ents = arr.faces[fi].ents || []; if (!ents.some((id) => src.has(id)) || ents.some((id) => cop.has(id))) return;
+        for (let k = 1; k < P.n; k++) {
+          const fj = loc.face(r.seed[0] + k * P.d * P.dir[0], r.seed[1] + k * P.d * P.dir[1]);
+          if (fj >= 0 && arr.faces[fj].assigned < 0) { const f = arr.faces[fj]; f.mat = r.mat; f.q = +r.q || 0; f.assigned = i; }
+        }
+      });
+    }
     arr.faces.forEach((f) => { f.kind = f.mat && f.mat.kind ? f.mat.kind : "fluid"; });
     const kindOf = (fi) => fi < 0 ? "void" : arr.faces[fi].kind;
     for (const p of arr.pieces) {
@@ -238,6 +251,41 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     sk._reg = Object.assign(arr, { key, loc, face: (x, y) => loc.face(x, y) });
     return sk._reg;
   };
+
+  /* Region seeds follow their faces when dimensions move the geometry. A face is known by the entities that bound it;
+     after the change each seed that left its face moves to a deep interior point of the face with the most similar
+     boundary (Jaccard ≥ 0.5). Returns the number of seeds moved. */
+  FS.regionsFollow = function (sk, change) {
+    const before = (sk.regions || []).map((r) => { try { const R = FS.regions(sk), fi = R.face(r.seed[0], r.seed[1]); return fi >= 0 ? R.faces[fi].ents : null; } catch (e) { return null; } });
+    const out = change();
+    sk._reg = null; let moved = 0;
+    if (!(sk.regions || []).length) return out;
+    let R; try { R = FS.regions(sk); } catch (e) { return out; }
+    const sim = (a, b) => { const B = new Set(b); let n = 0; for (const x of a) if (B.has(x)) n++; return n / (a.length + b.length - n || 1); };
+    sk.regions.forEach((r, i) => {
+      const sig = before[i]; if (!sig) return;
+      const fi = R.face(r.seed[0], r.seed[1]);
+      if (fi >= 0 && sim(sig, R.faces[fi].ents) >= 0.999) return;
+      let best = -1, bs = 0.5;
+      R.faces.forEach((f, j) => { const v = sim(sig, f.ents); if (v > bs + 1e-9 || (best < 0 && v >= bs)) { bs = v; best = j; } });
+      if (best < 0) return;
+      const p = facePoint(R, best); if (p) { r.seed = p; moved++; }
+    });
+    if (moved) sk._reg = null;
+    return out;
+  };
+  // a point well inside face fi (largest distance to its outline on a 24×24 grid, refined once)
+  function facePoint(R, fi) {
+    const f = R.faces[fi], P = f.outer; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of P) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const polys = [P].concat(f.holes || []).map((h) => h.poly || h);
+    const dist = (x, y) => { let d = Infinity; for (const Q of polys) for (let k = 0; k < Q.length; k++) { const a = Q[k], b = Q[(k + 1) % Q.length], ex = b[0] - a[0], ey = b[1] - a[1], L = ex * ex + ey * ey || 1e-300, t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / L)); d = Math.min(d, Math.hypot(x - a[0] - t * ex, y - a[1] - t * ey)); } return d; };
+    let best = null, bd = -1;
+    const scan = (cx0, cy0, cx1, cy1, n) => { for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) { const x = cx0 + (cx1 - cx0) * (i + 0.5) / (n + 1), y = cy0 + (cy1 - cy0) * (j + 0.5) / (n + 1); if (R.face(x, y) !== fi) continue; const d = dist(x, y); if (d > bd) { bd = d; best = [x, y]; } } };
+    scan(x0, y0, x1, y1, 24);
+    if (best) { const hx = (x1 - x0) / 25, hy = (y1 - y0) / 25; scan(best[0] - hx, best[1] - hy, best[0] + hx, best[1] + hy, 8); }
+    return best;
+  }
   FS.inPoly = inPoly; FS.polyArea = polyArea;
 })(FS);
 if (typeof module !== "undefined") module.exports = FS;

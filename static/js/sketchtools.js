@@ -146,6 +146,51 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (let i = 1; i < n; i++) for (const e of ents) out.push(sk.add(transformed(e, (p) => [p[0] + i * dx, p[1] + i * dy])));
     sk._reg = null; return out;
   };
+  /* Pattern feature: a linear pattern that stays live. P = {id, src: [entity ids], n (count incl. the source),
+     dir: unit vector, d: spacing (m), nExpr?, dExpr? (expressions of the design variables, constraints.js), def}.
+     The copies are ordinary entities tagged pat/patI/patSrc; they are rebuilt from the source after every relation
+     solve, so dimensions on the source and the variables n, spacing move every copy. */
+  FS.addPatternFeature = function (sk, ents, n, dx, dy) {
+    n = count(n, 2, "Count"); const d = Math.hypot(dx, dy); if (!(d > 0)) throw new Error("Enter a spacing");
+    ents = ents.filter((e) => !e.pat); if (!ents.length) throw new Error("Select the edges to repeat (not pattern copies)");
+    sk.patterns = sk.patterns || [];
+    const id = sk.patterns.reduce((m, P) => Math.max(m, P.id), 0) + 1;
+    const P = { id, src: ents.map((e) => e.id), n, dir: [dx / d, dy / d], d };
+    sk.patterns.push(P); FS.regenPatterns(sk);
+    return sk.entities.filter((e) => e.pat === id);
+  };
+  FS.regenPatterns = function (sk) {
+    const pats = sk.patterns || []; let changed = false;
+    // copies of a pattern that no longer exists go
+    const live = new Set(pats.map((P) => P.id));
+    if (sk.entities.some((e) => e.pat && !live.has(e.pat))) { sk.entities = sk.entities.filter((e) => !e.pat || live.has(e.pat)); changed = true; }
+    for (const P of pats) {
+      const srcs = P.src.map((id) => sk.byId(id)).filter((e) => e && !e.pat), old = sk.entities.filter((e) => e.pat === P.id);
+      const want = [];
+      for (let i = 1; i < (P.n || 1); i++) for (const e of srcs) { const ox = i * P.d * P.dir[0], oy = i * P.d * P.dir[1]; want.push({ i, src: e, c: transformed(e, (p) => [p[0] + ox, p[1] + oy]) }); }
+      const key = (e) => JSON.stringify(Object.assign(e.toJSON(), { bc: undefined, h: undefined }));
+      if (old.length === want.length && old.every((e, k) => e.patI === want[k].i && e.patSrc === want[k].src.id && key(e) === key(want[k].c))) {
+        old.forEach((e, k) => { e.bc = JSON.parse(JSON.stringify(want[k].src.bc)); e.h = want[k].src.h; });   // boundary conditions follow the source
+        continue;
+      }
+      // keep ids where the copy still exists (meshes, labels and interfaces refer to ids), add or drop the rest
+      const byKey = new Map(old.map((e) => [e.patI + ":" + e.patSrc, e])), keep = new Set();
+      for (const w of want) {
+        const o = byKey.get(w.i + ":" + w.src.id), c = w.c;
+        if (o) { c.id = o.id; keep.add(o); const at = sk.entities.indexOf(o); sk.entities[at] = c; } else sk.add(c);
+        c.pat = P.id; c.patI = w.i; c.patSrc = w.src.id; if (w.src.construction) c.construction = true;
+      }
+      sk.entities = sk.entities.filter((e) => e.pat !== P.id || !old.includes(e) || keep.has(e));
+      const ids = new Set(sk.entities.map((e) => e.id));
+      sk.rel = (sk.rel || []).filter((r) => FS.relationEntities(r).every((id) => ids.has(id)));
+      changed = true;
+    }
+    if (changed) sk._reg = null;
+    return changed;
+  };
+  // turn a pattern feature into plain edges (they stop following the source)
+  FS.dissolvePattern = function (sk, P) { for (const e of sk.entities) if (e.pat === P.id) { delete e.pat; delete e.patI; delete e.patSrc; } sk.patterns = (sk.patterns || []).filter((x) => x !== P); };
+  FS.deletePattern = function (sk, P) { sk.patterns = (sk.patterns || []).filter((x) => x !== P); FS.regenPatterns(sk); };
   /* n instances spread over `total` radians about centre c (full circle: equal spacing without overlap) */
   FS.circularPattern = function (sk, ents, n, c, total) {
     n = count(n, 2, "Count"); const out = [], full = Math.abs(Math.abs(total) - TAU) < 1e-9, step = total / (full ? n : Math.max(1, n - 1));
