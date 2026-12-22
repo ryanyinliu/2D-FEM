@@ -78,9 +78,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const x1 = 40, x2 = x1 + (H - h) / Math.tan(a1), x3 = x2 + 10, x4 = x3 + (H - h) / Math.tan(a2), x5 = x4 + 60;
     const T = [[0, H], [x1, H], [x2, h], [x3, h], [x4, H], [x5, H]];
     path(sk, T.map(k)); path(sk, T.map((p) => [p[0], -p[1]]).map(k));
-    inlet(sk.add(new FS.Line(k([0, -H]), k([0, H]))), 0.045); pres(sk.add(new FS.Line(k([x5, -H]), k([x5, H]))));
-    phys(sk, { solveHeat: false, h: 1.6 * mm, Tref: 293.15, showField: "p" });
-    sk.mesh.zones.push({ type: "rect", a: k([x1 - 5, -H]), b: k([x4 + 10, H]), h: 0.8 * mm });
+    inlet(sk.add(new FS.Line(k([0, -H]), k([0, H]))), 0.5); pres(sk.add(new FS.Line(k([x5, -H]), k([x5, H]))));
+    phys(sk, { solveHeat: false, h: 2.4 * mm, Tref: 293.15, showField: "p" });
+    sk.mesh.zones.push({ type: "rect", a: k([x1 - 5, -H]), b: k([x4 + 10, H]), h: 1.2 * mm });
     return sk;
   };
 
@@ -90,9 +90,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const sk = base("water"), k = S(mm), H = 10, r = 5, x0 = 40, t = 2, L = 160;
     const T = [[0, H], [x0, H], [x0, r], [x0 + t, r], [x0 + t, H], [L, H]];
     path(sk, T.map(k)); path(sk, T.map((p) => [p[0], -p[1]]).map(k));
-    inlet(sk.add(new FS.Line(k([0, -H]), k([0, H]))), 0.015); pres(sk.add(new FS.Line(k([L, -H]), k([L, H]))));
-    phys(sk, { solveHeat: false, h: 1.6 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
-    sk.mesh.zones.push({ type: "rect", a: k([x0 - 3, -H]), b: k([x0 + 40, H]), h: 0.6 * mm });
+    inlet(sk.add(new FS.Line(k([0, -H]), k([0, H]))), 0.5); pres(sk.add(new FS.Line(k([L, -H]), k([L, H]))));
+    phys(sk, { solveHeat: false, h: 2.4 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
+    sk.mesh.zones.push({ type: "rect", a: k([x0 - 3, -H]), b: k([x0 + 40, H]), h: 0.9 * mm });
     return sk;
   };
 
@@ -107,9 +107,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     inlet(sk.add(new FS.Line(k([-6, -0.5]), k([-6, 0.5]))), 0.45); pres(sk.add(new FS.Line(k([15, -0.75]), k([15, 0.75]))));
     const isl = [[1.2, 1.1], [9.2, 2.9], [9.2, 3.5], [1.2, 3.5]];
     loop(sk, isl.map(k)); loop(sk, isl.map((p) => [p[0], -p[1]]).reverse().map(k));
-    phys(sk, { solveHeat: false, h: 0.25 * mm, Tref: 293.15, showField: "vort", display: { overlay: "none" },
+    phys(sk, { solveHeat: false, h: 0.33 * mm, Tref: 293.15, showField: "vort", display: { overlay: "none" },
       transient: { on: true, mode: "coupled", dt: 0.0006, tEnd: 0.24, every: 4 } });
-    sk.mesh.zones.push({ type: "rect", a: k([-1, -2]), b: k([11, 2]), h: 0.15 * mm });
+    sk.mesh.zones.push({ type: "rect", a: k([-1, -2]), b: k([11, 2]), h: 0.2 * mm });
     return sk;
   };
 
@@ -130,17 +130,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      centre) and reverse (right: in at the centre, out at the port). Labels give each pressure drop; each diode
      has its own pressure scale, hot colours for the lossy forward direction and cool ones for reverse */
   FS.vortexDiodePair = function () {
-    const sk = base("water"), R = 20 * mm, wp = 4 * mm, Lp = 30 * mm, rc = 2.5 * mm, dx = 62 * mm, U = 0.03;
+    const sk = base("water"), R = 20 * mm, wp = 4 * mm, Lp = 30 * mm, rc = 2.5 * mm, dx = 62 * mm, U = 0.3;
     const x1 = Math.sqrt(R * R - (R - wp) * (R - wp)), a1 = Math.atan2(R - wp, x1), ports = [], cs = [];
     for (const ox of [0, dx]) {
       sk.add(new FS.Line([ox, R], [ox + Lp, R])); ports.push(sk.add(new FS.Line([ox + Lp, R], [ox + Lp, R - wp]))); sk.add(new FS.Line([ox + Lp, R - wp], [ox + x1, R - wp]));
       sk.add(new FS.Arc([ox, 0], R, a1, -(a1 + 1.5 * Math.PI)));
-      const c = sk.add(new FS.Circle([ox, 0], rc)); c.h = 0.4 * mm; cs.push(c);
+      const c = sk.add(new FS.Circle([ox, 0], rc)); c.h = 0.64 * mm; cs.push(c);
     }
     inlet(ports[0], U, 1); pres(cs[0]);
     inlet(cs[1], U * (2 / 3) * wp / (2 * Math.PI * rc), 0); pres(ports[1]);
     const part = { mode: "part" };
-    phys(sk, { solveHeat: false, h: 1.2 * mm, Tref: 293.15, showField: "p", display: { overlay: "particles", range: { p: part },
+    phys(sk, { solveHeat: false, h: 1.92 * mm, turb: "sa", Tref: 293.15, showField: "p", display: { overlay: "particles", range: { p: part },
       partCmap: { p: [{ at: [Lp - 1 * mm, R - wp / 2], cmap: "inferno" }, { at: [dx + Lp - 1 * mm, R - wp / 2], cmap: "ice" }] } } });
     const port = (ox) => [[ox + Lp - 0.5 * mm, R - wp], [ox + Lp - 0.5 * mm, R]], ctr = (ox) => [[ox + rc + 0.1 * mm, 0], [ox + rc + 0.6 * mm, 0]];
     sk.labels = [{ p: [0, R + 2 * mm], text: "Forward: in at the port", dp: { inlet: port(0), outlet: ctr(0), ref: 1, refName: "reverse" } },
@@ -150,7 +150,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* 6. Labyrinth seal (turbines, compressors, pumps): a row of teeth over a shaft. Each tooth throttles the
      leak and each cavity wastes the jet's energy in a vortex, so far less fluid leaks than through a plain gap
-     of the same clearance (at high enough Reynolds number; in slow creeping flow the cavities only widen the path). Air, 0.3 mm clearance, 1 kPa across the seal. */
+     of the same clearance (at high enough Reynolds number; in slow creeping flow the cavities only widen the path). Air, 0.3 mm clearance, 3 kPa across the seal. */
   FS.labyrinth = function (plain, dp, sk0, dy) {
     const sk = sk0 || base("air"), k = S(mm), c = 0.3, D = 3, tw = 0.2, p = 3, n = 5, Lt = (n - 1) * p + tw, o = dy || 0;
     const top = [[0, c]];
@@ -165,7 +165,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      give each leak's mean speed through the clearance, so the two leaks compare directly */
   FS.labyrinthPair = function (dp) {
     const sk = base("air"), k = S(mm), c = 0.3, Lt = 12.2, dy = -2;
-    FS.labyrinth(false, dp, sk, 0); FS.labyrinth(true, dp, sk, dy);
+    dp = dp || 3000; FS.labyrinth(false, dp, sk, 0); FS.labyrinth(true, dp, sk, dy);
     phys(sk, { solveHeat: false, h: 0.12 * mm, Tref: 293.15, showField: "speed", display: { overlay: "particles" } });
     sk.labels = [{ p: k([Lt - 0.3, c / 2]), text: "Labyrinth leak", meanU: [k([Lt - 0.05, 0]), k([Lt - 0.05, c])] },
       { p: k([Lt - 0.3, dy + c / 2]), text: "Plain gap leak", meanU: [k([Lt - 0.05, dy]), k([Lt - 0.05, dy + c])] }];
@@ -179,11 +179,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const P = [[0, 0], [b0, 0], [b0, -Lb], [b1, -Lb], [b1, 0], [L, 0], [L, W], [0, W]];
     loop(sk, P.map(k));
     const cold = edge(sk, k([0, W]), k([0, 0])), hot = edge(sk, k([b0, -Lb]), k([b1, -Lb])), out = edge(sk, k([L, 0]), k([L, W]));
-    inlet(cold, 0.03); temp(cold, 15 + C); inlet(hot, 0.06); temp(hot, 60 + C); pres(out);
-    phys(sk, { solveHeat: true, h: 0.4 * mm, Tref: 30 + C, showField: "T", display: { overlay: "lines" } });
+    inlet(cold, 0.5); temp(cold, 15 + C); inlet(hot, 1); temp(hot, 60 + C); pres(out);
+    phys(sk, { solveHeat: true, h: 0.72 * mm, Tref: 30 + C, showField: "T", display: { overlay: "lines" } });
     // fine elements where the hot and cold streams first meet: the thin mixing layer there is resolved, so the
     // temperature stays between 15 and 60 °C
-    sk.mesh = Object.assign(sk.mesh || {}, { zones: [{ type: "rect", a: k([b0 - 0.5, -1]), b: k([b1 + 5, W]), h: 0.15 * mm, blend: 0.3 }] });
+    sk.mesh = Object.assign(sk.mesh || {}, { zones: [{ type: "rect", a: k([b0 - 0.5, -1]), b: k([b1 + 5, W]), h: 0.27 * mm, blend: 0.3 }] });
     return sk;
   };
 
@@ -199,7 +199,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       { seed: k([L / 2, a / 2]), mat: FS.matCopy(FS.matById("water")), q: 0, label: "Cold water", Tb: 20 + C },
       { seed: k([L / 2, a + w + (b - a - w) / 2]), mat: FS.matCopy(FS.matById("water")), q: 0, label: "Hot water", Tb: 70 + C });
     const hin = edge(sk, k([0, a + w]), k([0, b])), hout = edge(sk, k([L, a + w]), k([L, b])), cin = edge(sk, k([L, 0]), k([L, a])), cout = edge(sk, k([0, 0]), k([0, a]));
-    inlet(hin, 0.006); temp(hin, 70 + C); pres(hout); inlet(cin, 0.006); temp(cin, 20 + C); pres(cout);
+    inlet(hin, 1); temp(hin, 70 + C); pres(hout); inlet(cin, 1); temp(cin, 20 + C); pres(cout);
     phys(sk, { solveHeat: true, g: 0, h: 0.5 * mm, Tref: 45 + C, showField: "T" });
     return sk;
   };
@@ -214,9 +214,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     path(sk, up.map(k)); path(sk, up.map((p) => [p[0], -p[1]]).map(k));
     const s1 = sk.add(new FS.Line(k([0, 1]), k([0, 6]))), s2 = sk.add(new FS.Line(k([0, -6]), k([0, -1])));
     const jet = sk.add(new FS.Line(k([0, -0.5]), k([0, 0.5]))), out = sk.add(new FS.Line(k([80, -3]), k([80, 3])));
-    inlet(jet, 0.3); pres(s1); pres(s2); pres(out);
-    phys(sk, { solveHeat: false, h: 0.6 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
-    sk.mesh.zones.push({ type: "rect", a: k([0, -2]), b: k([40, 2]), h: 0.2 * mm });
+    inlet(jet, 1); pres(s1); pres(s2); pres(out);
+    phys(sk, { solveHeat: false, h: 0.9 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
+    sk.mesh.zones.push({ type: "rect", a: k([0, -2]), b: k([40, 2]), h: 0.3 * mm });
     return sk;
   };
 
@@ -227,12 +227,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const sk = base("oil"), R = 10 * mm, c = 0.2 * mm, eps = 0.6;
     const out = sk.add(new FS.Circle([0, 0], R)), sh = sk.add(new FS.Circle([0, -eps * c], R - c));
     out.h = 0.05 * mm; sh.h = 0.05 * mm;
-    sh.bc.flow = "rotating"; sh.bc.flowVal = [3000 * 2 * Math.PI / 60, 0, 0];
+    sh.bc.flow = "rotating"; sh.bc.flowVal = [6000 * 2 * Math.PI / 60, 0, 0];
     phys(sk, { solveHeat: false, g: 0, h: 0.06 * mm, Tref: 300, showField: "p" });
     // the film is 0.08 to 0.32 mm thick on a 20 mm shaft, too thin to see whole: labels at the pressure peak and
     // trough (full Sommerfeld: cos θ = -3ε/(2+ε²) from the widest gap, in the direction of rotation) give the values
     const th = Math.acos(-3 * eps / (2 + eps * eps)), at = (t) => { const a = Math.PI / 2 + t, h = c * (1 + eps * Math.cos(t)); return [(R - h / 2) * Math.cos(a), (R - h / 2) * Math.sin(a)]; };
-    const Rs = R - c, W = 12 * Math.PI * 0.486 * (Rs * 3000 * 2 * Math.PI / 60) * Rs * Rs * eps / (c * c * (2 + eps * eps) * Math.sqrt(1 - eps * eps));
+    const Rs = R - c, W = 12 * Math.PI * 0.486 * (Rs * 6000 * 2 * Math.PI / 60) * Rs * Rs * eps / (c * c * (2 + eps * eps) * Math.sqrt(1 - eps * eps));
     sk.labels = [{ p: at(th), text: "Peak (oil dragged into the narrowing gap)", value: true }, { p: at(2 * Math.PI - th), text: "Trough (widening gap)", value: true },
       { p: [0, R * 0.25], text: `Load carried ≈ ${(W / 1000).toFixed(1)} kN per metre of length (lubrication theory)` }];
     return sk;
@@ -248,7 +248,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const sup = sk.add(new FS.Line(k([-5, -0.5]), k([-5, 0.5])));
     const ctop = edge(sk, k([0, 4]), k([1, 4])), cbot = edge(sk, k([0, -4]), k([1, -4]));
     const otop = edge(sk, k([16, y2]), k([16, 0.55])), obot = edge(sk, k([16, -y2]), k([16, -0.55]));
-    inlet(sup, 0.45); inlet(ctop, 0.06); pres(cbot); pres(otop); pres(obot);
+    inlet(sup, 3); inlet(ctop, 0.4); pres(cbot); pres(otop); pres(obot);
+    // h 0.3 mm: 2 elements across the 0.6 mm jet-to-wall gap, which the wall attachment needs
     phys(sk, { solveHeat: false, h: 0.3 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
     return sk;
   };
@@ -279,12 +280,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const sk = base("water"), k = S(mm), H = 1, L = 12, r = 0.4, gap = 0.08;
     const [b, rr, t, l] = FS.rectangle(sk, 0, 0, L * mm, H * mm);
     const cyl = sk.add(new FS.Circle(k([L / 2, gap + r]), r * mm)); cyl.h = 0.03 * mm;
-    cyl.bc.flow = "rotating"; cyl.bc.flowVal = [-150, 0, 0];               // clockwise: the gap side moves +x
+    cyl.bc.flow = "rotating"; cyl.bc.flowVal = [-450, 0, 0];               // clockwise: the gap side moves +x
     pres(l); pres(rr); void [b, t];
-    // the net flow is about 2 % of the cylinder's surface speed: shown as x-velocity on a ±5 mm/s scale (the fast
+    // the net flow is about 2 % of the cylinder's surface speed: shown as x-velocity on a ±10 mm/s scale (the fast
     // ring round the cylinder saturates; the steady drift to the right everywhere else is the pumping), with
     // particles drifting downstream and the net mean speed across the outlet
-    phys(sk, { solveHeat: false, h: 0.08 * mm, Tref: 293.15, showField: "u", display: { overlay: "particles", range: { u: { mode: "custom", lo: -0.005, hi: 0.005 } } } });
+    phys(sk, { solveHeat: false, h: 0.08 * mm, Tref: 293.15, showField: "u", display: { overlay: "particles", range: { u: { mode: "custom", lo: -0.01, hi: 0.01 } } } });
     sk.labels = [{ p: k([L - 1.5, H * 0.75]), text: "Net pumped flow →", meanU: [k([L - 0.5, 0]), k([L - 0.5, H])] }];
     return sk;
   };
@@ -293,7 +294,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
      drags oil from a wide gap into a narrow one; the oil piles up at the step and the pressure carries the load. */
   FS.stepBearing = function () {
     const sk = base("oil"), k = S(mm), L1 = 8, L2 = 8, h1 = 0.4, h2 = 0.2;
-    const run = sk.add(new FS.Line([0, 0], k([L1 + L2, 0]))); run.bc.flow = "moving"; run.bc.flowVal = [2, 0];
+    const run = sk.add(new FS.Line([0, 0], k([L1 + L2, 0]))); run.bc.flow = "moving"; run.bc.flowVal = [10, 0];
     path(sk, [[0, h1], [L1, h1], [L1, h2], [L1 + L2, h2]].map(k));
     pres(sk.add(new FS.Line([0, 0], k([0, h1])))); pres(sk.add(new FS.Line(k([L1 + L2, 0]), k([L1 + L2, h2]))));
     phys(sk, { solveHeat: false, g: 0, h: 0.04 * mm, Tref: 300, showField: "p" });
@@ -307,23 +308,23 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const sk = base("air"), k = S(mm), D = 4, ST = 8, SL = 7, x0 = 12;
     const [b, r, t, l] = FS.rectangle(sk, 0, 0, 52 * mm, 3 * ST * mm);
     for (let j = 0; j < 4; j++) for (const y of j % 2 ? [ST, 2 * ST] : [ST / 2, 1.5 * ST, 2.5 * ST]) {
-      const c = sk.add(new FS.Circle(k([x0 + j * SL, y]), D / 2 * mm)); c.h = 0.3 * mm; temp(c, 80 + C);
+      const c = sk.add(new FS.Circle(k([x0 + j * SL, y]), D / 2 * mm)); c.h = 0.6 * mm; temp(c, 80 + C);
     }
-    inlet(l, 0.25, 0); temp(l, 20 + C); pres(r); b.bc.flow = "slip"; t.bc.flow = "slip";
-    phys(sk, { solveHeat: true, h: 1.2 * mm, Tref: 40 + C, showField: "T", display: { overlay: "lines" } });
+    inlet(l, 0.5, 0); temp(l, 20 + C); pres(r); b.bc.flow = "slip"; t.bc.flow = "slip";
+    phys(sk, { solveHeat: true, h: 2.4 * mm, Tref: 40 + C, showField: "T", display: { overlay: "lines" } });
     return sk;
   };
 
   /* 16. Wide-angle diffuser (pump outlets, wind tunnels): slowing a flow down recovers pressure, but if the
      walls open too quickly the flow separates from one wall (stall) and the recovery is lost. A 15° half
-     angle stalls even in laminar flow; the jet hugs one side. */
+     angle stalls, in laminar and in turbulent flow; the jet hugs one side. */
   FS.diffuser = function () {
     const sk = base("water"), k = S(mm), h = 5, Ld = 40, Hu = h + Ld * Math.tan(15.5 * Math.PI / 180), Hl = h + Ld * Math.tan(14.5 * Math.PI / 180);
     const H = (Hu + Hl) / 2;                                              // walls at 15.5° and 14.5°: a real diffuser is never perfectly symmetric
     path(sk, [[0, h], [30, h], [30 + Ld, Hu], [190, Hu]].map(k)); path(sk, [[0, -h], [30, -h], [30 + Ld, -Hl], [190, -Hl]].map(k));
-    inlet(sk.add(new FS.Line(k([0, -h]), k([0, h]))), 0.06); pres(sk.add(new FS.Line(k([190, -Hl]), k([190, Hu]))));
-    phys(sk, { solveHeat: false, h: 1.2 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
-    sk.mesh.zones.push({ type: "rect", a: k([25, -H]), b: k([110, H]), h: 0.7 * mm });
+    inlet(sk.add(new FS.Line(k([0, -h]), k([0, h]))), 1); pres(sk.add(new FS.Line(k([190, -Hl]), k([190, Hu]))));
+    phys(sk, { solveHeat: false, h: 2.4 * mm, Tref: 293.15, showField: "speed", display: { overlay: "lines" } });
+    sk.mesh.zones.push({ type: "rect", a: k([25, -H]), b: k([110, H]), h: 1.4 * mm });
     return sk;
   };
 
@@ -354,15 +355,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return sk;
   };
 
-  /* 19. Pitot-static tube (aircraft airspeed, wind tunnels; Henri Pitot, 1732), here in air at 1.5 m/s: the nose port feels the
+  /* 19. Pitot-static tube (aircraft airspeed, wind tunnels; Henri Pitot, 1732), here in air at 30 m/s: the nose port feels the
      stagnation pressure, the side port the static pressure; their difference ½ρU² gives the speed. */
   FS.pitot = function () {
     const sk = base("air"), k = S(mm), d = 3;
     const [b, r, t, l] = FS.rectangle(sk, 0, -60 * mm, 120 * mm, 60 * mm);     // wide enough that the walls do not speed up the flow past the probe
-    const body = FS.slotShape(sk, k([30 + 30, 0]), 60 * mm, d * mm, 0); for (const e of body) e.h = 0.2 * mm;
-    inlet(l, 1.5, 0); pres(r); b.bc.flow = "slip"; t.bc.flow = "slip";
-    phys(sk, { solveHeat: false, h: 6 * mm, Tref: 293.15, showField: "p", display: { overlay: "lines" } });
-    sk.mesh.zones.push({ type: "rect", a: k([25, -5]), b: k([95, 5]), h: 1 * mm });
+    const body = FS.slotShape(sk, k([30 + 30, 0]), 60 * mm, d * mm, 0); for (const e of body) e.h = 0.26 * mm;
+    inlet(l, 30, 0); pres(r); b.bc.flow = "slip"; t.bc.flow = "slip";
+    phys(sk, { solveHeat: false, h: 8 * mm, Tref: 293.15, showField: "p", display: { overlay: "lines" } });
+    sk.mesh.zones.push({ type: "rect", a: k([25, -5]), b: k([95, 5]), h: 1.3 * mm });
     sk.labels = [{ p: k([28.5 - 0.02, 0]), text: "Nose port: stagnation p₀", value: true }, { p: k([54, 1.5 + 0.02]), text: "Static port (8 d back)", value: true }];
     return sk;
   };
@@ -404,24 +405,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const M = (name, about, make) => ({ name, about, make, cat: "Engineering mechanisms" });
   FS.MECHANISMS = [
     M("Tesla valve: forward vs reverse (no moving parts)", "A straight pipe, a six-stage Tesla valve forward and the same valve in reverse, all the same width and length with the same inflow (1.6 mm water channels, Re 150). All three share one pressure scale: the reverse valve shows deep red. Forward, the stream follows the zig-zag and passes the loops: about the pressure drop of the plain pipe. Reverse, the stream runs straight into every loop, is turned round and shot back against the oncoming flow: about 4× the pipe\u2019s pressure drop for the same flow. Labels: Δp and Δp / Δp_pipe.", () => FS.teslaValve()),
-    M("Venturi flow meter", "Water at 30 mm/s mean through a 2:1 planar Venturi (21° in, 14° out). The throat pressure drop measures the flow; most of it is recovered downstream.", () => FS.venturi()),
-    M("Orifice plate flow meter", "Water through a sharp-edged plate with β = 0.5: jet contraction, recirculation behind the plate and a permanent pressure loss.", () => FS.orifice()),
+    M("Venturi flow meter", "Water at 0.33 m/s mean (Re ≈ 13 000, turbulent: Spalart–Allmaras) through a 2:1 planar Venturi (21° in, 14° out). The throat pressure drop measures the flow; most of it is recovered downstream.", () => FS.venturi()),
+    M("Orifice plate flow meter", "Water at 0.33 m/s mean (turbulent) through a sharp-edged plate with β = 0.5: jet contraction, recirculation behind the plate and a permanent pressure loss.", () => FS.orifice()),
     M("Fluidic oscillator (sweeping jet, transient)", "A 1 mm water jet with two feedback loops switches from wall to wall by itself (Coandă effect). Shown as swirl; press Play.", () => FS.fluidicOscillator()),
-    M("Vortex diode", "Water entering tangentially spins up into a vortex before it can reach the centre port: high resistance. Left: forward; right: reverse, with the same flow rate. Reverse flows freely.", () => FS.vortexDiodePair()),
-    M("Labyrinth seal vs plain gap", "Air under 1 kPa through five teeth with 0.3 mm clearance (top) and a plain gap of the same clearance (bottom). In laminar flow the labyrinth leaks slightly more: it only wins when turbulent mixing in the cavities destroys each jet.", () => FS.labyrinthPair()),
-    M("Hot/cold T-junction mixer", "60 °C water from a side branch mixes into a 15 °C stream; the outlet approaches the energy-balance mix.", () => FS.tMixer()),
-    M("Counter-flow heat exchanger", "70 °C water above, 20 °C water below, flowing opposite ways on each side of a 1 mm steel wall (conjugate heat transfer).", () => FS.counterflowHX()),
-    M("Jet pump (ejector)", "A 1 mm water jet entrains the surrounding water and pumps it through a mixing tube with no moving parts.", () => FS.jetPump()),
-    M("Journal bearing (oil film)", "Shaft at 3000 rpm in engine oil, 0.2 mm clearance, eccentricity 0.6: the pressure in the converging film carries the load.", () => FS.journalBearing()),
-    M("Bistable fluidic amplifier (flip-flop)", "The power jet clings to one wall; a small control flow from the upper port sends it to the lower outlet.", () => FS.fluidicAmplifier()),
+    M("Vortex diode", "Water entering tangentially at 0.3 m/s (turbulent) spins up into a vortex before it can reach the centre port: high resistance. Left: forward; right: reverse, with the same flow rate. Reverse flows freely.", () => FS.vortexDiodePair()),
+    M("Labyrinth seal vs plain gap", "Air under 3 kPa through five teeth with 0.3 mm clearance (top) and a plain gap of the same clearance (bottom). At this speed (about 50 m/s, Re ≈ 2000) the cavities destroy each jet's energy, so the labyrinth leaks about 30 % less.", () => FS.labyrinthPair()),
+    M("Hot/cold T-junction mixer", "60 °C water from a side branch (0.67 m/s) mixes into a 15 °C stream (0.33 m/s), turbulent; the outlet approaches the energy-balance mix.", () => FS.tMixer()),
+    M("Counter-flow heat exchanger", "70 °C water above, 20 °C water below, 0.67 m/s mean each (turbulent), flowing opposite ways on each side of a 1 mm steel wall (conjugate heat transfer).", () => FS.counterflowHX()),
+    M("Jet pump (ejector)", "A 1 mm water jet at 1 m/s (Re 1000) entrains the surrounding water and pumps it through a mixing tube with no moving parts.", () => FS.jetPump()),
+    M("Journal bearing (oil film)", "Shaft at 6000 rpm in engine oil, 0.2 mm clearance, eccentricity 0.6: the pressure in the converging film carries the load.", () => FS.journalBearing()),
+    M("Bistable fluidic amplifier (flip-flop)", "The 3 m/s power jet clings to one wall; a small control flow from the upper port sends it to the lower outlet.", () => FS.fluidicAmplifier()),
     M("Wing section at Re 1000 (NACA 0012)", "A 20 mm wing at 8° in air at 0.75 m/s, the scale of insects and micro-drones: pressure field, lift and drag.", () => FS.airfoil()),
-    M("Viscous micropump", "A cylinder spinning near one wall of a 1 mm water channel pumps fluid with no valves: x-velocity on a ±5 mm/s scale shows the slow net drift (about 2 % of the surface speed).", () => FS.microPump()),
-    M("Rayleigh step bearing", "A runner moving at 2 m/s drags oil into a stepped gap (0.4 → 0.2 mm); the pressure peak at the step carries the load.", () => FS.stepBearing()),
-    M("Staggered tube bank (cross-flow)", "20 °C air at 0.25 m/s across four staggered rows of 80 °C tubes (4 mm): wakes, mixing and heat transfer.", () => FS.tubeBank()),
-    M("Wide-angle diffuser (stall)", "Water slows down in a 15° half-angle diffuser; the flow separates from one wall and the pressure recovery falls short of ideal.", () => FS.diffuser()),
+    M("Viscous micropump", "A cylinder spinning near one wall of a 1 mm water channel pumps fluid with no valves: x-velocity on a ±10 mm/s scale shows the slow net drift (about 2 % of the surface speed).", () => FS.microPump()),
+    M("Rayleigh step bearing", "A runner moving at 10 m/s drags oil into a stepped gap (0.4 → 0.2 mm); the pressure peak at the step carries the load.", () => FS.stepBearing()),
+    M("Staggered tube bank (cross-flow)", "20 °C air at 0.5 m/s across four staggered rows of 80 °C tubes (4 mm): wakes, mixing and heat transfer.", () => FS.tubeBank()),
+    M("Wide-angle diffuser (stall)", "Water at 0.67 m/s mean (turbulent) slows down in a 15° half-angle diffuser; the flow separates from one wall and the pressure recovery falls short of ideal.", () => FS.diffuser()),
     M("Thermosiphon loop", "A closed water loop heated low on the left (3 kW/m²) and cooled high on the right circulates by buoyancy alone.", () => FS.thermosiphon()),
     M("Solar chimney", "Sun on one wall (60 W/m²) of a 25 mm × 200 mm air channel drives a ventilating draught.", () => FS.solarChimney()),
-    M("Pitot-static tube", "A 3 mm probe in air at 1.5 m/s (Re 300): stagnation pressure at the nose, static pressure along the side.", () => FS.pitot()),
+    M("Pitot-static tube", "A 3 mm probe in air at 30 m/s (Re 6000, turbulent): stagnation pressure at the nose, static pressure along the side.", () => FS.pitot()),
     M("Micro-channel cold plate", "Water at 25 °C, 33 mm/s mean, through a serpentine channel in a copper plate carrying 30 W (plan view).", () => FS.coldPlate()),
   ];
 })(FS);

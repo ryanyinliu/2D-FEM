@@ -21,8 +21,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const L1 = QP.map(([x, y]) => [1 - x - y, x, y]);
 
   /* distance from every P2 node to the nearest wall edge (straight edges between boundary vertices) */
-  FS.wallDistance = function (m, wallTags) {
-    const W = new Set(wallTags), segs = [];
+  FS.wallDistance = function (m, wallTags, extra) {
+    const W = new Set(wallTags || []), segs = extra ? Array.from(extra) : [];
     for (let b = 0; b < m.nb; b++) if (W.has(m.bTag[b])) segs.push(m.bNodes[3 * b], m.bNodes[3 * b + 2]);
     const X = m.X, ns = segs.length / 2;
     const segD = (k, x, y) => {
@@ -32,6 +32,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     };
     // walls have a few hundred edges: a direct search over all of them is fast enough (n2 x ns)
     const d = new Float64Array(m.n2);
+    if (!ns) { d.fill(1e30); return d; }
     for (let n = 0; n < m.n2; n++) { const x = X[2 * n], y = X[2 * n + 1]; let best = Infinity; for (let k = 0; k < ns; k++) { const v = segD(k, x, y); if (v < best) best = v; } d[n] = best; }
     return d;
   };
@@ -44,13 +45,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.mu0 = Float64Array.from(E.mu);
       let nu = 0, k = 0; for (let e = 0; e < m.nt; e++) if (E.fluid[e]) { nu += E.mu[e] / E.rho[e]; k++; } this.nu = nu / Math.max(k, 1);
       this.nuInf = (o.chiInf || 3) * this.nu;
-      const d2 = FS.wallDistance(m, walls); this.d = d2.subarray(0, nv).slice();
+      const d2 = FS.wallDistance(m, walls, o.segs); this.d = d2.subarray(0, nv).slice();
       // Dirichlet vertices
       const W = new Set(walls), F = new Set(far), fix = new Map();
       for (let b = 0; b < m.nb; b++) {
         const t = m.bTag[b], val = W.has(t) ? 0 : F.has(t) ? this.nuInf : null; if (val == null) continue;
         for (const n of [m.bNodes[3 * b], m.bNodes[3 * b + 2]]) if (!fix.has(n) || val === 0) fix.set(n, val);
       }
+      if (o.segs) for (const n of o.segs) fix.set(n, 0);                       // general walls (vertex pairs)
+      if (o.inNodes) for (const n of o.inNodes) if (!fix.has(n)) fix.set(n, this.nuInf);
+      { const inF = new Uint8Array(nv); for (let e = 0; e < m.nt; e++) if (E.fluid[e]) for (let a = 0; a < 3; a++) inF[m.conn[6 * e + a]] = 1;
+        for (let i = 0; i < nv; i++) if (!inF[i]) fix.set(i, 0); }              // vertices of solids only: no equation
+      this.k0 = Float64Array.from(E.k); this.prT = o.prT || 0.85; this.wallFn = !!o.wallFn;
       this.fix = fix; this.isFix = new Uint8Array(nv); for (const [n] of fix) this.isFix[n] = 1;
       this.nt = new Float64Array(nv).fill(this.nuInf); for (const [n, v] of fix) this.nt[n] = v;
       // P1 geometry per element: gradients (constant), area; vertex lumped areas
@@ -205,16 +211,209 @@ var FS = (typeof FS !== "undefined") ? FS : {};
        viscosity. The far field is irrotational (viscosity does nothing there) and the far wake already carries
        tens to hundreds of nu of eddy viscosity; without a floor, Galerkin cross-wind wiggles at the thin wake's
        edges on the coarse outer mesh make Newton diverge at Re ~ 10^6 */
-    applyMu(relax, bg) {
+    applyMu(relax, bg, U) {
       const s = this.s, m = this.m, E = s.E, c = m.conn, nt = this.nut(), a = relax == null ? 1 : relax, fl = this.floorNu * this.nu, dF = this.dFloor || 0;
       for (let e = 0; e < m.nt; e++) if (E.fluid[e]) {
         let v = (nt[c[6 * e]] + nt[c[6 * e + 1]] + nt[c[6 * e + 2]]) / 3;
         if (fl > 0) { const d = (this.d[c[6 * e]] + this.d[c[6 * e + 1]] + this.d[c[6 * e + 2]]) / 3, w = Math.min(1, Math.max(0, d / dF - 1)); v = Math.max(v, w * fl); }
         if (bg) v = Math.max(v, bg);
-        const target = this.mu0[e] + E.rho[e] * v; E.mu[e] = (1 - a) * E.mu[e] + a * target;
+        let target = this.mu0[e] + E.rho[e] * v;
+        if (this.wallFn && this.wcell && this.wcell[e] && U) target = Math.max(target, this.wallMu(e, U));
+        E.mu[e] = (1 - a) * E.mu[e] + a * target;
+        if (s.heat) E.k[e] = this.k0[e] + E.rc[e] * (E.mu[e] - this.mu0[e]) / Math.max(E.rho[e], 1e-30) / this.prT;   // turbulent heat transport, Pr_t
+        // a cell against a solid (conjugate wall): its heat crosses the conduction sublayer, which is much thinner
+        // than the cell for Pr > 1 (water: y+ ~ 2 against ~ 20 for the cell); the conductivity that Pr_t gives
+        // the wall-function viscosity would skip it. Kader's thermal law of the wall sets the cell's conductivity
+        if (s.heat && this.wcellT && this.wcellT[e] && U) { const kw = this.wallK(e, U); if (kw > 0) E.k[e] = (1 - a) * E.k[e] + a * Math.max(this.k0[e], Math.min(E.k[e], kw)); }
       }
+    }
+    /* wall function (Spalding's law of the wall) for a cell touching a wall: from the speed u at the cell centre
+       and its wall distance y, u+ solves y+ = u+ + e^(-kB) (e^(k u+) - 1 - k u+ - (k u+)^2/2 - (k u+)^3/6) with
+       y+ u+ = u y / nu; the wall shear rho u_tau^2 is then carried by mu_eff = mu (u y / nu) / u+^2 (= mu in the
+       viscous sublayer, so the law blends smoothly into the resolved case) */
+    wallMu(e, U) {
+      const s = this.s, m = this.m, c = m.conn, E = s.E;
+      let u = 0, v = 0; for (let k = 3; k < 6; k++) { const n = c[6 * e + k]; u += U[s.ou + n] / 3; v += U[s.ov + n] / 3; }
+      const sp = Math.hypot(u - this.wvel[2 * e], v - this.wvel[2 * e + 1]), y = this.wcell[e], nu = this.mu0[e] / E.rho[e], Ry = sp * y / nu;
+      if (!(Ry > 1)) return this.mu0[e];          // Spalding's law is continuous down to the sublayer (u+ = y+, mu_eff = mu): no switch
+      const kB = Math.exp(-0.41 * 5.2);
+      let up = Math.min(Math.sqrt(Ry), Math.log(Math.max(Ry, 2)) / 0.41 + 5);
+      for (let it = 0; it < 30; it++) {
+        const ku = 0.41 * up, ex = Math.exp(ku), f = up + kB * (ex - 1 - ku - ku * ku / 2 - ku * ku * ku / 6) - Ry / up;
+        const df = 1 + kB * 0.41 * (ex - 1 - ku - ku * ku / 2) + Ry / (up * up), du = f / df;
+        up = Math.max(up - du, 0.5 * up); if (Math.abs(du) < 1e-10 * up) break;
+      }
+      return this.mu0[e] * Ry / (up * up);
+    }
+    /* conductivity of a wall cell from Kader (1981): T+ = Pr y+ e^-G + (2.12 ln(1 + y+) + beta) e^(-1/G),
+       k_eff = rho c_p u_tau y / T+ (= k in the conduction sublayer); u_tau from Spalding's law as in wallMu */
+    wallK(e, U) {
+      const s = this.s, c = this.m.conn, E = s.E;
+      let u = 0, v = 0; for (let k = 3; k < 6; k++) { const n = c[6 * e + k]; u += U[s.ou + n] / 3; v += U[s.ov + n] / 3; }
+      const sp = Math.hypot(u - this.wvel[2 * e], v - this.wvel[2 * e + 1]), y = this.wcell[e], nu = this.mu0[e] / E.rho[e], Ry = sp * y / nu;
+      if (!(Ry > 1)) return 0;
+      const up = Math.sqrt(this.mu0[e] * Ry / this.wallMu(e, U)), utau = sp / up, yp = utau * y / nu, Pr = E.rc[e] * nu / this.k0[e];
+      const G = 0.01 * Math.pow(Pr * yp, 4) / (1 + 5 * Pr * Pr * Pr * yp), bt = Math.pow(3.85 * Math.cbrt(Pr) - 1.3, 2) + 2.12 * Math.log(Pr);
+      const Tp = Pr * yp * Math.exp(-G) + (2.12 * Math.log(1 + yp) + bt) * (G > 1e-12 ? Math.exp(-1 / G) : 0);
+      return Tp > 0 ? E.rc[e] * utau * y / Tp : 0;
     }
   }
   FS.SAModel = SAModel;
+
+  /* ---------------------------------------------------------------- RANS for any flow model
+     Which runs are turbulent: physics.turb = "sa" (always), "laminar" (never) or "auto" (default): when the
+     Reynolds number from the inlets / moving walls and the channel size passes FS.TURB_RE. */
+  FS.TURB_RE = 2300; FS.TURB_RE_EXT = 2e4; FS.RANS_KEEP = typeof process === "undefined" || !process.env.NOKEEP;     // internal flows (channel width); bodies in a stream (body size: the wake is turbulent)
+  FS.ransWalls = function (s) {
+    const m = s.m, sk = s.sk, E = s.E, c = m.conn, segs = [], inl = new Set();
+    const key = (a, b) => a < b ? a + "," + b : b + "," + a, seen = new Set();
+    const add = (a, b) => { const k = key(a, b); if (seen.has(k)) return; seen.add(k); segs.push(a, b); };
+    for (let b = 0; b < m.nb; b++) {
+      if (!E.fluid[m.bElem[b]]) continue;
+      const e = sk.byId(m.bTag[b]), f = (e && e.bc && e.bc.flow) || "wall";
+      const a0 = m.bNodes[3 * b], a1 = m.bNodes[3 * b + 2];
+      if (f === "inlet" || f === "flowrate") { inl.add(a0); inl.add(a1); continue; }
+      if (f === "outlet" || f === "pressure" || f === "periodic" || f === "slip") continue;
+      add(a0, a1);
+    }
+    for (const ie of m.ifaceEdges) if (ie.iface === "wall" || ie.role === "fs") add(ie.a, ie.b);
+    // fluid cells next to solid cells
+    const edgeOwner = new Map();
+    for (let e = 0; e < m.nt; e++) for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) {
+      const a = c[6 * e + i], b2 = c[6 * e + j], k = key(a, b2), o = edgeOwner.get(k);
+      if (o == null) edgeOwner.set(k, e); else if (!!E.fluid[o] !== !!E.fluid[e]) add(a, b2);
+    }
+    return { segs, inl };
+  };
+  FS.turbulenceOn = function (s) {
+    const t = (s.ph && s.ph.turb) || "auto";
+    if (!s.flow || t === "laminar" || s.legacy) return false;
+    if (t === "sa") return true;
+    let fr = null; try { if (FS.preflight) { FS.preflight(s.sk); fr = FS.FLOW_RE.get(s.sk); } } catch (e) { fr = null; }
+    if (fr && fr.U > 0) return fr.Re > (fr.ext ? FS.TURB_RE_EXT : FS.TURB_RE);
+    return FS.reynolds(s) > FS.TURB_RE;
+  };
+  /* Reynolds number of a solver's model: fastest prescribed speed x channel width (2 x largest wall distance,
+     capped by the model size) / kinematic viscosity of the fluid */
+  FS.reynolds = function (s) {
+    if (s._re != null) return s._re;
+    const m = s.m, E = s.E; let U = 0;
+    const g = s.gFull || null;
+    if (g) for (let n = 0; n < m.n2; n++) if (s.isDir[s.ou + n]) U = Math.max(U, Math.hypot(g[s.ou + n], g[s.ov + n]));
+    let nu = 0, k = 0, rho = 0; for (let e = 0; e < m.nt; e++) if (E.fluid[e]) { nu += E.mu[e] / E.rho[e]; rho += E.rho[e]; k++; } nu /= Math.max(k, 1); rho /= Math.max(k, 1);
+    if (s.ph && +s.ph.Uref > 0) U = +s.ph.Uref;                     // a speed scale given with the model
+    else if (!U && s.pbc && s.pbc.length) { let dp = 0; for (const [, p] of s.pbc) dp = Math.max(dp, Math.abs(p)); U = Math.sqrt(2 * dp / rho); }   // pressure-driven: Bernoulli speed
+    const W = FS.ransWalls(s), d = FS.wallDistance(m, null, W.segs); let dm = 0;
+    for (let e = 0; e < m.nt; e++) if (E.fluid[e]) for (let a = 0; a < 3; a++) { const v = d[m.conn[6 * e + a]]; if (v < 1e29) dm = Math.max(dm, v); }
+    let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (let i = 0; i < m.nv; i++) { lo = [Math.min(lo[0], m.X[2 * i]), Math.min(lo[1], m.X[2 * i + 1])]; hi = [Math.max(hi[0], m.X[2 * i]), Math.max(hi[1], m.X[2 * i + 1])]; }
+    const L = Math.min(2 * dm || Infinity, Math.max(hi[0] - lo[0], hi[1] - lo[1]));
+    s._reL = L; s._reU = U; s._reNu = nu;
+    return (s._re = U * L / Math.max(nu, 1e-30));
+  };
+  /* steady RANS: laminar start with a background viscosity, then flow and nu~ in turn until both settle */
+  const m0 = (s) => s.m;
+  FS.ransSetup = function (s, o) {
+    o = o || {};
+    const Re = FS.reynolds(s), U = s._reU, L = s._reL, W = FS.ransWalls(s);
+    s.supgM = !(typeof process !== "undefined" && process.env && process.env.NOSUPG); s._inRans = true;
+    const ti = (s.ph && +s.ph.turbI) || 0.05;          // inflow turbulence intensity (fan / pipe ~ 5 %)
+    const nu0 = s._reNu, chiIn = Math.max(0.1, Math.min(50, 3 * ti / 0.05 * Math.min(1, Re / 2e4)));
+    const wfC = o.wallFn != null ? o.wallFn : (s.ph && s.ph.wallFnC != null ? +s.ph.wallFnC : 0.25);
+    const nWF = wfC > 0 ? s.enableWallFn(wfC) : 0;
+    const sa = new FS.SAModel(s, [], [], { segs: W.segs, inNodes: W.inl, chiInf: chiIn, floorNu: 0 }); s.sa = sa;
+    sa.r0 = null;
+    // wall-function walls: the wall node sits delta inside the boundary layer: nu~ = kappa u_tau delta there,
+    // and every wall distance grows by delta
+    let wfNodes = null;
+    if (nWF) {
+      const dl = Array.from(s.wfDelta).sort((a, b) => a - b), dMed = dl[dl.length >> 1];
+      for (let i = 0; i < m0(s).nv; i++) sa.d[i] += dMed;
+      wfNodes = new Map();
+      for (let k = 0; k < s.wf.length; k++) { const b = s.wf[k]; for (const a of [0, 2]) { const n = s.m.bNodes[3 * s.wf[k] + a]; if (s.wfFree.has(n)) { const r = wfNodes.get(n) || []; r.push(k); wfNodes.set(n, r); } } void b; }
+      sa.updWall = () => { for (const [n, ks] of wfNodes) { let ut = 0, dd = 0; for (const k of ks) { ut += (s.wfUt[3 * k] + s.wfUt[3 * k + 1] + s.wfUt[3 * k + 2]) / 3; dd += s.wfDl && s.wfDl[3 * k + 1] > 0 ? (s.wfDl[3 * k] + s.wfDl[3 * k + 1] + s.wfDl[3 * k + 2]) / 3 : s.wfDelta[k]; } ut /= ks.length; dd /= ks.length; const v0 = sa.fix.get(n), v = v0 > 0 ? 0.5 * (v0 + 0.41 * ut * dd) : 0.41 * ut * dd; sa.fix.set(n, v); sa.nt[n] = v; } };
+    }
+    // wall cells: their centre's wall distance and the wall's own speed (moving / rotating walls)
+    const m = s.m, c = m.conn; sa.wcell = new Float64Array(m.nt); sa.wvel = new Float64Array(2 * m.nt);
+    const fixW = new Set(W.segs);
+    for (let e = 0; e < m.nt; e++) if (s.E.fluid[e]) {
+      let wn = -1; for (let a = 0; a < 3; a++) if (fixW.has(c[6 * e + a])) wn = c[6 * e + a];
+      if (wn < 0) continue;
+      sa.wcell[e] = (sa.d[c[6 * e]] + sa.d[c[6 * e + 1]] + sa.d[c[6 * e + 2]]) / 3 || 1e-30;
+      if (s.isDir[s.ou + wn]) { sa.wvel[2 * e] = s.gFull[s.ou + wn]; sa.wvel[2 * e + 1] = s.gFull[s.ov + wn]; }
+    }
+    // cells touching a solid region (conjugate heat transfer through the wall): thermal law of the wall
+    if (s.heat) {
+      const solidN = new Set(); for (let e = 0; e < m.nt; e++) if (!s.E.fluid[e]) for (let a = 0; a < 3; a++) solidN.add(c[6 * e + a]);
+      sa.wcellT = new Uint8Array(m.nt);
+      for (let e = 0; e < m.nt; e++) if (s.E.fluid[e] && sa.wcell[e] > 0) for (let a = 0; a < 3; a++) if (solidN.has(c[6 * e + a])) sa.wcellT[e] = 1;
+    }
+    // starting guess: mixing length kappa y, capped at 0.09 x half width, times u_tau ~ 0.05 U
+    const half = 0.5 * L;
+    for (let i = 0; i < m.nv; i++) if (!sa.isFix[i]) sa.nt[i] = Math.max(sa.nuInf, Math.min(0.41 * sa.d[i], 0.09 * half) * 0.05 * U * Math.min(1, Re / 1e4));
+    return sa;
+  };
+  FS.ransSolve = async function (s, o) {
+    o = o || {};
+    const t0 = Date.now(), Re = FS.reynolds(s), U = s._reU, L = s._reL, nu0 = s._reNu, m = s.m;
+    const sa = FS.ransSetup(s, o), chiIn = sa.nuInf / nu0;
+    let bg = Math.max(U * L / 800, 0);
+    s.log(`  RANS (Spalart–Allmaras): Re ≈ ${Math.round(Re).toLocaleString()}, ${m.nv} turbulence unknowns, inflow ν~ = ${chiIn.toFixed(1)} ν; start with ν_t = ${(bg / nu0).toFixed(0)} ν`);
+    sa.applyMu(1, bg, s.U);
+    await s.solve(1e-6);
+    s.ptcRef = 0;     // residual scale for the pseudo-time solver: the largest steady residual it meets in the passes
+    const hist = s.ransHist = [], maxP = o.maxPasses || 40, keepF = {}; let calm = 0, last = null, usePTC = false, settled = false, rel = 0.5, chPrev = 1; const wm = [], ring = [];
+    s.beginPhase("turbulence");
+    const mon = () => { let a = 0; for (let i = 0; i < m.nv; i++) a += Math.max(sa.nt[i], 0); return a / m.nv; };
+    for (let k = 0; k < maxP; k++) {
+      if (s.cancel) throw new Error("cancelled");
+      while (s.paused && !s.cancel) await new Promise((r) => setTimeout(r, 200));
+      if (sa.updWall) { s.assemble(s.U, 1, false); sa.updWall(); }
+      const rs = sa.step(s.U, 6);
+      bg *= 0.3; if (bg < 2 * nu0) bg = 0;
+      sa.applyMu(k < 2 ? 1 : rel, bg, s.U);          // under-relaxed eddy viscosity: the segregated passes do not see-saw
+      // after the first passes the eddy viscosity changes little from pass to pass: keep the factorised Jacobian
+      // (chord steps; Newton refreshes it by itself when a step fails to descend)
+      if (k < 2 || !FS.RANS_KEEP) keepF.F = null;
+      const h = []; let [ok, Un, rN, rN0] = usePTC ? [false, s.U] : await s.newton(s.U, 1, 1e-8, 8, h, keepF, { noStall: true, noExtend: true, rtol: 1e-3, strict: true });
+      // within a segregated pass, a residual cut by 30x is good enough (the next pass changes the viscosity anyway);
+      // the final solve after the passes converges fully
+      if (!ok && !usePTC && isFinite(rN) && rN < 0.03 * rN0) ok = true;
+      if (!ok) { Un = s.U;
+        // while the eddy viscosity still moves, a few pseudo-time steps per pass; once it has settled, march the
+        // flow to its steady state in one go (8 steps a pass would only halve the residual each pass)
+        s.ptcCfl0 = Math.max(10, usePTC && s.ptcCflLast ? 0.5 * s.ptcCflLast : 10); s.ptcMaxSteps = settled ? 60 : 8;
+        try { Un = await s.ptc(s.U, h, 1e-6); } finally { s.ptcMaxSteps = 0; }
+        usePTC = !s.ptcDone; ok = s.ptcDone || s.ptcRes < 0.05;
+      }
+      s.U = Un; s._R = null; s.cache = {};
+      const mv = mon(), ch = last == null ? 1 : Math.abs(mv - last) / Math.max(mv, 1e-30); last = mv;
+      let mx = 0; for (const v of sa.nut()) mx = Math.max(mx, v);
+      hist.push({ rSA: rs / sa.r0, ok, nutMax: mx / nu0, ch, bg: bg / nu0 });
+      s.log(`  pass ${k + 1}: max ν_t ${(mx / nu0).toFixed(0)} ν, mean ν~ change ${(100 * ch).toFixed(2)} %${bg ? `, background ${(bg / nu0).toFixed(0)} ν` : ""}${ok ? "" : " (flow not converged)"}`);
+      s.progress(Math.min(0.95, (k + 1) / 12));
+      settled = k >= 2 && !bg && ch < 0.01;
+      // a see-saw between passes (the change grows again, as in recirculation zones): damp the eddy-viscosity
+      // update; once it calms, relax less
+      if (k >= 3) { if (ch > 1.2 * chPrev) rel = Math.max(0.15, 0.6 * rel); else if (ch < 0.5 * chPrev) rel = Math.min(0.5, 1.25 * rel); }
+      chPrev = ch;
+      // converged: the flow solved and the eddy viscosity no longer changing (the SA pseudo-time residual itself
+      // stalls at a small level in recirculation zones, so it is only a sanity check)
+      if (!bg && ok && ch < 0.005 && (rs / sa.r0 < 0.1 || ch < 1e-3)) { if (++calm >= 2) break; } else calm = 0;
+      // a small limit cycle that damping does not remove: over the last six passes the mean eddy viscosity
+      // stays within 1.5 % (the final solve below uses the latest field)
+      if (k >= 10 && !bg && ok && hist.slice(-6).every((x) => x.ch < 0.015)) break;
+      // a larger limit cycle (recirculation bubbles): stop once the 6-pass running mean of ν~ stops drifting
+      // (the final solve then uses ν~ averaged over those passes, not one arbitrary point of the cycle)
+      wm.push(mv); ring.push(Float64Array.from(sa.nt)); if (ring.length > 6) ring.shift();
+      if (k >= 13 && !bg) { const avg = (a, b) => wm.slice(a, b).reduce((x, y) => x + y, 0) / (b - a), n = wm.length, a1 = avg(n - 6, n), a0 = avg(n - 12, n - 6);
+        if (Math.abs(a1 - a0) < 0.01 * a1) { for (let i = 0; i < m.nv; i++) { let t = 0; for (const r of ring) t += r[i]; sa.nt[i] = t / ring.length; } s.log(`  eddy viscosity cycles from pass to pass: using its mean over the last ${ring.length} passes`); break; } }
+    }
+    sa.applyMu(1, 0, s.U);
+    const [ok3, Uf] = await s.newton(s.U, 1, 1e-8, 10, [], null, { noStall: true, noExtend: true });
+    if (ok3) s.U = Uf;
+    s._inRans = false;
+    s.info.turbulent = { model: "Spalart–Allmaras", Re, passes: hist.length, chiIn };
+    return s.finishSolve(s.U, t0, s.info.hist || []);
+  };
 })(FS);
 if (typeof module !== "undefined") module.exports = FS;

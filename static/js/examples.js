@@ -75,43 +75,39 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return { sk, chip, sink, caps };
   };
 
-  /* Heat sink on a power module (SI units, conjugate heat transfer).
-     A finned aluminium heat sink (36 mm base, five 2 mm fins, 18 mm long) is mounted on the wall of
-     a vertical 30 mm air duct, so the warmed air rises along the fins as buoyancy wants it to.
-     The power module behind the base is a heat-flux boundary condition: 750 W/m² over the 36 mm
-     base = 27 W per metre of depth. A fan holds the duct inlet (bottom) at +0.15 Pa gauge with
-     20 °C air; the outlet (top) is open to the room at 0 Pa, so the air flow rate is a result of the
-     fan pressure, the chimney effect and the duct losses. The opposite duct wall loses heat to the
-     20 °C room (h = 5 W/(m²·K)); the rest of the mounting wall is insulated. The analysis solves
-     the steady state and then the warm-up after the module is switched on at t = 0. */
+  /* Heat sink in a fan duct, seen from above (SI units, conjugate heat transfer). A 12 mm slice of a plate-fin
+     heat sink: four aluminium fins (1 mm thick, 3 mm pitch, 40 mm long) between symmetry planes, at the end of a
+     60 mm duct; the air leaves the fins straight into the room (0 Pa), as in a tower CPU cooler or a power-supply
+     heat sink. A fan blows 20 °C air at 3 m/s, a typical PC-fan speed. In the 2 mm gaps the air (4.5 m/s) is laminar,
+     Re = u D_h / nu ≈ 1200 with D_h = 4 mm, so the model is solved laminar, as heat-sink makers do. The fin noses
+     are rounded as on extruded heat sinks; square noses shed eddies above about 3 m/s and have no steady state. The power module under the fins (out of the plane) feeds each fin
+     evenly: 20 W for a 40 mm tall heat sink, 500 W per metre of fin height, as heat generated inside the fins.
+     Checks: Shah & London's developing-flow friction between the fins and Stephan's mean Nusselt number. */
   FS.chipCooling = function () {
-    const S = (p) => [p[1], p[0]];   // laid out along the flow (x), then stood upright
-    const sk = FS.newSketch({ system: "mm", over: {} }), L = (a, b) => sk.add(new FS.Line(S(a), S(b)));
-    const W = 0.16, H = 0.03, x0 = 0.062, x1 = 0.098, tb = 0.003, ft = 0.018, Ta = 293.15;
-    const wallIn = L([0, 0], [x0, 0]), pad = L([x0, 0], [x1, 0]), wallOut = L([x1, 0], [W, 0]);
-    const outlet = L([W, 0], [W, H]), lid = L([W, H], [0, H]), inlet = L([0, H], [0, 0]);
-    const P = [[x1, 0], [x1, tb]];
-    for (let i = 4; i >= 0; i--) { const a = x0 + 0.001 + 0.0075 * i, b = a + 0.002; P.push([b, tb], [b, ft], [a, ft], [a, tb]); }
-    P.push([x0, tb], [x0, 0]);
-    for (let i = 0; i + 1 < P.length; i++) L(P[i], P[i + 1]);
-    inlet.bc.flow = "pressure"; inlet.bc.flowVal = [0.15]; inlet.bc.heat = "temperature"; inlet.bc.heatVal = [Ta, 0];
+    const sk = FS.newSketch({ system: "mm", over: {} }), L = (a, b) => sk.add(new FS.Line(a, b)), m = (id) => FS.matCopy(FS.matById(id));
+    const Ld = 0.1, W = 0.012, x0 = 0.06, x1 = 0.10, Ta = 293.15;
+    const bot = L([0, 0], [Ld, 0]), outlet = L([Ld, 0], [Ld, W]), top = L([Ld, W], [0, W]), inlet = L([0, W], [0, 0]);
+    inlet.bc.flow = "inlet"; inlet.bc.flowVal = [3, 0]; inlet.bc.heat = "temperature"; inlet.bc.heatVal = [Ta, 0];
     outlet.bc.flow = "pressure"; outlet.bc.flowVal = [0];             // open outflow: heat leaves with the air
-    pad.bc.heat = "flux"; pad.bc.heatVal = [750, 0];
-    lid.bc.heat = "convection"; lid.bc.heatVal = [5, Ta];
-    void [wallIn, wallOut];
-    const m = (id) => FS.matCopy(FS.matById(id));
-    sk.regions.push({ seed: S([0.02, 0.015]), mat: m("air"), q: 0, Tb: Ta }, { seed: S([0.08, 0.0015]), mat: m("al"), q: 0, label: "Heat sink" });
-    Object.assign(sk.physics, { h: 0.004, Tref: 303.15, showField: "T", transient: { on: true, mode: "thermal", dt: 30, tEnd: 3600, every: 4, T0: Ta } });
-    sk.mesh.zones.push({ type: "rect", a: S([0.058, 0]), b: S([0.102, 0.021]), h: 0.0013 });
+    bot.bc.flow = "slip"; top.bc.flow = "slip";                         // symmetry planes of the slice
+    const fins = [1, 4, 7, 10].map((y) => y * 0.001);     // (they end on the outlet: no wake, no shedding behind the ends)
+    for (const y of fins) { L([x0, y], [x1, y]); L([x0, y + 0.001], [x1, y + 0.001]); sk.add(new FS.Arc([x0, y + 0.0005], 0.0005, Math.PI / 2, Math.PI)).h = 0.0001; }   // rounded noses, as extruded
+    sk.regions.push({ seed: [0.02, 0.006], mat: m("air"), q: 0, Tb: Ta });
+    fins.forEach((y, i) => sk.regions.push({ seed: [0.08, y + 0.0005], mat: m("al"), q: 500 / 4 / (0.04 * 0.001), label: i ? undefined : "Fin, 125 W/m each" }));
+    Object.assign(sk.physics, { h: 0.002, Tref: 303.15, g: 0, turb: "laminar", showField: "T", transient: { on: true, mode: "thermal", dt: 0.5, tEnd: 60, every: 4, T0: Ta } });
+    sk.mesh.zones.push({ type: "rect", a: [x0 - 0.003, 0], b: [x1, W], h: 0.0005 });   // 0.5 mm, and 0.1 mm on the noses: resolves the thin thermal layers (no undershoot below the inlet temperature)
     return sk;
   };
 
   /* Showcase: an upright, vented electronics enclosure (SI units, conjugate heat transfer).
-     A small fan plenum holds the bottom vent at +0.1 Pa (gauge); the top vent is open to the room
+     A fan plenum holds the bottom vent at +1 Pa (gauge); the top vent is open to the room
      (0 Pa), so the air flow rate is a result of the fan pressure, the chimney effect of the warm air and
      the losses through a dust filter (porous zone) and past the components. Air at 25 °C cools a CPU
      under a finned aluminium heat sink, two electrolytic capacitors and a power resistor on an FR-4
-     board. A copper cold plate carries heat into a water channel driven by 0.5 Pa (15 °C supply).
+     board. A copper cold plate carries heat into a water channel driven by 2 Pa (15 °C supply).
+     Real speeds: a 120 mm case fan blows 3-5 m/s at its face, but spread over the case cross-section
+     the air moves at 0.3-1 m/s; here it reaches about 0.9 m/s past the parts (laminar, Re ≈ 3000
+     on the 56 mm gap). The water runs at about 4 cm/s.
      The sheet-metal side wall facing the sun absorbs 300 W/m² (heat flux); the board's back and the
      water channel lose heat to the 25 °C room by natural convection. All values per metre of depth. */
   FS.enclosure = function () {
@@ -134,9 +130,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     FS.polylineShape(sk, [[0.045, y0], [0.047, y0], [0.047, 0.004], [0.045, 0.004]].map(S));
     FS.polylineShape(sk, [[0.059, y0], [0.061, y0], [0.061, 0.004], [0.059, 0.004]].map(S));
     // boundary conditions
-    vBot.bc.flow = "pressure"; vBot.bc.flowVal = [0.3]; vBot.bc.heat = "temperature"; vBot.bc.heatVal = [Tr, 0];
+    vBot.bc.flow = "pressure"; vBot.bc.flowVal = [1]; vBot.bc.heat = "temperature"; vBot.bc.heatVal = [Tr, 0];
     vTop.bc.flow = "pressure"; vTop.bc.flowVal = [0];                 // open outflow: heat leaves with the air (no conduction)
-    wIn.bc.flow = "pressure"; wIn.bc.flowVal = [0.5]; wIn.bc.heat = "temperature"; wIn.bc.heatVal = [288.15, 0];
+    wIn.bc.flow = "pressure"; wIn.bc.flowVal = [2]; wIn.bc.heat = "temperature"; wIn.bc.heatVal = [288.15, 0];
     wOut.bc.flow = "pressure"; wOut.bc.flowVal = [0];
     sun.bc.heat = "flux"; sun.bc.heatVal = [300, 0];
     back.bc.heat = "convection"; back.bc.heatVal = [8, Tr];
@@ -147,16 +143,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       { seed: S([0.03, 0.04]), mat: m("air"), q: 0, Tb: Tr },
       { seed: S([0.011, 0.03]), mat: m("air"), q: 0, Tb: Tr, porous: { K: 1e-6, CF: 0.55 } },
       { seed: S([0.05, 0.001]), mat: m("fr4"), q: 0, label: "Circuit board" },
-      { seed: S([0.1, 0.003]), mat: m("si"), q: 12 / (0.02 * 0.002), label: "CPU, 12 W/m" },
+      { seed: S([0.1, 0.003]), mat: m("si"), q: 40 / (0.02 * 0.002), label: "CPU, 40 W/m" },
       { seed: S([0.1, 0.0055]), mat: m("al"), q: 0, label: "Heat sink" },
-      { seed: S([0.142, 0.0125]), mat: m("al"), q: 1.5 / (Math.PI * 0.0055 ** 2), label: "Capacitor C1, 1.5 W/m" },
-      { seed: S([0.165, 0.03]), mat: m("al"), q: 1 / (Math.PI * 0.0045 ** 2), label: "Capacitor C2, 1 W/m" },
-      { seed: S([0.053, 0.007]), mat: m("alumina"), q: 4 / (0.016 * 0.006), label: "Power resistor, 4 W/m" },
+      { seed: S([0.142, 0.0125]), mat: m("al"), q: 5 / (Math.PI * 0.0055 ** 2), label: "Capacitor C1, 5 W/m" },
+      { seed: S([0.165, 0.03]), mat: m("al"), q: 3 / (Math.PI * 0.0045 ** 2), label: "Capacitor C2, 3 W/m" },
+      { seed: S([0.053, 0.007]), mat: m("alumina"), q: 12 / (0.016 * 0.006), label: "Power resistor, 12 W/m" },
       { seed: S([0.046, 0.003]), mat: m("cu"), q: 0, label: "Resistor lead" },
       { seed: S([0.06, 0.003]), mat: m("cu"), q: 0, label: "Resistor lead" },
       { seed: S([0.13, 0.0595]), mat: m("cu"), q: 0, label: "Cold plate" },
       { seed: S([0.13, 0.065]), mat: m("water"), q: 0, Tb: 288.15 });
-    Object.assign(sk.physics, { h: 0.005, Tref: 308.15, showField: "T", transient: { on: true, mode: "thermal", dt: 30, tEnd: 3600, every: 4, T0: Tr } });
+    Object.assign(sk.physics, { h: 0.005, Tref: 308.15, showField: "T", transient: { on: true, mode: "thermal", dt: 10, tEnd: 1200, every: 4, T0: Tr } });
     sk.mesh.zones.push({ type: "rect", a: S([0.082, y0]), b: S([0.118, 0.024]), h: 0.0012 });
     return sk;
   };
@@ -223,7 +219,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const bench = (name) => FS.BENCHMARKS.find((b) => b.name.startsWith(name)).make();
 
   /* The same flow in SI units. Lengths are multiplied by L [m]; the fluid comes from the material
-     library; velocities are scaled by U = nu_fluid / (nu_nd L) so the Reynolds number is unchanged;
+     library; velocities are scaled by U = nu_fluid / (nu_nd L) so the Reynolds number is unchanged (o.speed
+     multiplies them: the same shape at a higher Reynolds number);
      a non-dimensional temperature theta becomes T0 + theta dT [K]. Convective edges get the real
      heat-transfer coefficient and room temperature given in o.conv = [h W/(m^2 K), T_inf K].
      Inner closed areas (cylinders) are holes, as in the benchmarks. */
@@ -231,7 +228,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const sk = FS.newSketch({ system: "mm", over: {} }), fl = FS.matCopy(FS.matById(o.fluid));
     sk.regionDefaults = { outer: fl, inner: FS.matCopy(FS.matById("void")) };
     const P = FS.matProps(fl, o.T0 + 0.5 * (o.dT || 0), 101325), U = (P.mu / P.rho) / (nd.physics.nu * o.L);
-    const v = (x) => +(x * U).toPrecision(3), L = o.L, s = (p) => [p[0] * L, p[1] * L];
+    const v = (x) => +(x * U * (o.speed || 1)).toPrecision(3), L = o.L, s = (p) => [p[0] * L, p[1] * L];
     for (const e of nd.entities) {
       const d = JSON.parse(JSON.stringify(e.toJSON()));
       if (d.p0) { d.p0 = s(d.p0); d.p1 = s(d.p1); }
@@ -258,49 +255,70 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   };
 
   /* ---- starter templates ---- */
-  /* channel flow: water enters a 10 mm × 150 mm channel with a flat profile at 1 cm/s (Re = 100) and develops
-     into the parabolic Poiseuille profile within about 6 mm (entrance length ≈ 0.06 Re H); outlet open at 0 Pa */
+  /* channel flow: water enters a 10 mm × 150 mm channel with a flat profile at 1 m/s (Re_H ≈ 10 000, a typical
+     pipe speed): turbulent, solved with Spalart–Allmaras RANS and wall functions; outlet open at 0 Pa */
   FS.channelFlow = function () {
     const sk = FS.newSketch({ system: "mm", over: {} }), [b, r, t, l] = FS.rectangle(sk, 0, 0, 0.15, 0.01);
-    l.bc.flow = "inlet"; l.bc.flowVal = [0.01, 0]; r.bc.flow = "pressure"; r.bc.flowVal = [0]; void [b, t];
+    l.bc.flow = "inlet"; l.bc.flowVal = [1, 0]; r.bc.flow = "pressure"; r.bc.flowVal = [0]; void [b, t];
     sk.regionDefaults.outer = FS.matCopy(FS.matById("water"));
     Object.assign(sk.physics, { solveHeat: false, h: 0.001, showField: "speed", Tref: 293.15 });
     return sk;
   };
-  /* heated plate: water at 20 °C flows at 2 cm/s (parabolic peak) over a 2 mm aluminium plate that is heated
-     from below with 2000 W/m² (100 W per metre over 50 mm): conjugate heat transfer, a thermal boundary layer
-     grows along the plate; transient warm-up included */
+  /* heated plate: water at 20 °C flows at 1 m/s mean (1.5 m/s parabolic peak; turbulent, Re_Dh ≈ 10 000, a
+     typical liquid cold-plate speed) over a 2 mm aluminium plate heated from below with 50 kW/m² (2.5 kW per
+     metre over 50 mm, a liquid-cooled power module): conjugate heat transfer with a turbulent thermal boundary
+     layer; transient warm-up included. Only the water inlet, 10 mm upstream, is held at 20 °C: the plate's end
+     faces are insulated, so the heat leaves with the water */
   FS.heatedPlate = function () {
-    const sk = FS.newSketch({ system: "mm", over: {} }), [bot, right, top, left] = FS.rectangle(sk, 0, -0.002, 0.05, 0.005);
-    sk.add(new FS.Line([0, 0], [0.05, 0]));
+    const sk = FS.newSketch({ system: "mm", over: {} }), L = (a, b) => sk.add(new FS.Line(a, b)), X = 0.05, H = 0.005, t = 0.002;
+    // a 10 mm unheated run-in ahead of the plate: with the 20 °C inlet right at the plate's leading edge, an eighth
+    // of the heat would conduct upstream out of the inlet
+    const x0 = -0.01, bot = L([0, -t], [X, -t]), endR = L([X, -t], [X, 0]), right = L([X, 0], [X, H]); L([X, H], [x0, H]); const left = L([x0, H], [x0, 0]);
+    L([x0, 0], [0, 0]); const endL = L([0, 0], [0, -t]); L([0, 0], [X, 0]); void [endR, endL];
     sk.regions.push({ seed: [0.025, 0.0025], mat: FS.matCopy(FS.matById("water")), q: 0, Tb: 293.15 }, { seed: [0.025, -0.001], mat: FS.matCopy(FS.matById("al")), q: 0, label: "Aluminium plate" });
-    left.bc.flow = "inlet"; left.bc.flowVal = [0.02, 1]; left.bc.heat = "temperature"; left.bc.heatVal = [293.15, 0];
-    right.bc.flow = "pressure"; right.bc.flowVal = [0]; bot.bc.heat = "flux"; bot.bc.heatVal = [2000, 0]; void top;
+    left.bc.flow = "inlet"; left.bc.flowVal = [1.5, 1]; left.bc.heat = "temperature"; left.bc.heatVal = [293.15, 0];
+    right.bc.flow = "pressure"; right.bc.flowVal = [0]; bot.bc.heat = "flux"; bot.bc.heatVal = [50000, 0];
     Object.assign(sk.physics, { h: 0.0008, Tref: 298.15, g: 0, showField: "T", transient: { on: true, mode: "thermal", dt: 0.1, tEnd: 10, every: 2, T0: 293.15 } });
     sk.mesh.wallRefine = 0.4;
     return sk;
   };
 
+  /* hot wire: a 1 mm wire heated with 8 kW/m² (25 W per metre) across a 3 m/s stream of 20 °C air (Re ≈ 200)
+     in a 10 mm tall slot with slip walls (10 % blockage): forced convection from a cylinder, as in a hot-wire
+     probe or a heater element; the thermal transient runs on the steady flow */
+  FS.hotWire = function () {
+    const sk = FS.newSketch({ system: "mm", over: {} }), [b, r, t, l] = FS.rectangle(sk, 0, 0, 0.025, 0.01);
+    const w = sk.add(new FS.Circle([0.006, 0.005], 0.0005)); w.bc.heat = "flux"; w.bc.heatVal = [8000, 0]; w.h = 0.00008;
+    l.bc.flow = "inlet"; l.bc.flowVal = [3, 0]; l.bc.heat = "temperature"; l.bc.heatVal = [293.15, 0];
+    r.bc.flow = "pressure"; r.bc.flowVal = [0]; b.bc.flow = "slip"; t.bc.flow = "slip";
+    sk.regions.push({ seed: [0.002, 0.002], mat: FS.matCopy(FS.matById("air")), q: 0, Tb: 293.15 }, { seed: [0.006, 0.005], mat: FS.matCopy(FS.matById("void")), q: 0 });
+    Object.assign(sk.physics, { solveFlow: true, solveHeat: true, h: 0.0008, Tref: 313.15, g: 0, showField: "T", transient: { on: true, mode: "thermal", dt: 0.002, tEnd: 0.3, every: 3, T0: 293.15 } });
+    sk.mesh.zones.push({ type: "rect", a: [0.0045, 0.0035], b: [0.016, 0.0065], h: 0.00025 });
+    return sk;
+  };
+
   /* ---- transient flow showcases ---- */
-  /* Kármán vortex street: olive oil past a 10 mm cylinder in a 41 mm channel at Re = 100 (the DFG 2D-2
-     benchmark geometry). The flow starts from rest; the wake becomes unstable and sheds vortices
-     alternately from each side, about 27 times a second (Strouhal number ≈ 0.3). */
+  /* Kármán vortex street: air at 3.8 m/s (a cooling-fan speed) past a 0.4 mm pin in a 1.64 mm channel, Re = 100
+     (the DFG 2D-2 benchmark geometry). The flow starts from rest; the wake becomes unstable and sheds vortices
+     alternately from each side, about 2 800 times a second (Strouhal number ≈ 0.3): the whistle of a fine pin
+     or wire in a fan stream. */
   FS.vortexStreet = function () {
     const nd = bench("Cylinder"); nd.entities.find((e) => e.bc.flow === "inlet").bc.flowVal = [1.5, 1];
-    const sk = FS.toSI(nd, { L: 0.1, fluid: "olive", T0: 293.15, show: "p", transient: { mode: "coupled", dt: 0.0025, tEnd: 0.8, every: 4 } });
-    sk.physics.h = 0.005; sk.entities.find((e) => e.kind === "circle").h = 0.001;
+    const sk = FS.toSI(nd, { L: 0.004, fluid: "air", T0: 293.15, show: "p", transient: { mode: "coupled", dt: 2.5e-5, tEnd: 0.006, every: 4 } });
+    sk.physics.h = 0.0002; sk.entities.find((e) => e.kind === "circle").h = 0.00003;
+    sk.mesh.zones.push({ type: "rect", a: [0.0004, 0], b: [0.0044, 0.00164], h: 0.00015 });       // the near wake, where the vortices form
     sk.physics.display = { overlay: "none" };
     return sk;
   };
-  /* starting jet: water enters a 60 × 120 mm tank through a 4 mm slot at 5 cm/s peak (Re ≈ 130) and rolls
-     up into a mushroom-shaped vortex pair that travels up the tank; the top is open (0 Pa). */
+  /* starting jet: a puff of air enters a 60 × 120 mm box through a 4 mm slot at 1 m/s peak (Re ≈ 180 on the
+     mean speed) and rolls up into a mushroom-shaped vortex pair that travels up the box; the top is open (0 Pa). */
   FS.startingJet = function () {
     const sk = FS.newSketch({ system: "mm", over: {} }), L = (a, b) => sk.add(new FS.Line(a, b));
     const W = 0.06, H = 0.12, s0 = 0.028, s1 = 0.032;
     L([0, 0], [s0, 0]); const jet = L([s0, 0], [s1, 0]); L([s1, 0], [W, 0]); L([W, 0], [W, H]); const top = L([W, H], [0, H]); L([0, H], [0, 0]);
-    jet.bc.flow = "inlet"; jet.bc.flowVal = [0.05, 1]; top.bc.flow = "pressure"; top.bc.flowVal = [0];
-    sk.regionDefaults.outer = FS.matCopy(FS.matById("water"));
-    Object.assign(sk.physics, { display: { overlay: "lines" }, solveHeat: false, h: 0.004, showField: "speed", transient: { on: true, mode: "coupled", dt: 0.025, tEnd: 3, every: 3 } });
+    jet.bc.flow = "inlet"; jet.bc.flowVal = [1, 1]; top.bc.flow = "pressure"; top.bc.flowVal = [0];
+    sk.regionDefaults.outer = FS.matCopy(FS.matById("air"));
+    Object.assign(sk.physics, { display: { overlay: "lines" }, solveHeat: false, h: 0.004, Tref: 293.15, showField: "speed", transient: { on: true, mode: "coupled", dt: 0.00125, tEnd: 0.15, every: 3 } });
     sk.mesh.zones.push({ type: "rect", a: [0.018, 0], b: [0.042, 0.085], h: 0.002 });
     return sk;
   };
@@ -321,32 +339,32 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   FS.EXAMPLES = [
     {
       name: "Vented electronics enclosure (showcase)",
-      about: "Fan plenum at +0.3 Pa, top vent open (0 Pa): 25 °C air through a dust filter cools a CPU with a finned heat sink, capacitors and a resistor; a copper cold plate drains heat into 15 °C water (0.5 Pa); the side wall absorbs 300 W/m² of sun. Steady state plus 1 h warm-up.",
+      about: "A fan plenum at +1 Pa blows 25 °C air through a dust filter past a 40 W/m CPU with a finned heat sink, capacitors and a resistor. Inside a PC case the fans' 3–5 m/s spreads out to 0.3–1 m/s; here up to 0.9 m/s. A copper cold plate drains heat into 15 °C water (2 Pa, about 4 cm/s); the side wall absorbs 300 W/m² of sun. Steady state plus 20 min warm-up. Check: energy balance.",
       make() { return FS.enclosure(); }
     },
     {
-      name: "Heat sink on a power module (heat flux, transient)",
-      about: "2000 W/m² heat flux into a finned aluminium heat sink; a fan holds the duct inlet at 0.05 Pa, 20 °C air. Solves the steady state, then the warm-up over 30 min.",
+      name: "Heat sink in a fan duct (3 m/s, top view)",
+      about: "A fan blows 20 °C air at 3 m/s (a typical PC-fan speed) through a plate-fin aluminium heat sink taking 500 W per metre of fin height (20 W for a 40 mm heat sink). Seen from above: four 1 mm fins with rounded noses, 2 mm gaps. The air in the gaps (4.5 m/s) is laminar, Re ≈ 1200. Steady state, then the 1-minute warm-up. Checks: Shah & London friction and Stephan's Nusselt number between the fins.",
       make() { return FS.chipCooling(); }
     },
     {
       name: "Template: channel flow (water)",
-      about: "A 10 mm water channel: 1 cm/s flat inflow develops into the parabolic Poiseuille profile. A clean start for your own flow cases.",
+      about: "A 10 mm water channel at 1 m/s (Re ≈ 10 000): turbulent pipe-speed flow, solved with the Spalart–Allmaras model and wall functions; the flat inflow develops into the blunt turbulent profile. Check: friction vs Dean's correlation.",
       make() { return FS.channelFlow(); }
     },
     {
       name: "Template: heated plate (water over aluminium)",
-      about: "Water at 20 °C over an aluminium plate heated with 2000 W/m² from below: conjugate heat transfer and a growing thermal boundary layer; steady state and warm-up.",
+      about: "Water at 1 m/s mean (a liquid cold-plate speed; Re ≈ 10 000, turbulent) over an aluminium plate heated with 50 kW/m² from below (a liquid-cooled power module): conjugate heat transfer; steady state and warm-up. Checks: energy balance and Gnielinski's Nusselt number.",
       make() { return FS.heatedPlate(); }
     },
     {
-      name: "Kármán vortex street (transient, Re 100)",
-      about: "Olive oil past a 10 mm cylinder at 0.89 m/s mean: from rest the wake starts shedding vortices from alternate sides, about 27 per second. Shown as pressure; press Play.",
+      name: "Kármán vortex street (air, 0.4 mm pin, Re 100)",
+      about: "Air at 3.8 m/s mean (a cooling-fan speed) past a 0.4 mm pin in a 1.6 mm channel: from rest the wake starts shedding vortices from alternate sides, about 2 800 per second. The DFG 2D-2 benchmark (St ≈ 0.30). Shown as pressure; press Play.",
       make() { return FS.vortexStreet(); }
     },
     {
-      name: "Starting jet in a water tank (transient)",
-      about: "Water enters through a 4 mm slot at 5 cm/s and rolls up into a mushroom-shaped vortex pair that rises through the tank. Shown as speed; press Play.",
+      name: "Starting jet (air puff, transient)",
+      about: "Air puffs through a 4 mm slot at 1 m/s and rolls up into a mushroom-shaped vortex pair that rises through the box at about half the jet speed. Shown as speed; press Play.",
       make() { return FS.startingJet(); }
     },
     {
@@ -356,18 +374,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     },
     {
       name: "Electronics cooling duct (air, 5 mm)",
-      about: "20 °C air at 0.35 m/s mean (Re 100) cools a chip (500 W/m²), two capacitors (300 W/m²) and a finned heat sink (200 W/m²) through a curved 5 mm duct; outlet open at 0 Pa.",
-      make() { return FS.toSI(FS.coolingDuct().sk, { L: 0.005, fluid: "air", T0: 20 + C, dT: 50, flux: { 0.8: 500, 0.6: 300, 1: 200 }, transient: { mode: "thermal", dt: 0.005, tEnd: 0.3, every: 2 } }); }
+      about: "20 °C air at 1.75 m/s mean (a fan-fed duct; Re 500, laminar in 5 mm) cools a chip (750 W/m²), two capacitors (450 W/m²) and a finned heat sink (300 W/m²) through a curved duct; outlet open at 0 Pa. Check: energy balance.",
+      make() { return FS.toSI(FS.coolingDuct().sk, { L: 0.005, fluid: "air", speed: 5, T0: 20 + C, dT: 50, flux: { 0.8: 750, 0.6: 450, 1: 300 }, transient: { mode: "thermal", dt: 0.001, tEnd: 0.06, every: 2 } }); }
     },
     {
       name: "Heat-sink duct (air, 5 mm)",
-      about: "20 °C air at 0.35 m/s mean (Re 100) rises past a 45 °C resistor and a five-fin heat sink taking 200 W/m² through its walls; outlet open at 0 Pa.",
-      make() { return FS.toSI(FS.heatSink().sk, { L: 0.005, fluid: "air", T0: 20 + C, dT: 50, flux: { 1: 200 }, transient: { mode: "thermal", dt: 0.005, tEnd: 0.3, every: 2 } }); }
+      about: "20 °C air at 3.5 m/s mean (a PC-fan speed; Re 1000, laminar in a 5 mm duct) blows past a 45 °C resistor and a five-fin heat sink taking 280 W/m² through its walls; outlet open at 0 Pa. Check: energy balance.",
+      make() { return FS.toSI(FS.heatSink().sk, { L: 0.005, fluid: "air", speed: 10, T0: 20 + C, dT: 50, flux: { 1: 280 }, transient: { mode: "thermal", dt: 0.0005, tEnd: 0.03, every: 2 } }); }
     },
     {
-      name: "Lid-driven cavity (glycerin, Re 100)",
-      about: "A lid sliding at 0.63 m/s over a 100 mm square cavity of glycerin at 20 °C (Re 100).",
-      make() { return FS.toSI(bench("Lid"), { L: 0.1, fluid: "glycerin", T0: 20 + C, show: "speed", transient: { mode: "coupled", dt: 0.02, tEnd: 2, every: 2 } }); }
+      name: "Lid-driven cavity (glycerin, Re 1000)",
+      about: "A belt sliding at 6.3 m/s over a 100 mm square cavity of glycerin at 20 °C (Re 1000): the main vortex and two corner eddies spin up from rest. Check: the centre-line profile against Botella & Peyret (1998) and Ghia et al. (1982).",
+      make() { const sk = FS.toSI(bench("Lid"), { L: 0.1, fluid: "glycerin", T0: 20 + C, speed: 10, show: "speed", transient: { mode: "coupled", dt: 0.001, tEnd: 0.25, every: 4 } }); sk.physics.h *= 0.75; return sk; }
     },
     {
       name: "Heated cavity (air, Ra ≈ 1e5)",
@@ -375,19 +393,26 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       make() { return FS.toSI(bench("Heated cavity"), { L: 0.05, fluid: "air", T0: 18 + C, dT: 8, transient: { mode: "coupled", dt: 0.25, tEnd: 40, every: 4, T0: 22 + C } }); }
     },
     {
-      name: "Cylinder in channel (olive oil, Re 20)",
-      about: "Olive oil at 0.18 m/s mean past a 10 mm cylinder in a 41 mm channel (the DFG benchmark geometry, Re 20).",
-      make() { return FS.toSI(bench("Cylinder"), { L: 0.1, fluid: "olive", T0: 20 + C }); }
+      name: "Pin in a channel (air, Re 20)",
+      about: "Air at 0.76 m/s mean past a 0.4 mm pin in a 1.64 mm channel, as between the pins of a pin-fin heat sink (the DFG 2D-1 benchmark geometry, Re 20): a steady pair of eddies behind the pin.",
+      make() { return FS.toSI(bench("Cylinder"), { L: 0.004, fluid: "air", T0: 20 + C }); }
     },
     {
-      name: "Heated cylinder in cross-flow (air, 3 mm wire)",
-      about: "A 3 mm wire dissipating 700 W/m² (6.6 W per metre) in 20 °C air at 0.17 m/s (Re 30), with gravity: it settles near 60 °C.",
-      make() { return FS.toSI(bench("Heated cylinder"), { L: 0.01, fluid: "air", T0: 20 + C, dT: 40, flux: { 1: 700 }, transient: { mode: "thermal", dt: 0.05, tEnd: 6, every: 3 } }); }
+      name: "Heated wire in a fan stream (air, 1 mm)",
+      about: "A 1 mm wire dissipating 8 kW/m² (25 W per metre, like a hot-wire probe or a heater element) in 20 °C air at 3 m/s (Re ≈ 200): its surface settles about 50 K above the air on average, hottest at the back. Check: Churchill–Bernstein.",
+      make() { return FS.hotWire(); }
     },
     {
-      name: "Backward-facing step (water)",
-      about: "Water at 20 °C enters a 5 mm channel at 15 mm/s peak, separates over a 5 mm step and leaves through an opening at 0 Pa.",
-      make() { return FS.toSI(bench("Backward"), { L: 0.01, fluid: "water", T0: 20 + C, show: "speed", transient: { mode: "coupled", dt: 0.05, tEnd: 4, every: 2 } }); }
+      name: "Backward-facing step (water, 1 m/s)",
+      about: "Water at 20 °C enters a 5 mm channel at 1 m/s with a flat, turbulent profile, separates over a 5 mm step and reattaches about 5.6 step heights downstream (experiments: 6–8); turbulent (Re ≈ 5000), solved with the Spalart–Allmaras model. Check: reattachment length against experiments (7 ± 1 step heights).",
+      make() {     // the channel behind the step is 18 step heights long, so the flow reattaches well before the outlet
+        const sk = FS.toSI(bench("Backward"), { L: 0.01, fluid: "water", T0: 20 + C, speed: 66, show: "speed" }); delete sk.physics.transient;
+        for (const e of sk.entities) if (e.p0) for (const p of [e.p0, e.p1]) if (Math.abs(p[0] - 0.05) < 1e-9) p[0] = 0.1;
+        // a turbulent channel feeds the step: the 1/7-power-law profile (mean 1 m/s), not the laminar parabola,
+        // which keeps the shear layer laminar and makes the bubble about 40 % too long
+        const inl = sk.entities.find((e) => e.bc.flow === "inlet"); inl.bc.flowVal = [1.14, 2]; inl.bc.expr = "1.143*(1-abs(2*s-1))^(1/7)";
+        sk.physics.h = 0.001; return sk;
+      }
     },
     {
       name: "Rounded enclosure, convective arc (air)",

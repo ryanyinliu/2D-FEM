@@ -4,7 +4,9 @@
 var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {
   "use strict";
+  FS.FLOW_RE = new WeakMap();
   FS.preflight = function (sk, mesh) {
+    FS.FLOW_RE.delete(sk);
     if (FS.ensureModel) FS.ensureModel(sk);                         // legacy / bare sketches: units and materials as the app sets them
     const out = [], add = (level, msg, ents) => out.push({ level, msg, ents: ents || [] }), ph = sk.physics, U = FS.U;
     const fmt = (v, q) => (U && U.fmt ? U.fmt(v, q, 3) : String(+v.toPrecision(3)));
@@ -62,8 +64,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const buoy = heatOn && (+ph.g || 0) > 0;
       if (!inl.length && !movers.length && !pDrive.length && !buoy && !by((e) => e.bc.flow === "periodic").length) add("warn", "Nothing drives the flow (no inlet, moving wall, pressure difference or buoyancy): the fluid will stay at rest.");
       if (inl.length && !outl.length) add("error", "There is an inlet but no outlet or pressure boundary: the fluid has nowhere to go (mass cannot be conserved).", inl.map((e) => e.id));
-      for (const e of inl) { const v = Math.abs(+(e.bc.flowVal || [0])[0]); if (!nd && v > 60) add("warn", `Edge #${e.id}: inlet speed ${fmt(v, "velocity")} is very high for incompressible, laminar flow.`, [e.id]); }
-      for (const e of pDrive) { const p = Math.abs(+e.bc.flowVal[0]); if (!nd && p > 1e5) add("warn", `Edge #${e.id}: ${fmt(p, "pressure")} is a very large pressure difference for laminar flow (check the unit).`, [e.id]); }
+      for (const e of inl) { const v = Math.abs(+(e.bc.flowVal || [0])[0]); if (!nd && v > 70) add("warn", `Edge #${e.id}: inlet speed ${fmt(v, "velocity")} is high for incompressible flow (above about Mach 0.2 in air; use the compressible model for gases).`, [e.id]); }
+      for (const e of pDrive) { const p = Math.abs(+e.bc.flowVal[0]); if (!nd && p > 1e5) add("warn", `Edge #${e.id}: ${fmt(p, "pressure")} is a very large pressure difference (check the unit).`, [e.id]); }
       // Reynolds number estimate
       if (!nd) {
         // Re from each inlet's own width (jets, ducts) and from the model size for moving walls (cavities)
@@ -72,10 +74,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const fl = fluids[0], p = FS.matProps(fl.mat, ph.Tref, ph.pref), nu = p.mu / p.rho;
         // flow around a body (wing, probe, cylinder) in a wide stream: the body size sets Re, not the inlet width
         let Lb = 0; for (const f of R.faces) if (f.depth >= 1 && f.kind !== "fluid" && f.outer && f.outer.length) { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const [x, y] of f.outer) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } Lb = Math.max(Lb, x1 - x0, y1 - y0); }
-        for (const e of inl) { const U = Math.abs(+(e.bc.flowVal || [0])[0]) * (e.bc.flow === "flowrate" ? 1 / Math.max(e.length(), 1e-12) : 1), Le = Lb > 0 ? Lb : e.length(), r = U * Le / nu; if (r > Re) { Re = r; Umax = U; L = Le; ext = Le === Lb; } }
+        for (const e of inl) { const U = Math.abs(+(e.bc.flowVal || [0])[0]) * (e.bc.flow === "flowrate" ? 1 / Math.max(e.length(), 1e-12) : 1), Le = Lb > 0 && e.length() > 3 * Lb ? Lb : e.length(), r = U * Le / nu; if (r > Re) { Re = r; Umax = U; L = Le; ext = Le === Lb; } }
         for (const e of movers) { const U = Math.hypot(+e.bc.flowVal[0] || 0, +e.bc.flowVal[1] || 0) * (e.bc.flow === "rotating" ? (e.r || 0) : 1), Le = Lb > 0 && e.bc.flow !== "rotating" ? Lb : Lm, r = U * Le / nu; if (r > Re) { Re = r; Umax = U; L = Le; ext = Le === Lb; } }   // a moving far field around a body: the body sets Re
-        const Rc = ext ? 5e5 : 2300;                                    // body in a stream: boundary layers stay laminar to ~5e5
-        if (Umax > 0 && Re > Rc) add("warn", `Reynolds number ≈ ${Math.round(Re).toLocaleString()} (speed ${fmt(Umax, "velocity")}, size ${fmt(L, "length")}): real flow is likely turbulent or unsteady; this solver is laminar. Use a transient (coupled) run, or lower speeds.`);
+        const Rc = ext ? FS.TURB_RE_EXT : FS.TURB_RE, turb = ph.turb || "auto";
+        FS.FLOW_RE.set(sk, { Re, ext, U: Umax, L });
+        if (Umax > 0 && Re > Rc && turb === "laminar") add("warn", `Reynolds number ≈ ${Math.round(Re).toLocaleString()} (speed ${fmt(Umax, "velocity")}, size ${fmt(L, "length")}): real flow is turbulent, but the turbulence model is switched off (Physics → Turbulence).`);
+        else if (Umax > 0 && (Re > Rc || turb === "sa")) add("info", `Reynolds number ≈ ${Math.round(Re).toLocaleString()} (speed ${fmt(Umax, "velocity")}, size ${fmt(L, "length")}): turbulent; solved with the Spalart–Allmaras RANS model and wall functions (time-averaged flow).`);
         else if (Umax > 0 && Re > (ext ? 47 : 300) && !tr) add("info", `Reynolds number ≈ ${Math.round(Re)}: a steady laminar state may not exist; if the steady solve struggles, run a coupled transient.`);
       }
     }

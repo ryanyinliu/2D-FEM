@@ -802,7 +802,7 @@
       h += btn("phys", "phys", "Physics") + (st.sk.physics.struct && st.sk.physics.struct.on ? "" : btn("trans", "clock", st.sk.physics.transient && st.sk.physics.transient.on ? "Transient" : "Steady", !!(st.sk.physics.transient && st.sk.physics.transient.on))) + btn("check", "sum", "Check") + btn("sweep", "linpat", "Sweep") + btn("vibrant", "neonflow", "Vibrant") + btn("solve", "play", "Solve", false, "big green");
     } else {
       const s = st.solver;
-      const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["diss", "Φ"], ["T", "T"]];
+      const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["diss", "Φ"], ["T", "T"]].concat(s && s.sa ? [["nut", "ν<sub>t</sub>"]] : []);
       for (const [f, lab] of FL) {
         if (s && !s.compressible && !s.structural && !s.magnetic && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) continue;
         h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", diss: "energy loss", T: "temp.", mach: "Mach", rho: "density", schlieren: "schlieren", pt: "total p", vm: "von Mises", disp: "displacement", ux: "x-disp.", uy: "y-disp.", sxx: "x-stress", syy: "y-stress", sxy: "shear", s1: "max princ.", s2: "min princ.", stt: "hoop", sf: "safety factor", bmag: "flux density", bx: "Bx", by: "By", az: "flux lines A", jz: "current dens." }[f]}</span></button>`;
@@ -2568,6 +2568,7 @@
         <div class="row">${inp("cC", "CFL number", p.comp.cfl || 0.8)}${inp("cI", "Max. iterations", p.comp.maxIter || 20000)}</div>` : ""}` : ""}
       <label class="switch">Solve flow (Navier–Stokes)<input type="checkbox" id="sf" ${p.solveFlow ? "checked" : ""}></label>
       <label class="switch">Solve heat (energy equation, conjugate)<input type="checkbox" id="sh" ${p.solveHeat ? "checked" : ""}></label>
+      ${p.comp && p.comp.on ? "" : `<h3>Turbulence</h3>${chipRow("tb", [["auto", "Automatic"], ["laminar", "Laminar"], ["sa", "Turbulent (Spalart–Allmaras)"]], p.turb || "auto")}<div class="sub">Automatic switches the Spalart–Allmaras RANS model on above Re ≈ ${FS.TURB_RE || 2300} (speed × channel width ÷ ν), with log-law wall functions for friction and heat transfer. Results are time-averaged; view the eddy viscosity as ν<sub>t</sub>.</div>${(p.turb || "auto") !== "laminar" ? `<div class="row">${inp("tI", "Inflow turbulence intensity [%]", +((p.turbI || 0.05) * 100).toPrecision(3))}</div>` : ""}`}
       <h3>Channel depth (out of the screen)</h3>${chipRow("dep", [["0", "Deep (true 2D)"], ["1", "Shallow channel of depth d"]], +p.depth > 0 ? "1" : "0")}
       ${+p.depth > 0 ? `<div class="row">${inpU("dd", "Depth d", p.depth, "length", "top and bottom walls add friction −12μu/d²")}</div>` : ""}<div class="sub">Shallow: micro-fluidic chips and thin gaps whose depth is small compared with their width. The flow is depth-averaged (exact for slow flow; the extra friction of the top and bottom walls is included).</div>
       <h3>Gravity & buoyancy</h3>
@@ -2591,6 +2592,8 @@
       const cset = (id, key, q, int) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = q ? numU(el.value, q) : num(el.value); if (v == null || !isFinite(v)) return; snapshot(); p.comp[key] = int ? Math.round(v) : v; changed(false); }; };
       cset("cM", "M"); cset("cA", "angle", "angle"); cset("cP", "p", "pressure"); cset("cT", "T", "temperature"); cset("cC", "cfl"); cset("cI", "maxIter", null, true);
       for (const [id, key] of [["cV", "viscous"], ["cX", "axisym"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { snapshot(); p.comp[key] = el.checked; changed(false); }; }
+      root.querySelectorAll("[data-tb]").forEach((b) => b.onclick = () => { snapshot(); p.turb = b.dataset.tb; changed(false); physicsSheet(); });
+      { const el = root.querySelector("#tI"); if (el) el.onchange = () => { const v = num(el.value); if (v == null || !(v > 0)) return; snapshot(); p.turbI = Math.min(v, 30) / 100; changed(false); }; }
       root.querySelector("#sf").onchange = (e) => { p.solveFlow = e.target.checked; changed(false); };
       root.querySelector("#sh").onchange = (e) => { p.solveHeat = e.target.checked; changed(false); };
       root.querySelectorAll("[data-an]").forEach((b) => b.onclick = () => { if (b.dataset.an === "1" && !tr.on) return timeSheet(true); tr.on = b.dataset.an === "1"; changed(false); physicsSheet(); });
@@ -3436,7 +3439,7 @@
   }
   const zoomBy = (k) => { V.s *= k; render(); };
   const panBy = (dx, dy) => { V.cx += dx * V.W / V.s; V.cy += dy * V.H / V.s; render(); };
-  const FIELDS_ORDER = ["speed", "u", "v", "p", "vort", "diss", "T"];
+  const FIELDS_ORDER = ["speed", "u", "v", "p", "vort", "diss", "T", "nut"];
   document.addEventListener("keydown", (ev) => {
     const t = ev.target, typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
     const k = ev.key, sheetOpen = !$("sheet").classList.contains("hidden"), busyOn = !$("busy").classList.contains("hidden");

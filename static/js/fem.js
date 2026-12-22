@@ -710,6 +710,71 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         let r = 0; for (let k = 0; k < c.dofs.length; k++) r += c.a[k] * U[c.dofs[k]];
         for (let k = 0; k < c.dofs.length; k++) { R[c.dofs[k]] += c.gam * c.a[k] * r; if (jac) for (let l = 0; l < c.dofs.length; l++) Ax[c.pos[k][l]] += c.gam * c.a[k] * c.a[l]; }
       }
+      if (this.flow && this.wf) {        // wall functions: no flow through the wall (penalty) + log-law shear along it
+        const kB = Math.exp(-0.41 * 5.2);
+        for (let k = 0; k < this.wf.length; k++) {
+          const b = this.wf[k], el = m.bElem[b], rho = this.E.rho[el], mu = this.wfMu[k], nu = mu / rho, dl0 = this.wfDelta[k];
+          const gam = 1e6 * Math.max(mu, 1e-12) / m.blen[b];
+          for (let g = 0; g < 3; g++) {
+            const nx = m.bnx[3 * b + g], ny = m.bny[3 * b + g], w = m.bw[3 * b + g];
+            let u = 0, v = 0; for (let a = 0; a < 3; a++) { const n = m.bNodes[3 * b + a]; u += NE[g][a] * U[this.ou + n]; v += NE[g][a] * U[this.ov + n]; }
+            const un = u * nx + v * ny, tx = u - un * nx, ty = v - un * ny, ut = Math.hypot(tx, ty) * (this.sNow == null ? 1 : 1);
+            // Spalding: u+ from Re_d = |u_t| delta / nu; wall shear rho |u_t|^2 / u+^2 = gamma |u_t|
+            // scalable wall function: the point the wall node stands for is kept at y+ >= 11 (out of the buffer
+            // layer, where the law and the turbulence model disagree); a finer mesh then changes nothing
+            const spal = (Ry) => {
+              let up = Math.min(Math.sqrt(Ry), Math.log(Math.max(Ry, 2)) / 0.41 + 5);
+              for (let it = 0; it < 30; it++) {
+                const ku = 0.41 * up, ex = Math.exp(ku), f = up + kB * (ex - 1 - ku - ku * ku / 2 - ku * ku * ku / 6) - Ry / up;
+                const df = 1 + kB * 0.41 * (ex - 1 - ku - ku * ku / 2) + Ry / (up * up), du = f / df;
+                up = Math.max(up - du, 0.5 * up); if (Math.abs(du) < 1e-10 * up) break;
+              }
+              return up;
+            };
+            const law = (ut) => {
+              let dl = dl0, Ry = ut * dl / nu, up;
+              if (Ry < 1e-8) return [mu / dl, Math.sqrt(Math.max(Ry, 1e-16)), dl, Ry];
+              up = spal(Ry);
+              // scalable limiter y+ >= 11.06: iterate to convergence (a fixed iteration count would make the wall
+              // stress jump with u_t and leave Newton a kink it cannot get past)
+              if (Ry / up < 11.06) for (let it = 0; it < 40; it++) { const d2 = Math.max(dl0, 11.06 * nu * up / ut); const done = Math.abs(d2 - dl) <= 1e-12 * d2; dl = d2; Ry = ut * dl / nu; up = spal(Ry); if (done) break; }
+              return [rho * ut / (up * up), up, dl, Ry];                 // gw = mu / delta in the viscous sublayer
+            };
+            const [gw, up, dl, Ry] = law(ut);
+            // d(gw)/d|u_t| for the Jacobian (the traction gw u_t is not linear in u_t): Newton stays quadratic
+            const dgw = jac && ut > 1e-12 ? (law(ut * 1.0001)[0] - gw) / (1e-4 * ut) : 0;
+            const ex = ut > 1e-12 ? tx / ut : 0, ey = ut > 1e-12 ? ty / ut : 0;
+            if (this.wfUt) this.wfUt[3 * k + g] = ut / Math.max(up, 1e-30);
+            if (this.heat && this.wfH[k]) {
+              // Kader (1981): T+ = Pr y+ e^-G + (2.12 ln(1 + y+) + beta) e^(-1/G), G = 0.01 (Pr y+)^4 / (1 + 5 Pr^3 y+),
+              // beta = (3.85 Pr^(1/3) - 1.3)^2 + 2.12 ln Pr; h = rho cp u_tau / T+ (= k / delta in the conduction sublayer)
+              const kc = this.wfK[k], rc = this.E.rc[el], Pr = rc * nu / kc, utau = ut / Math.max(up, 1e-30), yp = utau * dl / nu;
+              const Gm = 0.01 * Math.pow(Pr * yp, 4) / (1 + 5 * Pr * Pr * Pr * yp), bt = Math.pow(3.85 * Math.cbrt(Pr) - 1.3, 2) + 2.12 * Math.log(Pr);
+              const Tp = Pr * yp * Math.exp(-Gm) + (2.12 * Math.log(1 + yp) + bt) * (Gm > 1e-12 ? Math.exp(-1 / Gm) : 0);
+              let hw = yp > 1e-9 ? rc * utau / Tp : kc / dl; if (!(hw > 0) || !isFinite(hw)) hw = kc / dl;
+              if (this.wfDl) this.wfDl[3 * k + g] = dl;
+              const ho = this.wfHo[k], he = isFinite(ho) ? 1 / (1 / hw + 1 / ho) : hw;
+              let T = 0; for (let a = 0; a < 3; a++) T += NE[g][a] * U[this.oT + m.bNodes[3 * b + a]];
+              const qn = he * (T - this.wfTw[k]) * this.hScaleWF();
+              if (this.wfHw) this.wfHw[3 * k + g] = he;
+              for (let a = 0; a < 3; a++) {
+                const na = m.bNodes[3 * b + a]; R[this.oT + na] += w * NE[g][a] * qn;
+                if (jac) for (let c2 = 0; c2 < 3; c2++) Ax[edgePos(b, "T", a, "T", c2)] += w * NE[g][a] * NE[g][c2] * he * this.hScaleWF();
+              }
+            }
+            for (let a = 0; a < 3; a++) {
+              const na = m.bNodes[3 * b + a], wa = w * NE[g][a];
+              R[this.ou + na] += wa * (gw * tx + gam * un * nx); R[this.ov + na] += wa * (gw * ty + gam * un * ny);
+              if (jac) for (let c = 0; c < 3; c++) {
+                const wc = wa * NE[g][c];
+                const dd = dgw * ut;              // d(gw u_t)/du = gw P + dgw |u_t| e e^T, P = I - n n^T, e = u_t / |u_t|
+                Ax[edgePos(b, "u", a, "u", c)] += wc * (gw * (1 - nx * nx) + dd * ex * ex + gam * nx * nx); Ax[edgePos(b, "u", a, "v", c)] += wc * (-gw * nx * ny + dd * ex * ey + gam * nx * ny);
+                Ax[edgePos(b, "v", a, "u", c)] += wc * (-gw * nx * ny + dd * ex * ey + gam * nx * ny); Ax[edgePos(b, "v", a, "v", c)] += wc * (gw * (1 - ny * ny) + dd * ey * ey + gam * ny * ny);
+              }
+            }
+          }
+        }
+      }
       if (this.flow && this.slip.length) {
         for (const b of this.slip) {
           const gam = 1e6 * Math.max(this.E.mu[m.bElem[b]], 1e-12) / m.blen[b];
@@ -734,6 +799,57 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     hScale() { return this.flow && !this.legacy && !this.tr && this.sNow != null ? this.sNow : 1; }   // heat sources and fluxes ramp with the continuation (no flow at s = 0 to carry them)
     fieldIndex(f) { if (f === "u") return 0; if (f === "v") return 1; return this.flow ? 2 : 0; }
 
+    /* Turn no-slip walls (fixed walls of the outer boundary, fluid side) into wall-function walls: the velocity
+       at the wall is free, held tangential by a penalty and slowed by the log-law shear (Spalding), as if the
+       wall node sat a distance delta = c x cell height inside the boundary layer. Nodes shared with an inlet,
+       moving wall or solid keep their prescribed velocity. */
+    enableWallFn(c) {
+      const m = this.m, sk = this.sk, E = this.E, wf = [], keep = new Set();
+      for (let b = 0; b < m.nb; b++) {
+        if (!E.fluid[m.bElem[b]]) continue;
+        const e = sk.byId(m.bTag[b]), f = (e && e.bc && e.bc.flow) || "wall";
+        if (f === "wall") wf.push(b);
+        else if (!["outlet", "pressure", "periodic", "slip"].includes(f)) for (let a = 0; a < 3; a++) keep.add(m.bNodes[3 * b + a]);
+      }
+      for (let e = 0; e < m.nt; e++) if (!E.fluid[e]) for (let i = 0; i < 6; i++) keep.add(m.conn[6 * e + i]);
+      for (const ie of m.ifaceEdges) if (ie.iface === "wall" || ie.role === "fs") for (const n of [ie.a, ie.m, ie.b]) keep.add(n);
+      if (!wf.length) return 0;
+      const free = new Set(); for (const b of wf) for (let a = 0; a < 3; a++) { const n = m.bNodes[3 * b + a]; if (!keep.has(n)) free.add(n); }
+      // thermal wall function on these walls: a fixed wall temperature or an outside convection becomes a
+      // conductance in series with the thermal boundary layer (Kader's law), applied at the free wall nodes
+      const wfH = new Int8Array(wf.length), wfTw = new Float64Array(wf.length), wfHo = new Float64Array(wf.length), freeT = new Set();
+      if (this.heat) {
+        const rb = new Map(); for (const r of this.robin) rb.set(r[0], r);
+        for (let k = 0; k < wf.length; k++) {
+          const b = wf[k], e = sk.byId(m.bTag[b]), hb = e.bc && e.bc.heat;
+          if (hb === "temperature" && !e.bc.texpr) { wfH[k] = 1; wfTw[k] = +e.bc.heatVal[0]; wfHo[k] = Infinity; for (let a = 0; a < 3; a++) { const n = m.bNodes[3 * b + a]; if (free.has(n)) freeT.add(n); } }
+          else if (hb === "convection" && rb.has(b)) { wfH[k] = 1; wfTw[k] = +e.bc.heatVal[1]; wfHo[k] = +e.bc.heatVal[0]; }
+        }
+        this.robin = this.robin.filter((r) => { const k = wf.indexOf(r[0]); return k < 0 || !wfH[k]; });
+      }
+      this.wfH = wfH; this.wfTw = wfTw; this.wfHo = wfHo;
+      const idx = [], val = [];
+      for (let k = 0; k < this.dirIdx.length; k++) {
+        const i = this.dirIdx[k], n = i >= this.ov && i < this.ov + m.n2 ? i - this.ov : i >= this.ou && i < this.ou + m.n2 ? i - this.ou : -1;
+        if (n >= 0 && free.has(n)) continue;
+        if (this.heat && i >= this.oT && i < this.oT + m.n2 && freeT.has(i - this.oT)) continue;
+        idx.push(i); val.push(this.dirVal[k]);
+      }
+      this.dirIdx = Int32Array.from(idx); this.dirVal = Float64Array.from(val);
+      this.isDir = new Uint8Array(this.ndof); for (const i of idx) this.isDir[i] = 1;
+      this.gFull = new Float64Array(this.ndof); for (let k = 0; k < idx.length; k++) this.gFull[idx[k]] = this.dirVal[k];
+      this.wf = Int32Array.from(wf); this.wfMu = new Float64Array(wf.length); this.wfDelta = new Float64Array(wf.length); this.wfUt = new Float64Array(3 * wf.length);
+      for (let k = 0; k < wf.length; k++) {
+        const b = wf[k], el = m.bElem[b], cn = m.conn, X = m.X, v0 = cn[6 * el], v1 = cn[6 * el + 1], v2 = cn[6 * el + 2];
+        const A = Math.abs((X[2 * v1] - X[2 * v0]) * (X[2 * v2 + 1] - X[2 * v0 + 1]) - (X[2 * v2] - X[2 * v0]) * (X[2 * v1 + 1] - X[2 * v0 + 1])) / 2;
+        this.wfMu[k] = E.mu[el]; this.wfDelta[k] = (c || 0.25) * 2 * A / m.blen[b];
+      }
+      this.wfK = new Float64Array(wf.length); for (let k = 0; k < wf.length; k++) this.wfK[k] = E.k[m.bElem[wf[k]]];
+      this.wfHw = new Float64Array(3 * wf.length); this.wfDl = new Float64Array(3 * wf.length);
+      this.wfFree = free; this._R = null;
+      return wf.length;
+    }
+    hScaleWF() { return 1; }
     applyDir(R, U) { for (const i of this.dirIdx) R[i] = U[i] - this.gFull[i]; return R; }
     norm(v) { let s = 0; for (let i = 0; i < v.length; i++) s += v[i] * v[i]; return Math.sqrt(s); }
 
@@ -829,6 +945,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
 
     async solve(tol) {
+      if (this.flow && !this.sa && !this._inRans && !this.tr && FS.turbulenceOn && FS.turbulenceOn(this)) return FS.ransSolve(this);
       tol = tol || 1e-9;
       const t0 = Date.now(), hist = this.liveHist = [];
       delete this.info.unsteady; delete this.info.warning;
@@ -883,7 +1000,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
        come; the overall fraction shown is time-based, elapsed / (elapsed + time left). */
     beginPhase(name, after, prior) {
       const now = Date.now();
-      this.prog = Object.assign(this.prog || { t0: now }, { name, pf: 0, phaseStart: now, after: after || null, prior: prior || null, eta: this.prog ? this.prog.eta : null });
+      this.prog = Object.assign(this.prog || { t0: now }, { name, pf: 0, phaseStart: now, after: after || null, prior: prior || null, eta: prior != null ? prior + (after ? after() : 0) : this.prog ? this.prog.eta : null, tEta: now });   // a phase with its own cost estimate starts from it
       this.progress(0);
     }
     progress(pf) {
@@ -894,7 +1011,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         let e = el * (1 - P.pf) / P.pf;
         if (P.prior != null) { const w = Math.min(1, P.pf * 5); e = w * e + (1 - w) * P.prior * (1 - P.pf); }    // early in a phase, trust the prior estimate
         e += P.after ? P.after() : 0;
-        P.eta = P.eta == null ? e : 0.6 * Math.max(0, P.eta - (now - (P.tEta || now)) / 1000) + 0.4 * e;     // smoothed, counting down
+        if (P.eta == null) P.eta = e; else { const c = Math.max(0, P.eta - (now - (P.tEta || now)) / 1000), k = c > 2 * e || e > 2 * c ? 0.3 : 0.6; P.eta = k * c + (1 - k) * e; }     // smoothed, counting down; catches up faster when far off
         P.tEta = now;
       }
       if (P.pf >= 1 && !P.after) P.eta = 0;                   // finished
@@ -938,10 +1055,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         }
       };
       const pc = this.pctx; this.pctx = null; const lo = pc ? pc.lo : 0;
-      let cfl = this.ptcCfl0 || 1, r = steadyRes(U); const r0 = r;
+      let cfl = this.ptcCfl0 || 1, r = steadyRes(U); const r0 = r; if (this.ptcRef != null) this.ptcRef = Math.max(this.ptcRef, r);
       let best = { U, r }, fails = 0;
       this.log(`  pseudo-time: steady residual ${r.toExponential(2)}`);
-      this.ptcDone = false;
+      this.ptcDone = false; this._ptcStill = 0;
       const maxSteps = this.ptcMaxSteps || 400;   // a segregated outer loop (RANS) may cap the steps per call and come back
       for (let step = 1; step <= maxSteps; step++) {
         if (this.cancel) throw new Error("cancelled");
@@ -968,6 +1085,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (cfl > 1e4 || r < 1e-6 * r0 || ch < 1e-6) {
           const [ok2, Uf] = await this.newton(U, 1, tol, 15, hist);
           if (ok2) { this.ptcDone = true; return Uf; }
+          // the state no longer moves at all and Newton cannot lower the residual further: a residual floor
+          // (a kink such as a wall function's laminar/log switch or backflow at an opening), i.e. converged
+          if (ch < 1e-9 && ++this._ptcStill >= 3 && r < 1e-2 * Math.max(r0, this.ptcRef || 0)) { this.ptcDone = true; this.info.residualFloor = r; this.log(`  steady to a residual floor of ${r.toExponential(2)}`); return U; }
           this.log("  final Newton did not converge: more pseudo-time steps");
           cfl = Math.min(cfl, 1e3);
         }
@@ -998,19 +1118,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const every = Math.max(1, Math.round(+o.every || 1), Math.ceil(nstep / 150));     // at most ~150 saved frames
       const t0 = Date.now(), n2 = this.m.n2;
       const T0 = o.T0 != null && isFinite(+o.T0) ? +o.T0 : this.legacy ? 0 : +this.ph.Tref || 0;
-      let U;
-      const saveDir = [this.dirIdx, this.isDir, this.gFull];
+      let U, saveDir = [this.dirIdx, this.isDir, this.gFull], sa = null;
       // before the time stepping, estimate its cost from the measured Newton iteration time: a frozen-flow
       // step is about one residual assembly and one solve with a stored factorisation; a coupled step a few
       // Newton iterations
-      const stepCost = () => (thermal ? 2.5 * (this.tAsm || 0.1) + 1.5 * (this.tSolve || 0.1) + 0.1 * (this.tFact || 1) : 2.5 * (this.itTime || 0.5)) * nstep;
+      const stepCost = () => (thermal ? 2.5 * (this.tAsm || 0.1) + 1.5 * (this.tSolve || 0.1) + 0.01 * (this.tFact || 1) : 2.5 * (this.itTime || 0.5)) * nstep;   // (tFact is the coupled system's: the temperature-only factorisation is far cheaper and rarely redone)
       if (thermal) {
         this.prog = null; this._after = stepCost;
         await this.solve();                                  // steady state
         this._after = null;
         this.steady = this.U.slice(); this.steadyDiag = this.diagnostics();
         this.log(`  steady state found; marching the temperature from ${T0} K (flow frozen)`);
-        U = this.steady.slice();
+        U = this.steady.slice(); saveDir = [this.dirIdx, this.isDir, this.gFull];   // (a turbulent steady state may have changed the wall conditions)
         if (this.flow) {                                     // freeze u, v, p as Dirichlet values
           const isDir = this.isDir.slice(), gFull = this.gFull.slice(), idx = Array.from(this.dirIdx);
           for (let i = 0; i < this.ndof; i++) if ((i < this.oT || i >= this.op) && !isDir[i]) { isDir[i] = 1; gFull[i] = U[i]; idx.push(i); }
@@ -1018,6 +1137,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         }
       } else {
         U = new Float64Array(this.ndof);
+        // unsteady RANS: Spalart-Allmaras advanced once per time step behind the flow (quasi-steady turbulence)
+        if (this.flow && FS.turbulenceOn && FS.turbulenceOn(this)) {
+          sa = FS.ransSetup(this); this._inRans = false; saveDir = [this.dirIdx, this.isDir, this.gFull];
+          sa.applyMu(1, 0, U); this.log(`  unsteady RANS (Spalart–Allmaras), Re ≈ ${Math.round(FS.reynolds(this)).toLocaleString()}`);
+          this.info.turbulent = { model: "Spalart–Allmaras (unsteady)", Re: FS.reynolds(this) };
+        }
       }
       if (this.heat) for (let i = 0; i < n2; i++) U[this.oT + i] = T0;
       for (const i of this.dirIdx) U[i] = this.gFull[i];
@@ -1044,12 +1169,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           for (let i = 0; i < this.ndof; i++) H[i] = bdf2 ? (2 * Uold[i] - 0.5 * Uolder[i]) / dt : Uold[i] / dt;
           if (k === 2) keep.F = null;                        // a0 changed
           this.tr = { a0, H, frozen: thermal };
-          let [ok, Un] = await this.newton(Uold, 1, 1e-8, 12, hist, keep);
-          if (!ok) { keep.F = null; [ok, Un] = await this.newton(Uold, 1, 1e-8, 20, hist, keep); }
+          const U0 = Uold;
+          let [ok, Un] = await this.newton(U0, 1, 1e-8, 12, hist, keep);
+          if (!ok) { keep.F = null; [ok, Un] = await this.newton(U0, 1, 1e-8, 20, hist, keep); }
+          for (let nsub = 4; !ok && nsub <= 16; nsub *= 2) {     // a hard step: retry it as backward-Euler sub-steps
+            this.log(`  step ${k}: ${nsub} sub-steps`); let Us = U0, okS = true;
+            for (let j = 0; j < nsub && okS; j++) {
+              const h = dt / nsub, Hs = new Float64Array(this.ndof); for (let i = 0; i < this.ndof; i++) Hs[i] = Us[i] / h;
+              this.tr = { a0: 1 / h, H: Hs, frozen: thermal }; const kk = {};
+              const [o2, U2] = await this.newton(Us, 1, 1e-8, 20, hist, kk); okS = o2; if (o2) Us = U2;
+            }
+            this.tr = { a0, H, frozen: thermal }; keep.F = null;
+            if (okS) { ok = true; Un = Us; }
+          }
           if (!ok) throw new Error(`time step ${k} (t = ${(k * dt).toPrecision(4)} s) did not converge: use a smaller time step`);
           Uolder = Uold; Uold = Un;
+          if (sa) { this.tr = null; this.assemble(Un, 1, false); if (sa.updWall) sa.updWall(); sa.step(Un, 2); sa.applyMu(k < 3 ? 1 : 0.5, 0, Un); keep.F = null; }
           const t = k * dt; record(t, Un);
-          if (this.onStep) { const U0 = this.U; this.U = Un; this._R = null; try { this.onStep(t, Un); } finally { this.U = U0; this._R = null; } }   // per-step probes (forces, monitors)
+          if (this.onStep) { const U0 = this.U, C0 = this.cache; this.U = Un; this._R = null; this.cache = {}; try { this.onStep(t, Un); } finally { this.U = U0; this._R = null; this.cache = C0; } }   // per-step probes (forces, monitors); fields are re-sampled from this step
           if (k % every === 0 || k === nstep) { this.log(`  t = ${t.toPrecision(4)}  (step ${k}/${nstep})`); save(t, Un, k); }
           this.progress(k / nstep);
           if (k % 2 === 0) await yieldNow();
@@ -1097,6 +1234,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       else if (name === "v") out.set(U.subarray(this.ov, this.ov + n2));
       else if (name === "T") out.set(U.subarray(this.oT, this.oT + n2));
       else if (name === "speed") { for (let i = 0; i < n2; i++) out[i] = Math.hypot(U[this.ou + i], U[this.ov + i]); }
+      else if (name === "nut") {        // eddy viscosity / molecular viscosity (turbulent runs; 0 when laminar)
+        if (this.sa) {
+          const nt = this.sa.nut(), nu = this.sa.nu, c = m.conn;
+          for (let e = 0; e < m.nt; e++) for (let k = 0; k < 3; k++) { const a = c[6 * e + k], b = c[6 * e + (k + 1) % 3]; out[a] = nt[a] / nu; out[c[6 * e + 3 + k]] = 0.5 * (nt[a] + nt[b]) / nu; }
+        }
+      }
       else if (name === "p") {
         for (let e = 0; e < m.nt; e++) {
           if (!this.E.fluid[e]) continue;

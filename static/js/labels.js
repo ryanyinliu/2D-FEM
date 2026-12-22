@@ -32,9 +32,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (!(area > 0)) return;
           const ra = f.assigned >= 0 && sk.regions[f.assigned] ? sk.regions[f.assigned] : null;
           const name = ra && ra.label ? ra.label.replace(/,.*$/, "") : f.mat.name.replace(/ \(.*\)$/, "") + (f.q ? " (heated)" : "");
-          parts.push({ p: f.pt.slice(), title: name, body: `max ${fmt(mx, "temperature")} · mean ${fmt(sum / area, "temperature")}`, kind: "auto", T: mx, q: f.q });
+          parts.push({ p: f.pt.slice(), title: name, body: `max ${fmt(mx, "temperature")} · mean ${fmt(sum / area, "temperature")}`, kind: "auto", T: mx, q: f.q, grp: f.mat.name + "|" + (f.q || 0), named: !!(ra && ra.label) });
         });
         parts.sort((a, b) => (b.q ? 1 : 0) - (a.q ? 1 : 0) || b.T - a.T);
+        // identical parts (same material and heat source, e.g. a row of fins) share one label: the hottest
+        // of them, named after the one the user labelled, if any
+        const seen = new Map(); for (const p of parts) { const g = seen.get(p.grp); if (g) { g.n++; if (p.named && !g.named) g.title = p.title; } else seen.set(p.grp, Object.assign(p, { n: 1 })); }
+        parts.length = 0; for (const p of seen.values()) { if (p.n > 1) p.title += ` (hottest of ${p.n})`; parts.push(p); }
       }
     }
     if (s.flow) {
@@ -120,7 +124,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (!(t[0] >= box[0] && t[0] <= box[2] && t[1] >= box[1] && t[1] <= box[3])) { hidden++; return; }
       const M = measure(ctx, it, k, maxW);
       let best = null;
-      for (const pass of soft ? [0, 1] : [1])                       // first try spots clear of the model (soft area), then anywhere
+      for (const pass of soft ? [0, 1, 2] : [1, 2])                 // first try spots clear of the model (soft area), then anywhere, then
+                                                                     // (targets packed closely, e.g. fins a few px apart) with a smaller clearance from other targets
       for (const d of [44, 74, 110, 160, 220, 300, 400].map((x) => x * k)) {
         if (best) break;
         for (const a of [-45, -135, 45, 135, -90, 90, 0, 180, -20, -160, 20, 160]) {
@@ -130,10 +135,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (r[0] < box[0] || r[1] < box[1] || r[2] > box[2] || r[3] > box[3]) continue;
           if (avoid.some((b) => overlap(r, b, 4 * k)) || placed.some((p) => overlap(r, p.r, 6 * k))) continue;
           if (pass === 0 && overlap(r, soft, 2 * k)) continue;
-          if (targets.some((q, j) => j !== i && q[0] > r[0] - 10 * k && q[0] < r[2] + 10 * k && q[1] > r[1] - 10 * k && q[1] < r[3] + 10 * k)) continue;   // never cover another target
+          const tm = (pass === 2 ? 3 : 10) * k, tp = (pass === 2 ? 5 : 14) * k;
+          if (targets.some((q, j) => j !== i && q[0] > r[0] - tm && q[0] < r[2] + tm && q[1] > r[1] - tm && q[1] < r[3] + tm)) continue;   // never cover another target
           const st = nearestOnRect(r, t);
           if (placed.some((p) => segRect(st, t, p.r)) || arrows.some((ar) => segSeg(st, t, ar[0], ar[1]) < 8 * k)) continue;   // no crossing, no running alongside
-          if (targets.some((q, j) => j !== i && ptSeg(q, st, t) < 14 * k)) continue;                                           // never through another target
+          if (targets.some((q, j) => j !== i && ptSeg(q, st, t) < tp)) continue;                                               // never through another target
           if (placed.some((p) => segRect(p.st, p.t, r))) continue;
           best = { r, st }; break;
         }
@@ -151,7 +157,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const side0 = items.map((it) => (v.sx(it.p[0]) < midX ? "left" : "right"));
     // an arrow that cannot reach its point cleanly may move to the other column, kept only if that lowers the
     // number of clashing arrows (greedy, a few rounds)
-    const clashes = (r) => r.placed.filter((p) => p.clash).length;
+    const crosses = (P) => { let n = 0; for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (segSeg(P[i].st, P[i].t, P[j].st, P[j].t) < 0.5) n++; return n; };
+    const clashes = (r) => r.placed.filter((p) => p.clash).length + 10 * crosses(r.placed);     // a crossing is far worse than a near miss
     let res = marginsOnce(ctx, items, v, cols, band, k, side0), best = clashes(res);
     for (let round = 0; round < 3 && best > 0; round++) {
       let improved = false;
@@ -183,6 +190,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const z = []; for (const [sm, c] of blocks) for (let q = 0; q < c; q++) z.push(sm / c);
       const lo = band[0], hi = band[1] - acc + gap;
       for (let j = 0; j < n; j++) { const y = Math.min(Math.max(z[j], lo), Math.max(lo, hi)) + off[j]; L[j].y = y; }
+      // two arrows from one column that cross (targets at about the same height, at different depths) are
+      // uncrossed by swapping their bubbles: the slots stay, the order changes
+      const sx = side === "left" ? x1 : x0, mid = (o) => [sx, o.y + o.M.h / 2];
+      const crossing = (A, B) => { const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]), a0 = mid(A), b0 = mid(B);
+        return o(a0, A.t, b0) * o(a0, A.t, B.t) < 0 && o(b0, B.t, a0) * o(b0, B.t, A.t) < 0; };
+      for (let it = 0, swapped = true; swapped && it < 4 * n * n; it++) {
+        swapped = false;
+        for (let i = 0; i < n && !swapped; i++) for (let j = i + 1; j < n && !swapped; j++) if (crossing(L[i], L[j])) {
+          [L[i], L[j]] = [L[j], L[i]]; let y = L[0].y - (L[0].y - Math.min(...L.map((q) => q.y))); y = Math.min(...L.map((q) => q.y));
+          for (const o of L) { o.y = y; y += o.M.h + gap; } swapped = true;   // re-stack in the new order from the same top
+        }
+      }
       for (const o of L) {
         const r = [x0, o.y, x1, o.y + o.M.h], st = [side === "left" ? x1 : x0, o.y + o.M.h / 2];
         placed.push({ r, st, t: o.t, M: o.M, col: o.it.color || FS.LABEL_COLORS[o.i % FS.LABEL_COLORS.length], it: o.it, idx: o.i });
@@ -191,7 +210,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     // each arrow may leave its bubble anywhere along the inner edge: take the first start that keeps the arrow
     // clear of other targets and of the arrows already fixed (no crossing, not alongside)
     const fixed = [];
-    for (const p of placed) {
+    // short arrows first: a long arrow can bend its start around them, a short one has little room
+    for (const p of placed.slice().sort((a, b) => Math.abs(a.st[0] - a.t[0]) - Math.abs(b.st[0] - b.t[0]))) {
       const y0 = p.r[1] + 8 * k, y1 = p.r[3] - 8 * k, yc = (p.r[1] + p.r[3]) / 2, cands = [yc];
       for (let d = 6 * k; yc - d >= y0 || yc + d <= y1; d += 6 * k) { if (yc - d >= y0) cands.push(yc - d); if (yc + d <= y1) cands.push(yc + d); }
       let best = null, bestScore = Infinity;
@@ -199,8 +219,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const st = [p.st[0], y];
         const clash = placed.some((q) => q !== p && ptSeg(q.t, st, p.t) < 14 * k) || fixed.some((f) => segSeg(st, p.t, f[0], f[1]) < 8 * k);
         if (!clash) { best = st; p.clash = false; break; }
-        const sc = Math.min(...placed.filter((q) => q !== p).map((q) => ptSeg(q.t, st, p.t)));
-        if (-sc < bestScore) { bestScore = -sc; best = st; p.clash = true; }
+        // no clean start: never cross another arrow if any start avoids it; then keep clear of other targets
+        const sc = Math.min(...placed.filter((q) => q !== p).map((q) => ptSeg(q.t, st, p.t))), cr = fixed.some((f) => segSeg(st, p.t, f[0], f[1]) < 0.5) ? 1e6 : 0;
+        if (cr - sc < bestScore) { bestScore = cr - sc; best = st; p.clash = true; }
       }
       p.st = best; fixed.push([best, p.t]);
     }
