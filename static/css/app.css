@@ -443,6 +443,8 @@ body.hl-on #scrim { background: transparent; }
 .fe-n { width: 28px; height: 28px; border-radius: 14px; background: rgba(255,255,255,.12); display: grid; place-items: center; font: 700 13px system-ui; flex: none; }
 .fe-st { flex: 1; display: flex; flex-direction: column; min-width: 0; } .fe-st b { font: 600 14px system-ui; } .fe-st i { font-style: normal; font-size: 12px; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fe-sb { display: flex; gap: 4px; } .fe-sb.v { flex-direction: column; }
+/* step rows: with 48 dp actions the buttons go on their own line under the title (tap the title to edit) */
+.fe-step { flex-wrap: wrap; } .fe-step > .fe-st { flex: 1 1 calc(100% - 48px); } .fe-step > .fe-sb:not(.v) { flex: 1 0 100%; justify-content: flex-end; }
 .fe-sb button, .fe-x { width: 36px; height: 36px; border-radius: 9px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #fff; font-size: 13px; flex: none; }
 .fe-sb button[disabled] { opacity: .3; }
 .fe-add { margin-top: 8px; }

@@ -769,6 +769,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (let pass = 0; pass < 2; pass++) for (const q of items) if (!q.fixed && cost(q, q.b[0], q.b[1], 0) >= 30) place(q);
     // a label that must stay (the answer) and still sits on something: smaller text until it fits
     for (const q of items) while (!q.fixed && q.ans && q.size > 8 && cost(q, q.b[0], q.b[1], 0) >= 100) { const k = Math.max(8, q.size * 0.85) / q.size; q.size *= k; q.w = (q.w - 12) * k + 12; q.h = q.size + 10; place(q); }
+    // any other label still on top of something (e.g. bigger text and wide tabular digits): somewhat smaller, at most to 75 %
+    for (const q of items) { const floor = Math.max(9, q.size * 0.75);
+      while (!q.fixed && !q.ans && q.size > floor && cost(q, q.b[0], q.b[1], 0) >= 100) { const k = Math.max(floor, q.size * 0.9) / q.size; q.size *= k; q.w = (q.w - 12) * k + 12; q.h = q.size + 10; place(q); } }
     // a small picture that still cannot fit a label cleanly leaves it out (never the answer or a dragged one)
     if (W < 360) for (const q of items.slice()) if (!q.fixed && !q.ans && cost(q, q.b[0], q.b[1], 0) >= 30) items.splice(items.indexOf(q), 1);
     return items.map((q) => ({ i: q.i, b: q.b, text: q.text, size: q.size, px: q.px, py: q.py, lead: q.lead, col: q.col }));
@@ -802,9 +805,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const lw = Math.min(W * 0.5, 220), lx = (W - lw) / 2, ly = H - 26;
     if (st.bar) {
       if (R) for (let i = 0; i < lw; i++) { const v = cf.lo + (cf.hi - cf.lo) * i / lw, cc = cf.col(v); g.fillStyle = `rgb(${cc[0] | 0},${cc[1] | 0},${cc[2] | 0})`; g.fillRect(lx + i, ly, 1.2, 8); }
-      g.font = "600 11px system-ui"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.textAlign = "right"; g.fillText(fmtV(sc.show(cf.lo)), lx - 5, ly + 4); g.textAlign = "left"; g.fillText(fmtV(sc.show(cf.hi)), lx + lw + 5, ly + 4);
-      g.textAlign = "center"; g.font = "500 10px system-ui"; g.fillStyle = "rgba(255,255,255,.75)"; const fl = `${snap.fl[fk].label}${unit ? " [" + unit + "]" : ""}`; g.fillText(fl, W / 2, ly + 17);
-      reserved.push([lx - 60, ly - 3, lx + lw + 60, H]);
+      g.font = "600 11px system-ui"; g.textBaseline = "middle"; g.fillStyle = "#fff"; const tLo = fmtV(sc.show(cf.lo)), tHi = fmtV(sc.show(cf.hi)), wLo = g.measureText(tLo).width, wHi = g.measureText(tHi).width;
+      g.textAlign = "right"; g.fillText(tLo, lx - 5, ly + 4); g.textAlign = "left"; g.fillText(tHi, lx + lw + 5, ly + 4);
+      g.textAlign = "center"; g.font = "500 10px system-ui"; g.fillStyle = "rgba(255,255,255,.75)"; const fl = `${snap.fl[fk].label}${unit ? " [" + unit + "]" : ""}`, wFl = g.measureText(fl).width; g.fillText(fl, W / 2, ly + 17);
+      // the strip the bar, its end values and its title take (measured: tabular digits are wider than proportional ones)
+      reserved.push([Math.min(lx - 8 - wLo, W / 2 - wFl / 2 - 4), ly - 4, Math.max(lx + lw + 8 + wHi, W / 2 + wFl / 2 + 4), H]);
     }
     const clipB = st.bar ? ly - 4 : H - 2;
     // annotations, then the labels (their boxes are kept clear of the annotations and of the moving overlay)
