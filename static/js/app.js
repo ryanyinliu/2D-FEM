@@ -3426,11 +3426,15 @@
         <li><b>Mesh</b>, then <b>Solve → Physics</b>: species, reactions (from the library or typed, checked for balance), temperature, run time and time step, units (M, mM, mol/m³, ppm).</li>
         <li><b>Results</b>: concentration and pH maps, probe, line and edge plots, amounts against time, the mass balance, CSV, and a live brush to add chemicals.</li></ol>
       <h3>Start from</h3><div class="list">${L.map((x, i) => `<button data-chx="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
+      ${FS.MolUI ? `<h3>Molecular mode (ReaxFF)</h3><div class="sub">Zoom in to the atoms: a few hundred atoms in a box nanometres wide, moving under the ReaxFF reactive force field, so bonds break and form and you watch reactions happen molecule by molecule. Live 3D view, temperature control, graphs of molecules, temperature and energy; load any ReaxFF force-field file.</div>
+      <div class="list">${FS.REAX_PRESETS.map((p) => `<button data-mlp="${p.id}">${p.name}<span class="meta">molecules</span></button>`).join("")}<button data-mlp="">Molecular lab: build your own…<span class="meta">open</span></button></div>` : ""}
       <div class="btnrow"><button class="btn" id="bLater">Close</button></div>`, (root) => {
       root.querySelectorAll("[data-chx]").forEach((b) => b.onclick = () => openChemExample(+b.dataset.chx));
+      root.querySelectorAll("[data-mlp]").forEach((b) => b.onclick = () => { closeSheet(); molOpen(b.dataset.mlp || null); });
       root.querySelector("#bLater").onclick = closeSheet;
     });
   }
+  function molOpen(preset) { FS.MolUI.open({ chart, toast }, preset); }
   function openChemExample(i) {
     const X = FS.CHEMISTRY[i]; if (!X) return; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 7000);
   }
@@ -4368,6 +4372,7 @@
   }
   function onBack() {
     if (VIB.on) { vibExit(); return; }                       // Back always leaves vibrant mode
+    if (FS.MolUI && FS.MolUI.back()) return;                 // molecular lab: its sheet, then the lab
     if (window.__fun && window.__fun.back()) return;         // fun mode: scene -> scenes -> start screen
     if (!$("busy").classList.contains("hidden")) { if (current) current.cancel = true; return; }
     if (!$("sheet").classList.contains("hidden")) { closeSheet(); return; }
@@ -4380,6 +4385,6 @@
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { chemStartSheet, openChemExample, regionSheet, bcSheet, teachBridge, airfoilSheet, dimEditSheet, varsSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { chemStartSheet, molOpen, openChemExample, regionSheet, bcSheet, teachBridge, airfoilSheet, dimEditSheet, varsSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 

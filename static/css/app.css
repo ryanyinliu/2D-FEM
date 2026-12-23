@@ -605,3 +605,53 @@ body.hl-on #scrim { background: transparent; }
 .ae-outs { width: 100%; border-collapse: collapse; font: 500 13px system-ui; color: rgba(255,255,255,.85); margin-bottom: 8px; } .ae-outs td { padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.08); } .ae-outs td:last-child { text-align: right; font-weight: 700; white-space: nowrap; }
 .fl-play { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; } .fl-play button { min-width: 44px; min-height: 44px; }
 .fl-play input[type=range] { flex: 1 1 140px; min-width: 120px; } .fl-play output { font: 600 13px system-ui; color: rgba(255,255,255,.75); min-width: 54px; text-align: right; }
+
+/* ---- Chemistry Lab, molecular mode (molui.js): full screen, view + panel; side by side on wide screens */
+#mol { position: fixed; inset: 0; z-index: 1000; background: #05070b; color: #e6edf3; display: flex; flex-direction: column; font: 14px system-ui, sans-serif; overscroll-behavior: none; }
+#mol.hidden { display: none; }
+#mol .mview { position: relative; flex: 1 1 55%; min-height: 0; }
+#molcv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+#mol .mtop { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; pointer-events: none; }
+#mol .mtop > * { pointer-events: auto; }
+#mol .mtitle { font: 700 16px system-ui; text-shadow: 0 1px 3px #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mol .mstat { position: absolute; left: 10px; bottom: 8px; font-size: 12.5px; line-height: 1.45; color: #cfe0ef; text-shadow: 0 1px 3px #000; pointer-events: none; }
+#mol .mtip { position: absolute; right: 10px; bottom: 8px; max-width: min(360px, 70%); background: rgba(16,24,36,.92); border: 1px solid #2c3a48; border-radius: 12px; padding: 10px 36px 10px 12px; font-size: 13px; line-height: 1.45; }
+#mol .mtip.hidden { display: none; }
+#mol .mtip .mx { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; border: 0; border-radius: 16px; background: transparent; color: #cfe0ef; font-size: 15px; }
+#mol .mpanel { flex: 0 1 45%; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #0e151c; border-top: 1px solid #24313e; padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px)); }
+#mol .mpanel h4 { margin: 12px 0 6px; font: 700 12.5px system-ui; letter-spacing: .04em; text-transform: uppercase; color: #9fb0c0; }
+#mol .mrow { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+#mol .mrow.end { justify-content: flex-end; margin-top: 14px; }
+#mol .mb { min-height: 44px; padding: 8px 14px; border-radius: 22px; border: 1px solid #3a4a5a; background: #17212b; color: #e6edf3; font: 600 14px system-ui; cursor: pointer; display: inline-flex; align-items: center; }
+#mol .mb.pri, #mol .mb.on { background: #1e88e5; border-color: #1e88e5; color: #fff; }
+#mol .mchip { min-height: 40px; padding: 6px 12px; border-radius: 20px; border: 1px solid #3a4a5a; background: #17212b; color: #e6edf3; font: 500 13.5px system-ui; cursor: pointer; }
+#mol .mchip.on { background: #e6edf3; color: #0e151c; border-color: #e6edf3; }
+#mol .msub { color: #9fb0c0; font-size: 13px; line-height: 1.5; margin: 6px 0; }
+#mol .mlab { display: flex; justify-content: space-between; margin-top: 10px; font-weight: 600; }
+#mol input[type=range] { width: 100%; height: 36px; accent-color: #ff7043; }
+#mol .mdot { display: inline-block; width: 11px; height: 11px; border-radius: 6px; margin: 0 4px 0 8px; vertical-align: -1px; border: 1px solid rgba(255,255,255,.3); }
+#mol #mChart { border-radius: 10px; margin-top: 4px; }
+#mol .msheet { position: absolute; inset: 0; z-index: 5; background: rgba(4,7,12,.6); display: flex; align-items: flex-end; justify-content: center; }
+#mol .msheet.hidden { display: none; }
+#mol .mcard { width: min(720px, 100%); max-height: 88%; overflow-y: auto; background: #0e151c; border: 1px solid #24313e; border-radius: 18px 18px 0 0; padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px)); }
+#mol .mcard h2 { margin: 2px 0 6px; font: 700 19px system-ui; } #mol .mcard h3 { margin: 14px 0 6px; font: 700 15px system-ui; color: #cfe0ef; }
+#mol .mlist { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+#mol .mlist button { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid #2c3a48; background: #17212b; color: #e6edf3; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: 14px system-ui; }
+#mol .mlist button.on { border-color: #1e88e5; box-shadow: 0 0 0 2px #1e88e5 inset; }
+#mol .mlist span { color: #b8c7d6; font-size: 12.5px; line-height: 1.4; } #mol .mlist i { color: #7f93a6; font-size: 12px; font-style: normal; }
+#mol .mgrid { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+#mol .mstep { display: flex; align-items: center; gap: 6px; background: #17212b; border: 1px solid #2c3a48; border-radius: 12px; padding: 4px 6px 4px 10px; }
+#mol .mstep span { flex: 1; min-width: 0; } #mol .mstep small { color: #7f93a6; }
+#mol .mstep button { width: 40px; height: 40px; border-radius: 20px; border: 1px solid #3a4a5a; background: #0e151c; color: #e6edf3; font: 700 18px system-ui; }
+#mol .mstep input { width: 48px; height: 36px; text-align: center; border-radius: 8px; border: 1px solid #3a4a5a; background: #0e151c; color: #e6edf3; font: 15px system-ui; }
+#mol .mf { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #9fb0c0; flex: 1 1 140px; }
+#mol .mf input { height: 40px; border-radius: 8px; border: 1px solid #3a4a5a; background: #17212b; color: #e6edf3; padding: 0 10px; font: 15px system-ui; }
+#mol .mtab { border-collapse: collapse; width: 100%; font-size: 13.5px; } #mol .mtab td { padding: 4px 6px; border-bottom: 1px solid #24313e; } #mol .mtab td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+#mol .vh { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+@media (min-width: 760px) and (orientation: landscape), (min-width: 1000px) {
+  #mol { flex-direction: row; }
+  #mol .mview { flex: 1 1 auto; }
+  #mol .mpanel { flex: 0 0 min(380px, 38vw); border-top: 0; border-left: 1px solid #24313e; padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+  #mol .msheet { align-items: center; } #mol .mcard { border-radius: 18px; }
+}
+#mol .mtip { top: calc(58px + env(safe-area-inset-top, 0px)); bottom: auto; }
