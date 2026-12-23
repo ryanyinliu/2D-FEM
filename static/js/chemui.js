@@ -71,7 +71,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       <div class="row">${inpU("cT", "Temperature (all areas)", c.T, "temperature")}</div>
       <h3>Time</h3>
       <div class="row">${inpU("ctE", "Run time", c.tEnd, "time")}${inpU("cdt", "Time step", c.dt, "time")}${inp("cfr", "Frames to keep", Math.max(2, Math.round((+c.tEnd || 1) / (+c.dt || 1) / Math.max(1, +c.every || 1)) + 1))}</div>
-      ${chipRow("cth", [["1", "Backward Euler (robust, never wiggles)"], ["0.5", "Crank–Nicolson (2nd order in time)"]], String(c.theta === 0.5 ? 0.5 : 1))}
+      ${chipRow("csch", [["bdf2", "Coupled BDF2 (accurate, 2nd order)"], ["be", "Coupled backward Euler (robust)"], ["split", "Split (fast; one fast reaction)"]], c.scheme === "be" || c.scheme === "split" ? c.scheme : "bdf2")}
       <div class="sub">Implicit diffusion and implicit reactions (Strang splitting, adaptive reaction sub-steps): stable at any time step. For reference, an explicit scheme would need Δt ≤ ${fU(dtExp, "time", 2)} on this mesh. Diffusion across the model takes about ${fU(tDiff, "time", 2)} (L²/4D).${+c.dt > (+c.tEnd || 1) / 5 ? " <b>Few steps: shorten the time step for an accurate history.</b>" : ""}</div>
       <h3>Mesh</h3>${ctx.sliderU("h", "Element size h", sk.physics.h, "length", sk.scale() / 2000, sk.scale() / 5, "smaller = finer & slower; reacting fronts need several elements across", true)}${ctx.devSection(true)}
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSolve">Solve ▶</button></div>`, (root) => {
@@ -94,7 +94,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       set("ctE", (v) => { const x = numU(v, "time"); if (x > 0) c.tEnd = x; });
       set("cdt", (v) => { const x = numU(v, "time"); if (x > 0) c.dt = x; });
       set("cfr", (v) => { const n = Math.round(num(v)); if (n >= 2) c.every = Math.max(1, Math.round((+c.tEnd || 1) / (+c.dt || 1) / (n - 1))); });
-      root.querySelectorAll("[data-cth]").forEach((b) => b.onclick = () => { snapshot(); c.theta = +b.dataset.cth; changed(false); re(); });
+      root.querySelectorAll("[data-csch]").forEach((b) => b.onclick = () => { snapshot(); c.scheme = b.dataset.csch; changed(false); re(); });
       const h = root.querySelector("#h"); if (h) h.onchange = () => { const v = numU(h.value, "length"); if (v > 0) { snapshot(); sk.physics.h = v; changed(true); } };
       root.querySelector("#bClose").onclick = closeSheet; root.querySelector("#bSolve").onclick = () => { closeSheet(); ctx.doSolve(); };
     });

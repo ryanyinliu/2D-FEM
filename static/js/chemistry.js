@@ -11,10 +11,20 @@
      - reactions are local to a node: the per-node problem is small and is solved exactly in its reaction
        extents (C = C_old + N xi), which keeps every linear invariant (atoms, charge) to round-off,
      - backward Euler diffusion with a lumped mass is positivity preserving on non-obtuse triangles.
-   Time integration (IMEX, Strang splitting): half a step of reactions (implicit, Newton on the extents with
-   a fraction-to-boundary rule and step halving), a full step of diffusion (theta scheme: backward Euler by
-   default, Crank-Nicolson optional; sparse LU, factored once per species and time step), half a step of
-   reactions. Stiff reactions (H+ + OH-, k = 1.4e8 m³/(mol·s)) are stable at any time step.
+   Time integration (cfg.scheme):
+     "bdf2" (default) - fully coupled implicit: diffusion and reactions together, variable-step BDF2 (second
+       order, L-stable; the first step and any step after a change by the brush is backward Euler). Newton's
+       method on all species at all nodes at once; each linear solve is GMRES preconditioned by a sparse LU of
+       the coupled Jacobian, kept for as many Newton iterations and time steps as it still works. A step that
+       does not converge is halved; where BDF2 would dip below zero by more than a millionth of the largest
+       concentration, the step is redone with backward Euler.
+     "be" - the same coupled solve with backward Euler (first order, positivity preserving).
+     "split" - Strang operator splitting: half a step of reactions (implicit at every node, Newton on the
+       reaction extents, which keeps every element and the charge to round-off), a full step of diffusion,
+       half a step of reactions. Cheap, and exact in the limit of one very fast reaction (acid meets base),
+       but first-order wrong where several reactions of very different speed meet a sharp front
+       (CO2 + caustic: +54 % HCO3- after 10 s at a 1 s step, see the verification report).
+   Stiff reactions (H+ + OH-, k = 1.4e8 m³/(mol·s)) are stable at any time step with every scheme.
 
    Boundary conditions per edge and species (edge.bc.chem): zero flux (default: walls, solids), fixed
    concentration (Dirichlet), inward flux, mass transfer km (C_inf - C) (Robin), and periodic edge pairs.
@@ -167,7 +177,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* the model's chemistry set-up, filled with defaults: sk.physics.chem =
      { on, species: [{ name, lib?, Dw?, Da?, C0 }], reactions: [{ eq, kf, kr, Ea, EaR, Tref, orders?, lib? }],
-       T, tEnd, dt, every, theta } */
+       T, tEnd, dt, every, scheme: "bdf2" | "be" | "split", theta (split only) } */
   FS.chemConfig = function (sk) {
     const c = Object.assign({ on: false, species: [], reactions: [], T: 298.15, tEnd: 60, dt: 0.5, every: 1, theta: 1 }, (sk.physics && sk.physics.chem) || {});
     return c;
@@ -218,6 +228,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     // amount [mol per metre of depth] spread evenly over the nodes within the radius (or the nearest node)
     injectSource(x, y, radius, i, amount) { this.pending.push({ x, y, r: radius, i, amount }); }
     getConcentrationBuffer(i) { this.ensure(); const out = new Float64Array(this.m.n2).fill(NaN), C = this.C[i]; for (let v = 0; v < this.m.n2; v++) { const d = this.dmap[v]; if (d >= 0) out[v] = C[d]; } return out; }
+    area() { if (this._area == null) { let a = 0; for (let k = 0; k < this.nn; k++) a += this.Ml[k]; this._area = a; } return this._area; }
     totals() { this.ensure(); return this.C.map((C) => { let s = 0; for (let k = 0; k < this.nn; k++) s += this.Ml[k] * C[k]; return s; }); }
 
     /* ---- set-up */
@@ -347,7 +358,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         for (let k = 0; k < nn; k++) C[k] = w[k] ? C[k] / w[k] : 0;
         const fx = this.fix[j]; for (let k = 0; k < nn; k++) if (fx[k]) C[k] = this.fixV[j][k];
       }
-      this.t = 0; this.bal = this.sp.map(() => ({ start: 0, edges: 0, react: 0, src: 0, inj: 0, clip: 0 }));
+      this._area = null; this.t = 0; this.bal = this.sp.map(() => ({ start: 0, edges: 0, react: 0, src: 0, inj: 0, clip: 0 }));
       const T0 = this.totals(); T0.forEach((v, j) => { this.bal[j].start = v; });
       this.clipped = 0; this.stepCount = 0;
     }
@@ -358,13 +369,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.ensure();
       if (!(dt > 0)) return;
       const hmax = +this.cfg.dtMax > 0 ? +this.cfg.dtMax : dt, n = Math.max(1, Math.ceil(dt / hmax - 1e-9)), h = dt / n;
+      const scheme = this.scheme();
       for (let s = 0; s < n; s++) {
+        if (this.pending.length) this.hist2 = null;      // the state jumps: the two-step history no longer applies
         this.applyInjections();
-        if (this.rx.length) this.react(h / 2);
-        this.diffuse(h);
-        if (this.rx.length) this.react(h / 2);
+        if (scheme === "split") {
+          if (this.rx.length) this.react(h / 2);
+          this.diffuse(h);
+          if (this.rx.length) this.react(h / 2);
+        } else this.stepCoupled(h, scheme === "bdf2", 0);
         this.t += h; this.stepCount++;
       }
+      this.cache = {}; this.view = null;   // fields derived from C (pH, rates, evaluate) are recomputed from the new state
       this.checkBalance();
     }
     applyInjections() {
@@ -506,6 +522,195 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         this.C[j] = Cn;
       }
     }
+    /* time scheme: "bdf2" (default) and "be" solve diffusion and reactions together (no splitting error);
+       "split" is Strang splitting R(h/2) D(h) R(h/2), cheaper but only first-order accurate where fast reactions meet fronts */
+    scheme() { const s = this.cfg.scheme; return s === "be" || s === "split" ? s : "bdf2"; }
+    /* coupled pattern: unknowns interleaved by node (u[k ns + j]); per species the diffusion stencil, per node a full
+       species block for the reaction Jacobian; columns ordered by the nodes' nested dissection */
+    cpat() {
+      if (this._cp && this._cp.csc === this.csc && this._cp.ns === this.sp.length) return this._cp;
+      const ns = this.sp.length, nn = this.nn, { p, i: ii } = this.csc, N = nn * ns;
+      let nnz = 0; for (let c = 0; c < nn; c++) nnz += ns * (ns + (p[c + 1] - p[c] - 1));
+      const P = new Int32Array(N + 1), I = new Int32Array(nnz), posK = this.sp.map(() => new Int32Array(ii.length)), posB = new Int32Array(nn * ns * ns);
+      let ptr = 0;
+      for (let c = 0; c < nn; c++) for (let m = 0; m < ns; m++) {
+        const col = c * ns + m; P[col] = ptr;
+        for (let i = 0; i < ns; i++) { posB[(c * ns + m) * ns + i] = ptr; I[ptr++] = c * ns + i; }
+        for (let k = p[c]; k < p[c + 1]; k++) { const r = ii[k]; if (r === c) posK[m][k] = posB[(c * ns + m) * ns + m]; else { posK[m][k] = ptr; I[ptr++] = r * ns + m; } }
+      }
+      P[N] = ptr;
+      const q = new Int32Array(N); for (let t = 0; t < nn; t++) for (let m = 0; m < ns; m++) q[t * ns + m] = this.q[t] * ns + m;
+      const fixD = new Uint8Array(N); for (let k = 0; k < nn; k++) for (let j = 0; j < ns; j++) if (this.fix[j][k]) fixD[k * ns + j] = 1;
+      return (this._cp = { csc: this.csc, ns, N, P, I, posK, posB, q, fixD });
+    }
+    // net production rate of every species at node k (and its Jacobian dR_j/dc_m into Jb[j ns + m] when asked)
+    nodeR(c, k, R, Jb) {
+      const ns = this.sp.length, nr = this.rx.length, N = this.N; R.fill(0); if (Jb) Jb.fill(0);
+      for (let r = 0; r < nr; r++) { const X = this.rx[r];
+        for (let side = 0; side < 2; side++) {
+          const k0 = side ? this.kr[r][k] : this.kf[r][k]; if (!k0) continue;
+          const ords = side ? X.ordR : X.ordF, sg = side ? -1 : 1;
+          // integer orders: plain mass action (smooth through zero, so Newton converges cleanly; values stay >= 0 up to round-off)
+          const cv = (j, o) => (o === 1 ? c[j] : Number.isInteger(o) ? Math.pow(c[j], o) : Math.pow(Math.max(c[j], 0), o));
+          let rate = k0; for (const [j, o] of ords) rate *= cv(j, o);
+          for (let j = 0; j < ns; j++) if (N[j][r]) R[j] += sg * N[j][r] * rate;
+          if (!Jb) continue;
+          for (const [m, om] of ords) { let d = k0 * om; for (const [j, o] of ords) { d *= j === m ? (o === 1 ? 1 : cv(j, o - 1)) : cv(j, o); }
+            if (d) for (let j = 0; j < ns; j++) if (N[j][r]) Jb[j * ns + m] += sg * N[j][r] * d; }
+        }
+      }
+    }
+    /* one coupled implicit step (BDF2 with variable step, or backward Euler), Newton on all nodes and species:
+         a M u - b M u0 + c M u_1 + h (K u + Rb u - Bq - Rc - S) - h M R(u) = 0,   fixed nodes: u = value
+       Conservation comes from the converged equations, so intermediate Newton iterates may be cut back to stay
+       positive. The balance is kept in the scheme's own conservation form (exact to round-off). */
+    stepCoupled(h, bdf2, depth) {
+      const ns = this.sp.length, nn = this.nn, cp = this.cpat(), N = cp.N, Ml = this.Ml, { p, i: ii } = this.csc;
+      const H = bdf2 && this.hist2 && this.hist2.C && this.hist2.ref === this.C[0] ? this.hist2 : null, w = H ? h / H.h : 0;
+      const a = H ? (1 + 2 * w) / (1 + w) : 1, b = H ? 1 + w : 1, c = H ? w * w / (1 + w) : 0;
+      const u0 = new Float64Array(N), um = new Float64Array(N);
+      for (let k = 0; k < nn; k++) for (let j = 0; j < ns; j++) { u0[k * ns + j] = this.C[j][k]; if (H) um[k * ns + j] = H.C[j][k]; }
+      const base = new Float64Array(N);   // b M u0 - c M u_1 + h (Bq + Rc + S): the parts that do not depend on u
+      let cmax = 1e-30;
+      for (let k = 0; k < nn; k++) for (let j = 0; j < ns; j++) { const d = k * ns + j; base[d] = Ml[k] * (b * u0[d] - c * um[d]) + h * (this.Bq[j][k] + this.Rc[j][k] + this.S[j][k]); cmax = Math.max(cmax, Math.abs(u0[d])); }
+      for (let j = 0; j < ns; j++) for (let k = 0; k < nn; k++) if (this.fix[j][k]) cmax = Math.max(cmax, Math.abs(this.fixV[j][k]));
+      const u = Float64Array.from(u0); for (let k = 0; k < nn; k++) for (let j = 0; j < ns; j++) if (this.fix[j][k]) u[k * ns + j] = this.fixV[j][k];
+      // predictor: one cheap split step (positive, conservative, close to the answer) as Newton's starting point
+      if (this.rx.length && this.cfg.predictor !== false) {
+        const Corig = this.C.slice(), Csave = this.C.map((x) => Float64Array.from(x)), balSave = this.bal.map((b) => Object.assign({}, b)), clipSave = this.clipped, wl = this.warnings.length;
+        try { this.react(h / 2); this.diffuse(h); this.react(h / 2);
+          for (let k = 0; k < nn; k++) for (let j = 0; j < ns; j++) if (!this.fix[j][k]) u[k * ns + j] = Math.max(this.C[j][k], 0); } catch (e) { /* keep u0 */ }
+        this.C = Corig; for (let j = 0; j < ns; j++) this.C[j].set(Csave[j]); this.bal = balSave; this.clipped = clipSave; this.warnings.length = wl;
+      }
+      const Rn = new Float64Array(ns), cn = new Float64Array(ns), F = new Float64Array(N), JB = new Float64Array(nn * ns * ns);
+      // tolerances relative to the model's largest concentration (traces such as H+ in caustic need no relative
+      // accuracy of their own: the pH is taken from whichever of H+ and OH- is larger)
+      const hasR = this.rx.length > 0, atol = cmax * 1e-8;
+      const reacts = (k) => hasR && !(this.fixAll && this.fixAll[k]);
+      // residual F(u); with withJ the node reaction Jacobians are stored in JB
+      const residual = (withJ) => {
+        F.fill(0);
+        for (let j = 0; j < ns; j++) { const Kx = this.K[j];
+          for (let col = 0; col < nn; col++) { const uc = u[col * ns + j]; if (!uc) continue; for (let k = p[col]; k < p[col + 1]; k++) F[ii[k] * ns + j] += h * Kx[k] * uc; } }
+        for (let k = 0; k < nn; k++) {
+          for (let j = 0; j < ns; j++) cn[j] = u[k * ns + j];
+          const re = reacts(k); if (re) this.nodeR(cn, k, Rn, withJ ? JB.subarray(k * ns * ns, (k + 1) * ns * ns) : null);
+          for (let j = 0; j < ns; j++) { const d = k * ns + j; F[d] += (a * Ml[k] + h * this.Rb[j][k]) * u[d] - base[d] - (re ? h * Ml[k] * Rn[j] : 0); }
+        }
+        for (let d = 0; d < N; d++) if (cp.fixD[d]) F[d] = 0;
+      };
+      // J v (fixed rows: identity)
+      const Jv = (v, y) => {
+        y.fill(0);
+        for (let j = 0; j < ns; j++) { const Kx = this.K[j];
+          for (let col = 0; col < nn; col++) { const vc = v[col * ns + j]; if (!vc) continue; for (let k = p[col]; k < p[col + 1]; k++) y[ii[k] * ns + j] += h * Kx[k] * vc; } }
+        for (let k = 0; k < nn; k++) { const o = k * ns * ns, re = reacts(k);
+          for (let j = 0; j < ns; j++) { const d = k * ns + j; let s2 = (a * Ml[k] + h * this.Rb[j][k]) * v[d];
+            if (re) for (let m = 0; m < ns; m++) s2 -= h * Ml[k] * JB[o + j * ns + m] * v[k * ns + m];
+            y[d] += s2; } }
+        for (let d = 0; d < N; d++) if (cp.fixD[d]) y[d] = v[d];
+      };
+      /* preconditioner: an LU of the full coupled Jacobian, rebuilt only when GMRES starts needing many iterations
+         (an older Jacobian is still an excellent preconditioner; GMRES makes up the difference, so the Newton
+         steps stay exact) */
+      const assemble = () => {
+        const Ax = new Float64Array(cp.I.length);
+        for (let j = 0; j < ns; j++) { const Kx = this.K[j], pk = cp.posK[j]; for (let k = 0; k < Kx.length; k++) Ax[pk[k]] += h * Kx[k]; }
+        for (let k = 0; k < nn; k++) { const o = k * ns * ns, re = reacts(k);
+          for (let m = 0; m < ns; m++) { const pb = (k * ns + m) * ns; Ax[cp.posB[pb + m]] += a * Ml[k] + h * this.Rb[m][k];
+            if (re) for (let j = 0; j < ns; j++) Ax[cp.posB[pb + j]] -= h * Ml[k] * JB[o + j * ns + m]; } }
+        for (let col = 0; col < N; col++) for (let k = cp.P[col]; k < cp.P[col + 1]; k++) if (cp.fixD[cp.I[k]]) Ax[k] = cp.I[k] === col ? 1 : 0;
+        return Ax;
+      };
+      const refactor = () => {
+        this._pc = { cp, F: FS.luFactor({ n: N, p: cp.P, i: cp.I, x: assemble() }, cp.q, this.cfg.pivTol || 0.001) };
+        this.nFactor = (this.nFactor || 0) + 1;
+      };
+      const prec = (r, x) => { x.set(FS.luSolve(this._pc.F, r)); };
+      // scaled, right-preconditioned GMRES: unknowns in units of their own size, so traces are solved as well as majors
+      const sc = new Float64Array(N), rs = new Float64Array(N);
+      const gmres = (rhs, x, maxIt) => {
+        for (let d = 0; d < N; d++) { sc[d] = Math.abs(u[d]) + 100 * atol; rs[d] = 1 / sc[d]; }   // with P ~ J the operator is ~ identity
+        const m = maxIt || 30, V = [], Hh = new Float64Array((m + 1) * m), cs = new Float64Array(m), sn = new Float64Array(m), g = new Float64Array(m + 1);
+        const w = new Float64Array(N), z = new Float64Array(N), t1 = new Float64Array(N);
+        x.fill(0); let beta = 0; const v0 = new Float64Array(N); for (let d = 0; d < N; d++) { v0[d] = rs[d] * rhs[d]; beta += v0[d] * v0[d]; } beta = Math.sqrt(beta);
+        if (!(beta > 0)) return 0; for (let d = 0; d < N; d++) v0[d] /= beta; V.push(v0); g.fill(0); g[0] = beta;
+        let kk = 0, res = beta;
+        for (; kk < m; kk++) {
+          for (let d = 0; d < N; d++) t1[d] = sc[d] * V[kk][d];   // unscale
+          prec(t1, z); Jv(z, w); for (let d = 0; d < N; d++) w[d] *= rs[d];
+          for (let i2 = 0; i2 <= kk; i2++) { let hv = 0; const Vi = V[i2]; for (let d = 0; d < N; d++) hv += w[d] * Vi[d]; Hh[i2 * m + kk] = hv; for (let d = 0; d < N; d++) w[d] -= hv * Vi[d]; }
+          let nw = 0; for (let d = 0; d < N; d++) nw += w[d] * w[d]; nw = Math.sqrt(nw); Hh[(kk + 1) * m + kk] = nw;
+          for (let i2 = 0; i2 < kk; i2++) { const t = cs[i2] * Hh[i2 * m + kk] + sn[i2] * Hh[(i2 + 1) * m + kk]; Hh[(i2 + 1) * m + kk] = -sn[i2] * Hh[i2 * m + kk] + cs[i2] * Hh[(i2 + 1) * m + kk]; Hh[i2 * m + kk] = t; }
+          const den = Math.hypot(Hh[kk * m + kk], Hh[(kk + 1) * m + kk]) || 1e-300; cs[kk] = Hh[kk * m + kk] / den; sn[kk] = Hh[(kk + 1) * m + kk] / den;
+          Hh[kk * m + kk] = den; Hh[(kk + 1) * m + kk] = 0; g[kk + 1] = -sn[kk] * g[kk]; g[kk] = cs[kk] * g[kk]; res = Math.abs(g[kk + 1]);
+          this.nKrylov = (this.nKrylov || 0) + 1;
+          if (res <= 1e-5 * beta || nw === 0) { kk++; break; }
+          const vn = new Float64Array(N); for (let d = 0; d < N; d++) vn[d] = w[d] / nw; V.push(vn);
+        }
+        const yv = new Float64Array(kk); for (let i2 = kk - 1; i2 >= 0; i2--) { let s2 = g[i2]; for (let q = i2 + 1; q < kk; q++) s2 -= Hh[i2 * m + q] * yv[q]; yv[i2] = s2 / Hh[i2 * m + i2]; }
+        t1.fill(0); for (let i2 = 0; i2 < kk; i2++) { const Vi = V[i2]; for (let d = 0; d < N; d++) t1[d] += yv[i2] * Vi[d]; }
+        for (let d = 0; d < N; d++) t1[d] *= sc[d];
+        prec(t1, x);
+        return res / beta;
+      };
+      // convergence: relative change; values far below their own species' largest value count in absolute terms
+      const ctolJ = new Float64Array(ns);
+      for (let j = 0; j < ns; j++) { let m = 0; for (let k = 0; k < nn; k++) m = Math.max(m, Math.abs(u0[k * ns + j]), this.fix[j][k] ? Math.abs(this.fixV[j][k]) : 0); ctolJ[j] = Math.max(m * 1e-6, cmax * 1e-14); }
+      let ok = false, polish = false, bigStep = false; const du = new Float64Array(N), rhs = new Float64Array(N);
+      if (!this._pc || this._pc.cp !== cp) this._pc = null;
+      for (let it = 0; it < 25; it++) {
+        residual(true);
+        // a stale factorisation gets a few Krylov iterations; while Newton still takes big steps it is refreshed at once
+        let refreshed = false;
+        if (!this._pc || bigStep) { refactor(); refreshed = true; }
+        for (let d = 0; d < N; d++) rhs[d] = -F[d];
+        const k0 = this.nKrylov || 0; let rel = gmres(rhs, du, refreshed ? 30 : (this.cfg.staleIt || 20));
+        if (rel > 1e-5 && !refreshed) { refactor(); refreshed = true; rel = gmres(rhs, du, 30); }
+        let mx = 0, cut = 0;
+        for (let d = 0; d < N; d++) { if (cp.fixD[d]) continue; const v = u[d] + du[d];
+          const nv = v >= 0 || polish ? v : u[d] < atol ? 0 : 0.1 * u[d];   // iterates kept positive until close (then exact: BDF2 may dip a hair below zero; counted on storing)
+          if (nv !== v) cut++;
+          const ch = Math.abs(nv - u[d]) / (Math.abs(nv) + ctolJ[d % ns]); if (ch > mx) mx = ch; u[d] = nv; }
+        this.nNewton = (this.nNewton || 0) + 1;
+        if (!(mx === mx)) break;
+        if (mx < 1e-7 && !cut) { ok = true; break; }   // converged, on an exact (uncut) Newton step
+        if (mx < 1e-5) polish = true;
+        bigStep = refreshed && this.cfg.bigStep != null && mx > this.cfg.bigStep;   // (default: refactor only when GMRES on the old factors fails)
+      }
+      // BDF2 is not positivity-preserving: where it dips below zero by more than a millionth of the largest value
+      // (sharp fronts meeting fast reactions, mostly in the first steps), the step is redone with backward Euler
+      if (ok && H) { let neg = 0; for (let d = 0; d < N; d++) if (u[d] < -1e-6 * cmax) { neg++; break; }
+        if (neg) { this.nFallback = (this.nFallback || 0) + 1; this.hist2 = null; this.stepCoupled(h, false, depth); return; } }
+      if (!ok) {
+        if (depth < 8) { this.hist2 = null; this.stepCoupled(h / 2, false, depth + 1); this.stepCoupled(h / 2, false, depth + 1); return; }
+        this.warn("A coupled time step did not converge: use a smaller time step");
+      }
+      /* bookkeeping. Edges and sources are kept in the scheme's own conservation form (BDF2: change =
+         (h Phi + c * previous change) / a); what the reactions did is the rest of each species' stored change. That
+         the reaction column is a combination of the reaction equations (every element and the charge conserved) is
+         checked separately (reactionConsistency). */
+      const prevD = H && H.d ? H.d : null, dNow = [];
+      for (let j = 0; j < ns; j++) {
+        let edge = 0, src = 0, dU = 0;
+        for (let k = 0; k < nn; k++) { const d = k * ns + j; src += h * this.S[j][k]; edge += h * (this.Bq[j][k] + this.Rc[j][k] - this.Rb[j][k] * u[d]); dU += Ml[k] * (u[d] - u0[d]); }
+        if (this.fix[j].some((v) => v)) {   // what the fixed nodes supplied: their residual (storage change + diffusion out - reaction - sources)
+          const Ku = this.mulK(this.K[j], Float64Array.from({ length: nn }, (_, k) => u[k * ns + j]));
+          for (let k = 0; k < nn; k++) if (this.fix[j][k]) { const d = k * ns + j;
+            for (let m = 0; m < ns; m++) cn[m] = u[k * ns + m]; let Rj = 0; if (reacts(k)) { this.nodeR(cn, k, Rn, null); Rj = Rn[j]; }
+            edge += a * Ml[k] * u[d] - Ml[k] * (b * u0[d] - c * um[d]) + h * (Ku[k] + this.Rb[j][k] * u[d] - this.Bq[j][k] - this.Rc[j][k] - this.S[j][k]) - h * Ml[k] * Rj; }
+        }
+        const P0 = prevD ? prevD[j] : [0, 0], dd = [(edge + c * P0[0]) / a, (src + c * P0[1]) / a]; dNow.push(dd);
+        this.bal[j].edges += dd[0]; this.bal[j].src += dd[1]; this.bal[j].react += dU - dd[0] - dd[1];
+      }
+      // store, removing any negative left at convergence (counted)
+      const Cold = this.C.map((x) => Float64Array.from(x));
+      for (let j = 0; j < ns; j++) { const C = this.C[j]; let clip = 0;
+        for (let k = 0; k < nn; k++) { let v = u[k * ns + j]; if (v < 0) { clip += Ml[k] * -v; v = 0; } C[k] = v; }
+        this.bal[j].clip += clip; clip = clip > 1e-9 * cmax * this.area() ? clip : 0; if (!clip) continue;   // round-off sized: counted, no warning
+        this.clipped += clip; this.warn(`Negative concentrations of ${this.sp[j].name} were set to zero (${clip.toExponential(2)} mol/m): use a finer mesh or a smaller time step`); }
+      this.hist2 = { C: Cold, h, d: dNow, ref: this.C[0] };
+    }
     mulK(Kx, x) { const { p, i: ii } = this.csc, y = new Float64Array(this.nn); for (let col = 0; col < this.nn; col++) { const xc = x[col]; if (!xc) continue; for (let k = p[col]; k < p[col + 1]; k++) y[ii[k]] += Kx[k] * xc; } return y; }
     // per species: stored change vs. what came in, was made, added or removed; relative error
     balance() {
@@ -514,8 +719,27 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const sc = Math.max(Math.abs(b.start), Math.abs(tot[j]), Math.abs(b.edges), Math.abs(b.react), Math.abs(b.src), Math.abs(b.inj), 1e-300);
         return { name: sp.name, start: b.start, now: tot[j], edges: b.edges, react: b.react, src: b.src, inj: b.inj, clip: b.clip, err: tot[j] - expect, rel: (tot[j] - expect) / sc }; });
     }
+    /* the amounts the reactions made must be a combination of the reaction equations (N xi): then every element and
+       the charge are conserved. Least squares for xi; returns the relative size of what is left over. */
+    reactionConsistency() {
+      const ns = this.sp.length, nr = this.rx.length; if (!nr) return 0;
+      const v = this.bal.map((b) => b.react), N = this.N; let vmax = 0; for (const x of v) vmax = Math.max(vmax, Math.abs(x)); if (!(vmax > 0)) return 0;
+      const A = new Float64Array(nr * nr), g = new Float64Array(nr);
+      for (let r = 0; r < nr; r++) { for (let q = 0; q < nr; q++) { let t = 0; for (let j = 0; j < ns; j++) t += N[j][r] * N[j][q]; A[r * nr + q] = t; } let t = 0; for (let j = 0; j < ns; j++) t += N[j][r] * v[j]; g[r] = t; }
+      let tr = 0; for (let r = 0; r < nr; r++) tr += A[r * nr + r]; for (let r = 0; r < nr; r++) A[r * nr + r] += 1e-13 * tr;   // dependent reactions: tiny regularisation
+      for (let col = 0; col < nr; col++) { let pv = col; for (let r = col + 1; r < nr; r++) if (Math.abs(A[r * nr + col]) > Math.abs(A[pv * nr + col])) pv = r;
+        if (pv !== col) { for (let q = 0; q < nr; q++) { const t = A[col * nr + q]; A[col * nr + q] = A[pv * nr + q]; A[pv * nr + q] = t; } const t = g[col]; g[col] = g[pv]; g[pv] = t; }
+        for (let r = col + 1; r < nr; r++) { const f = A[r * nr + col] / A[col * nr + col]; for (let q = col; q < nr; q++) A[r * nr + q] -= f * A[col * nr + q]; g[r] -= f * g[col]; } }
+      const xi = new Float64Array(nr); for (let r = nr - 1; r >= 0; r--) { let t = g[r]; for (let q = r + 1; q < nr; q++) t -= A[r * nr + q] * xi[q]; xi[r] = t / A[r * nr + r]; }
+      // each species' leftover against the larger of the reaction amounts and its own inventory (as the balance:
+      // 1e-8 of a large background such as O2 in air is round-off, not a lost atom)
+      const tot = this.totals(); let res = 0;
+      for (let j = 0; j < ns; j++) { let t = v[j]; for (let r = 0; r < nr; r++) t -= N[j][r] * xi[r]; res = Math.max(res, Math.abs(t) / Math.max(vmax, Math.abs(tot[j]), Math.abs(this.bal[j].start))); }
+      return res;
+    }
     checkBalance() {
       const B = this.balance(); let worst = 0; for (const b of B) worst = Math.max(worst, Math.abs(b.rel));
+      const rc = this.reactionConsistency(); this.info.rxErr = rc; worst = Math.max(worst, rc);
       this.info.balErr = worst;
       if (worst > 1e-8) this.warn(`Mass balance drifts by ${(worst * 100).toExponential(2)} % (tolerance 1e-6 %): check the time step and the mesh`);
     }
@@ -576,7 +800,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const jH = this.index("H+"), jO = this.index("OH-"), H = jH >= 0 ? this.nodeC(jH) : null, O = jO >= 0 ? this.nodeC(jO) : null;
         for (let v = 0; v < m.n2; v++) { const d = this.dmap[v]; if (d < 0) continue; const T = this.Tn[d], Kw = 1e-8 * Math.exp(-55.8e3 / RGAS * (1 / T - 1 / 298.15));   // (mol/m³)²
           const h = H ? H[d] : 0, o = O ? O[d] : 0;
-          const hh = H ? Math.max(h, 1e-12) : Math.min(o > 0 ? Kw / o : 1e-4, 1e-4);   // (no H+ species: from OH- alone, shown as at most neutral)
+          // from whichever ion is larger (it is the one known accurately); without H+, from OH- alone, at most neutral
+          const hh = H && h >= o ? Math.max(h, 1e-12) : O && o > 0 ? (H ? Kw / o : Math.min(Kw / o, 1e-4)) : Math.max(h, 1e-12);
           out[v] = -Math.log10(hh / 1000); }
       } else if (name.startsWith("r:")) {
         const r = +name.slice(2), c = new Float64Array(this.sp.length), rf = new Float64Array(this.rx.length), rr = new Float64Array(this.rx.length);
@@ -586,7 +811,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     // P1 value inside the parent P2 element: the sub-triangle that holds (xi, eta)
     evaluate(x, y, name) {
-      const loc = this.locate(x, y); if (!loc) return NaN; const [e, xi, eta] = loc; if (!this.act[e]) return NaN;
+      this.ensure(); const loc = this.locate(x, y); if (!loc) return NaN; const [e, xi, eta] = loc; if (!this.act[e]) return NaN;
       const f = this.field(name), c = this.m.conn, n = (k) => f[c[6 * e + k]];
       if (xi >= 0.5) { const a = 2 * xi - 1, b = 2 * eta; return n(3) * (1 - a - b) + n(1) * a + n(4) * b; }
       if (eta >= 0.5) { const a = 2 * xi, b = 2 * eta - 1; return n(5) * (1 - a - b) + n(4) * a + n(2) * b; }
@@ -624,14 +849,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     /* A + B -> C: CO2 dissolved in water meets caustic soda; HCO3- forms in a thin reaction zone, then CO3 2- */
     FS.chCO2 = function () {
-      const W = 2 * mm, H = 1 * mm, b = box(W, H, "water", 0.05 * mm); split(b, W / 2, H);
+      const W = 2 * mm, H = 1 * mm, b = box(W, H, "water", 0.1 * mm); split(b, W / 2, H);
       // CO2-saturated water starts at its own equilibrium: [H+] = [HCO3-] = sqrt(K1 [CO2]) = 0.12 mM (pH 3.9)
       const hc = Math.sqrt(4.45e-7 * 0.033) * 1000;
       b.sk.regions.push({ seed: [W / 4, H / 2], mat: b.sk.mat(), q: 0, chem: { C0: { "OH-": 100, "H+": 1e-10 } }, label: "0.1 M NaOH" });
       b.sk.regions.push({ seed: [3 * W / 4, H / 2], mat: b.sk.mat(), q: 0, chem: { C0: { CO2: 33, "H+": hc, "HCO3-": hc, "OH-": 1e-8 / hc } }, label: "CO₂-saturated water (33 mM)" });
       b.sk.physics.chem.species = [sp("OH-"), sp("CO2"), sp("HCO3-"), sp("CO32-"), sp("H+")];
       b.sk.physics.chem.reactions = [rx("co2_oh"), rx("hco3_oh"), rx("co2_hyd"), rx("neut")];
-      return done(b.sk, "c:2", { tEnd: 60, dt: 1, every: 1 });
+      return done(b.sk, "c:2", { tEnd: 60, dt: 0.5, every: 2, scheme: "bdf2" });
     };
     /* a drop of fluorescein dye spreading in still water (pure diffusion: compare the spread with sqrt(4 D t)) */
     FS.chDye = function () {
@@ -649,7 +874,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       b.sk.regions.push({ seed: [3 * W / 4, H / 2], mat: b.sk.mat(), q: 0, chem: { C0: { "OH-": 10 } }, label: "0.01 M NaOH" });
       b.sk.physics.chem.species = [sp("H+", 1e-4), sp("OH-", 1e-4)];
       b.sk.physics.chem.reactions = [rx("neut")];
-      return done(b.sk, "pH", { tEnd: 120, dt: 0.5, every: 4 });
+      // a single reaction at the diffusion limit: operator splitting is exact for it to within the time step and
+      // much cheaper than a coupled solve (see the verification report)
+      return done(b.sk, "pH", { tEnd: 120, dt: 0.5, every: 4, scheme: "split" });
     };
     /* ozone titration beside a road: car exhaust NO (left edge, 200 ppb) eats the background ozone (50 ppb) */
     FS.chNOx = function () {
