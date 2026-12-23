@@ -20,6 +20,9 @@ os.makedirs(os.path.join(dst, "css"), exist_ok=True)
 # every script the app's index.html loads (so new modules are never missed)
 for f in re.findall(r'<script src="js/([^"]+)"', open(os.path.join(src, "index.html")).read()):
     shutil.copy(os.path.join(src, "js", f), os.path.join(dst, "js", f))
+# Web Worker scripts (started from JS, not listed in index.html)
+for f in sorted(os.listdir(os.path.join(src, "js"))):
+    if f.endswith("worker.js"): shutil.copy(os.path.join(src, "js", f), os.path.join(dst, "js", f))
 shutil.copy(os.path.join(src, "css", "app.css"), os.path.join(dst, "css", "app.css"))
 # KaTeX (offline maths) and the pre-solved FEM checks used by fun mode
 for d in ("vendor", "presolved"):
