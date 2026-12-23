@@ -158,15 +158,37 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     v = Math.max(0, Math.min(1, v)); const t = v * (L.length - 1), k = Math.min(L.length - 2, Math.floor(t)), f = t - k; return `rgb(${(L[k][0] + f * (L[k + 1][0] - L[k][0])) | 0},${(L[k][1] + f * (L[k + 1][1] - L[k][1])) | 0},${(L[k][2] + f * (L[k + 1][2] - L[k][2])) | 0})`; }; })();
   const heat = (v) => { v = Math.max(0, Math.min(1, v)); const r = v < 0.5 ? 51 + v * 2 * 204 : 255, gg = v < 0.5 ? 181 + v * 2 * 40 : 221 - (v - 0.5) * 2 * 131, b = v < 0.5 ? 255 - v * 2 * 175 : 80 - (v - 0.5) * 2 * 26; return `rgb(${r | 0},${gg | 0},${b | 0})`; };
   const fmt = (x, d) => { if (!isFinite(x)) return "\\infty"; const a = Math.abs(x); if (a !== 0 && (a >= 1e5 || a < 1e-3)) { const e = Math.floor(Math.log10(a)), m = x / 10 ** e; return `${m.toFixed(2)}\\times10^{${e}}`; } return (+x.toFixed(d == null ? (a >= 100 ? 0 : a >= 10 ? 1 : 2) : d)).toString(); };
-  const graph = (g, x, y, w, h, f, t0, t1, cur, col, title) => {   // a small live plot: f(s) for s in [t0, t1]
+  // a small live plot: f(s) for s in [t0, t1], f scaled to about -1…1 (relative units). Tap it to set its title, axis
+  // titles, limits and steps (FS.GP); with none set it looks as it always has (no tick numbers)
+  const graph = (g, x, y, w, h, f, t0, t1, cur, col, title) => {
+    const GP = FS.GP || (FS.GP = typeof require === "function" ? require("./graphprefs.js") : null), key = "lg:" + (title ? GP.key(title) : GP.key(String(f)).slice(0, 80)), p = GP.get(key), YA = 1 / 0.9;
+    const [a0, a1] = GP.range(t0, t1, p, "x", null), [b0, b1] = GP.range(-YA, YA, p, "y", null), ttl = p.title != null ? p.title : title;
+    const ax = ["x0", "x1", "xs", "y0", "y1", "ys"].some((k) => p[k] != null), num = (v) => String(+(+v).toPrecision(3));
     const draw = (x, y) => {
+      const Xm = (s) => x + w * (s - a0) / (a1 - a0), Ym = (v) => y + h - (v - b0) / (b1 - b0) * h;
       g.fillStyle = "rgba(5,9,18,.82)"; g.fillRect(x, y, w, h);
-      g.strokeStyle = "rgba(255,255,255,.25)"; g.lineWidth = 1; g.strokeRect(x, y, w, h); g.beginPath(); g.moveTo(x, y + h / 2); g.lineTo(x + w, y + h / 2); g.stroke();
-      g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); for (let i = 0; i <= 80; i++) { const s = t0 + (t1 - t0) * i / 80, v = f(s); const Y = y + h / 2 - v * h * 0.45; if (i) g.lineTo(x + w * i / 80, Y); else g.moveTo(x, Y); } g.stroke();
-      if (cur != null) { const v = f(cur), X = x + w * (cur - t0) / (t1 - t0); g.fillStyle = "#fff"; g.beginPath(); g.arc(X, y + h / 2 - v * h * 0.45, 4, 0, 7); g.fill(); }
-      if (title) { g.fillStyle = C.dim; g.font = "600 11px system-ui"; g.textAlign = "left"; g.textBaseline = "bottom"; g.fillText(title, x, y - 4); }   // above the box, clear of the curve
+      g.strokeStyle = "rgba(255,255,255,.25)"; g.lineWidth = 1; g.strokeRect(x, y, w, h);
+      g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      if (ax) { g.strokeStyle = "rgba(255,255,255,.1)"; for (const s of GP.ticks(a0, a1, p, "x", null, (a, b) => FS.ticksQ(a, b, 4, null))) { g.beginPath(); g.moveTo(Xm(s), y); g.lineTo(Xm(s), y + h); g.stroke(); }
+        for (const v of GP.ticks(b0, b1, p, "y", null, (a, b) => FS.ticksQ(a, b, 3, null))) { g.beginPath(); g.moveTo(x, Ym(v)); g.lineTo(x + w, Ym(v)); g.stroke(); } }
+      if (b0 < 0 && b1 > 0) { g.strokeStyle = "rgba(255,255,255,.25)"; g.beginPath(); g.moveTo(x, Ym(0)); g.lineTo(x + w, Ym(0)); g.stroke(); }
+      g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); for (let i = 0; i <= 80; i++) { const s = a0 + (a1 - a0) * i / 80, v = f(s); if (i) g.lineTo(x + w * i / 80, Ym(v)); else g.moveTo(x, Ym(v)); } g.stroke();
+      if (cur != null && cur >= a0 && cur <= a1) { const v = f(cur); g.fillStyle = "#fff"; g.beginPath(); g.arc(Xm(cur), Ym(v), 4, 0, 7); g.fill(); }
+      g.restore();
+      if (ax) {   // tick numbers once the user has set any limit or step
+        g.fillStyle = C.dim; g.font = "10px system-ui"; g.textBaseline = "top"; g.textAlign = "center"; let e = -Infinity;
+        for (const s of GP.ticks(a0, a1, p, "x", null, (a, b) => FS.ticksQ(a, b, 4, null))) { const t = num(s), tw = g.measureText(t).width, cx = Math.max(x + tw / 2, Math.min(x + w - tw / 2, Xm(s))); if (cx - tw / 2 < e + 4) continue; g.fillText(t, cx, y + h + 2); e = cx + tw / 2; }
+        g.textAlign = "left"; g.textBaseline = "middle"; let yp = Infinity;
+        for (const v of GP.ticks(b0, b1, p, "y", null, (a, b) => FS.ticksQ(a, b, 3, null))) { const yy = Math.max(y + 6, Math.min(y + h - 6, Ym(v))); if (Math.abs(yy - yp) < 12) continue; yp = yy; g.fillText(num(v), x + 3, yy); }
+      }
+      g.fillStyle = C.dim; g.font = "600 11px system-ui";
+      if (p.xl) { g.textAlign = "center"; g.textBaseline = "top"; g.fillText(p.xl, x + w / 2, y + h + (ax ? 14 : 3)); }
+      if (p.yl) { g.save(); g.translate(x - 7, y + h / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.textBaseline = "bottom"; g.fillText(p.yl, 0, 0); g.restore(); }
+      if (ttl) { g.textAlign = "left"; g.textBaseline = "bottom"; g.fillText(ttl, x, y - 4); }   // above the box, clear of the curve
+      if (g.canvas) GP.hit(g.canvas, GP.rectOf(g, x - (p.yl ? 16 : 0), y - (ttl ? 18 : 0), w + (p.yl ? 16 : 0), h + (ttl ? 18 : 0) + (ax || p.xl ? 26 : 0)), key,
+        { title, xl: "", yl: "", auto: { x0: t0, x1: t1, y0: -YA, y1: YA } });
     };
-    if (GQ) GQ.push({ x, y, w, h, draw, title, m: g.getTransform() }); else draw(x, y);
+    if (GQ) GQ.push({ x, y, w, h, draw, title: ttl, m: g.getTransform() }); else draw(x, y);
   };
   const GAM = 1.4;
   const betaOf = (M, th) => {   // weak oblique-shock angle; null if detached

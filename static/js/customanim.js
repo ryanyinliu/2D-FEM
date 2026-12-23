@@ -223,23 +223,42 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* ---------------------------------------------------------------- energy bars and live graphs */
   // a small plot: box at (x, y) of w × h pixels; c = { xr, yr, xl, yl, curves: [{ p: [[x, y]], col, lw, dash, fill }], dots: [[x, y, col]], logx, fs }
+  // Tap a plot to set its title, axis titles, limits and steps (FS.GP). c.key names the plot (default: its titles);
+  // in the animation editor the settings are saved with the object (GP.ctxStore), so students see the teacher's axes.
   FS.customPlot = function (g, x, y, w, h, c) {
-    const fs = c.fs || 12, lg = (q) => Math.log10(Math.max(1e-12, q)); g.save();
+    const fs = c.fs || 12, lg = (q) => Math.log10(Math.max(1e-12, q)), GP = FS.GP;
+    const key = c.key || "cp:" + GP.key(c.xl) + "|" + GP.key(c.yl), store = c.store !== undefined ? c.store : GP.ctxStore, p = GP.get(key, store);
+    const ttl = p.title != null ? p.title : c.yl || "", xT = p.xl != null ? p.xl : c.xl || "", yT = p.yl || "";
+    if (g.canvas) GP.hit(g.canvas, GP.rectOf(g, x, y, w, h), key, { title: c.yl || "", xl: c.xl || "", yl: "", logx: !!c.logx, store, edit: GP.edit, auto: { x0: c.xr[0], x1: c.xr[1], y0: c.yr[0], y1: c.yr[1] } });
+    g.save();
     g.fillStyle = "rgba(5,9,18,.88)"; g.strokeStyle = "rgba(255,255,255,.2)"; g.lineWidth = 1; g.beginPath(); g.rect(x, y, w, h); g.fill(); g.stroke();
-    const xl = x + Math.max(fs * 2.8, 34), xr = x + w - 10, yt = y + fs * 1.9, yb = y + h - fs * 1.5;
-    let [a0, a1] = c.xr, [b0, b1] = c.yr; if (c.logx) { a0 = lg(a0); a1 = lg(a1); } if (!(b1 - b0 > 1e-12)) { const m = Math.abs(b0) * 0.1 || 1; b0 -= m; b1 += m; } if (!(a1 - a0 > 1e-12)) a1 = a0 + 1;
+    const xl = x + Math.max(fs * 2.8, 34) + (yT ? fs * 1.2 : 0), xr = x + w - 10, yt = y + fs * 1.9, yb = y + h - fs * (p.xs > 0 && xT ? 2.4 : 1.5);
+    let [a0, a1] = GP.range(c.xr[0], c.xr[1], p, "x", null), [b0, b1] = GP.range(c.yr[0], c.yr[1], p, "y", null);
+    if (c.logx && !(a0 > 0)) a0 = c.xr[0]; if (c.logx) { a0 = lg(a0); a1 = lg(a1); } if (!(b1 - b0 > 1e-12)) { const m = Math.abs(b0) * 0.1 || 1; b0 -= m; b1 += m; } if (!(a1 - a0 > 1e-12)) a1 = a0 + 1;
     const X = (q) => xl + ((c.logx ? lg(q) : q) - a0) / (a1 - a0) * (xr - xl), Y = (q) => yb - (q - b0) / (b1 - b0) * (yb - yt);
     g.strokeStyle = "rgba(255,255,255,.45)"; g.beginPath(); g.moveTo(xl, yt); g.lineTo(xl, yb); g.lineTo(xr, yb); g.stroke();
+    // user steps: a tick and grid line at every step (x on a log axis: the step is in decades)
+    const xTk = p.xs > 0 ? GP.ticks(a0, a1, p, "x", null, null) : [], yTk = p.ys > 0 ? GP.ticks(b0, b1, p, "y", null, null) : [];
+    g.strokeStyle = "rgba(255,255,255,.12)"; g.beginPath();
+    for (const v of xTk) { const X0 = xl + (v - a0) / (a1 - a0) * (xr - xl); g.moveTo(X0, yt); g.lineTo(X0, yb); }
+    for (const v of yTk) { const Y0 = yb - (v - b0) / (b1 - b0) * (yb - yt); g.moveTo(xl, Y0); g.lineTo(xr, Y0); } g.stroke();
     if (b0 < 0 && b1 > 0) { g.strokeStyle = "rgba(255,255,255,.2)"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(xl, Y(0)); g.lineTo(xr, Y(0)); g.stroke(); g.setLineDash([]); }
     g.save(); g.beginPath(); g.rect(xl - 2, yt - 4, xr - xl + 6, yb - yt + 6); g.clip();
     for (const cu of c.curves || []) { if (!cu.p.length) continue; g.strokeStyle = cu.col; g.lineWidth = cu.lw || 2; g.setLineDash(cu.dash || []); g.beginPath(); cu.p.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])));
       if (cu.fill) { g.lineTo(X(cu.p[cu.p.length - 1][0]), Y(Math.max(b0, Math.min(b1, 0)))); g.lineTo(X(cu.p[0][0]), Y(Math.max(b0, Math.min(b1, 0)))); g.closePath(); g.fillStyle = cu.fill; g.fill(); } else g.stroke(); }
     g.setLineDash([]); for (const d of c.dots || []) { g.fillStyle = d[2] || "#fff"; g.beginPath(); g.arc(X(d[0]), Y(d[1]), 4.5, 0, 7); g.fill(); }
     g.restore();
-    g.textBaseline = "middle"; g.fillStyle = "#e9eef6"; g.textAlign = "left"; fitText(g, c.yl || "", x + 6, y + fs * 0.85, w - 12, fs);
-    g.font = `500 ${Math.max(11, fs * 0.9)}px system-ui`; g.fillStyle = "rgba(233,238,246,.75)"; g.textAlign = "right"; g.fillText(nf(b1), xl - 4, yt); g.fillText(nf(b0), xl - 4, yb);
-    const xa = c.logx ? nf(10 ** a0) : nf(a0), xb = `${c.logx ? nf(10 ** a1) : nf(a1)}  ${c.xl || ""}`;
-    g.textAlign = "right"; g.fillText(xb, xr, yb + fs * 0.8); if (xl + g.measureText(xa).width + 8 < xr - g.measureText(xb).width) { g.textAlign = "left"; g.fillText(xa, xl, yb + fs * 0.8); }
+    g.textBaseline = "middle"; g.fillStyle = "#e9eef6"; g.textAlign = "left"; fitText(g, ttl, x + 6, y + fs * 0.85, w - 12, fs);
+    g.font = `500 ${Math.max(11, fs * 0.9)}px system-ui`; g.fillStyle = "rgba(233,238,246,.75)"; g.textAlign = "right";
+    if (yTk.length) { let yp = Infinity; for (const v of yTk) { const Y0 = yb - (v - b0) / (b1 - b0) * (yb - yt); if (Math.abs(Y0 - yp) < fs) continue; yp = Y0; g.fillText(nf(v), xl - 4, Y0); } }
+    else { g.fillText(nf(b1), xl - 4, yt); g.fillText(nf(b0), xl - 4, yb); }
+    const xa = c.logx ? nf(10 ** a0) : nf(a0), xb = `${c.logx ? nf(10 ** a1) : nf(a1)}  ${xT}`;
+    if (xTk.length) {   // every step labelled (those that fit), the axis title at the right end below them
+      let e = -Infinity; g.textAlign = "center"; const yLab = yb + fs * 0.8;
+      for (const v of xTk) { const t = c.logx ? nf(10 ** v) : nf(v), tw = g.measureText(t).width, X0 = Math.max(xl + tw / 2, Math.min(xr - tw / 2, xl + (v - a0) / (a1 - a0) * (xr - xl))); if (X0 - tw / 2 < e + 6) continue; g.fillText(t, X0, yLab); e = X0 + tw / 2; }
+      if (xT) { g.textAlign = "right"; g.fillText(xT, xr, yLab + fs * 0.95); }   // (its own row: yb leaves room)
+    } else { g.textAlign = "right"; g.fillText(xb, xr, yb + fs * 0.8); if (xl + g.measureText(xa).width + 8 < xr - g.measureText(xb).width) { g.textAlign = "left"; g.fillText(xa, xl, yb + fs * 0.8); } }
+    if (yT) { g.save(); g.translate(x + fs * 0.75, (yt + yb) / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText(yT, 0, 0); g.restore(); }
     g.restore(); return { X, Y };
   };
   const CORN = { tl: [0.2, 0.2], tr: [-0.2, 0.2], bl: [0.2, -0.2], br: [-0.2, -0.2] };
@@ -274,7 +293,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const [x, y, w, h] = cornerBox(S, o.gr.c || "tr", 4.8, 2.7, 160, 100), win = 6, t0 = Math.max(0, t - win), F = (q) => +K.st(v, q)[gq[0]], yr = rangeOf(o, v, gq[0], F), pts = [];
       for (let i = 0; i <= 90; i++) { const q = t0 + (t - t0) * i / 90; const y1 = F(q); if (isFinite(y1)) pts.push([q, y1]); }
       const yv = F(t), lo = Math.min(yr[0], isFinite(yv) ? yv : yr[0]), hi = Math.max(yr[1], isFinite(yv) ? yv : yr[1]);
-      FS.customPlot(g, x, y, w, h, { xr: [t0, Math.max(t0 + win, t)], yr: [lo, hi], xl: "t (s)", yl: `${gq[1]}${gq[2] ? ` (${gq[2]})` : ""} = ${nf(yv)}`, fs: f, curves: [{ p: pts, col: fillOf(o), lw: 2.2 }], dots: isFinite(yv) ? [[t, yv, "#ffd27f"]] : [] });
+      FS.customPlot(g, x, y, w, h, { key: "gr:" + gq[0], store: o, xr: [t0, Math.max(t0 + win, t)], yr: [lo, hi], xl: "t (s)", yl: `${gq[1]}${gq[2] ? ` (${gq[2]})` : ""} = ${nf(yv)}`, fs: f, curves: [{ p: pts, col: fillOf(o), lw: 2.2 }], dots: isFinite(yv) ? [[t, yv, "#ffd27f"]] : [] });
     }
   }
   // the stage: 16 × 9 units, fitted and centred
@@ -285,7 +304,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const S = stageOf(W, H), dur = Math.max(0.5, +spec.dur || 4), tt = opts && opts.at != null ? opts.at : spec.loop === false ? Math.min(t, dur) : t % dur;
     if (opts && opts.grid) { g.strokeStyle = "rgba(255,255,255,.06)"; g.lineWidth = 1; g.beginPath(); for (let x = 0; x <= STW; x++) { g.moveTo(S.X(x), S.Y(0)); g.lineTo(S.X(x), S.Y(STH)); } for (let y = 0; y <= STH; y++) { g.moveTo(S.X(0), S.Y(y)); g.lineTo(S.X(STW), S.Y(y)); } g.stroke(); g.strokeStyle = "rgba(255,255,255,.25)"; g.strokeRect(S.ox, S.oy, STW * S.u, STH * S.u); }
     const Pv = Object.assign(FS.customDefaults(spec), P || {});
-    for (const o of spec.objs || []) { try { if (o.kind === "phys") drawPhys(g, o, opts && opts.at != null ? opts.at : t, Pv, S); else drawShape(g, o, tt, S); } catch (e) { /* one object must not stop the rest */ } }
+    FS.GP.edit = !!(opts && opts.grid);   // in the editor, graph settings are saved with the object
+    for (const o of spec.objs || []) { try { FS.GP.ctxStore = o; if (o.kind === "phys") drawPhys(g, o, opts && opts.at != null ? opts.at : t, Pv, S); else drawShape(g, o, tt, S); } catch (e) { /* one object must not stop the rest */ } }
+    FS.GP.ctxStore = null;
     if (opts && opts.sel) { const o = (spec.objs || []).find((q) => q.id === opts.sel); const b = o && FS.customBox(o, tt, S); if (b) { g.strokeStyle = "#ffd27f"; g.setLineDash([5, 4]); g.lineWidth = 1.5; g.strokeRect(b[0] - 4, b[1] - 4, b[2] - b[0] + 8, b[3] - b[1] + 8); g.setLineDash([]); } }
     if (spec.title && !(opts && opts.noTitle)) text(g, spec.title, 10, 14, "#e9eef6", 12, "left");
     return { t: tt, S };

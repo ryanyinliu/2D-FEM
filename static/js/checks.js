@@ -17,6 +17,29 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const nd = sk.units && sk.units.system === "nd";
     const ents = sk.entities.filter((e) => !e.construction);
     const fluids = live.filter((f) => f.kind === "fluid"), flowOn = ph.solveFlow !== false && fluids.length > 0, heatOn = !!ph.solveHeat;
+    if (ph.chem && ph.chem.on && !(ph.mag && ph.mag.on) && !(ph.struct && ph.struct.on)) {   // chemistry: its own checks
+      const c = ph.chem, sp = c.species || [], names = new Set(sp.map((q) => q.name)), Cn = FS.U && FS.U.fmt ? (v) => FS.U.fmt(v, "conc", 3) : String;
+      if (!fluids.length) add("error", "Chemistry happens in liquids and gases: tap inside an area in Setup and choose water, air or another fluid.");
+      if (!sp.length) add("error", "No species: add at least one in Solve → Physics (library or your own).");
+      for (const r of c.reactions || []) {
+        let P = null; try { P = FS.chemParse(r.eq); } catch (e) { add("error", `Reaction "${r.eq}": ${e.message}`); continue; }
+        const miss = Object.keys(P.r).concat(Object.keys(P.p)).filter((n) => !names.has(n) && n !== "H2O"); if (miss.length) add("error", `Reaction ${r.eq}: ${miss.join(", ")} not among the species (Physics → + Species).`);
+        const B = FS.chemBalance(P); if (!B.ok) add("warn", `Reaction ${r.eq} is not balanced (${B.off.map(([el, v]) => el + " " + (v > 0 ? "+" : "") + v).join(", ")}): mass will not be conserved.`);
+        if (!(+r.kf >= 0) || (P.rev && !(+r.kr >= 0))) add("error", `Reaction ${r.eq}: rate constants must be 0 or more.`);
+      }
+      const solvents = new Set(fluids.map((f) => FS.chemSolventOf(f.mat)));
+      for (const q of sp) { const lib = FS.chemSpecies(q.lib || q.name); for (const sv of solvents) { const D = sv === "air" ? (q.Da != null ? q.Da : lib && lib.Da) : (q.Dw != null ? q.Dw : lib && lib.Dw);
+        if (!(D > 0)) add("warn", `${q.name} has no diffusion coefficient in ${sv === "air" ? "gases" : "liquids"}: its value in the other solvent is used. Set it under Physics → Own species.`); } }
+      if (!(+c.tEnd > 0) || !(+c.dt > 0)) add("error", "Set a run time and a time step (Physics → Time).");
+      else if (+c.tEnd / +c.dt > 20000) add("warn", `${Math.round(+c.tEnd / +c.dt)} time steps: this will take long on a phone. A larger time step is stable (implicit scheme).`);
+      else if (+c.tEnd / +c.dt < 10) add("info", "Fewer than 10 time steps: the history will be coarse.");
+      const any = sp.some((q) => +q.C0 > 0) || (sk.regions || []).some((r) => r.chem && (Object.values(r.chem.C0 || {}).some((v) => +v > 0) || Object.values(r.chem.S || {}).some((v) => +v)))
+        || ents.some((e) => e.bc && e.bc.chem && Object.values(e.bc.chem.sp || {}).some((q) => q && q.t && q.t !== "zero" && (+q.v || +q.km)));
+      if (sp.length && !any) add("warn", "Every concentration starts at zero and nothing enters: nothing will happen. Give a starting value (Physics or tap an area), a source, or an edge condition.");
+      for (const e of ents) { const pr = e.bc && e.bc.chem && e.bc.chem.per; if (pr && pr.with == null) add("error", `Edge #${e.id}: periodic without a partner edge.`, [e.id]); }
+      if (sp.length > 12) add("warn", `${sp.length} species: every one is a full field; expect a slower solve.`);
+      return out;
+    }
     if (ph.mag && ph.mag.on) {                                           // magnetics: its own checks
       const roles = sk.regions.map((r) => r.mag).filter(Boolean), coils = roles.filter((r) => r.role === "coil"), mags = live.filter((f) => (FS.magProps ? FS.magProps(f.mat).type : "") === "magnet" || (f.assigned >= 0 && sk.regions[f.assigned].mag && sk.regions[f.assigned].mag.role === "magnet"));
       if (!coils.length && !mags.length) add("error", "No magnet and no coil: there is no source of magnetic field. In Setup, tap an area and give it a magnetic role (magnet or coil side).");

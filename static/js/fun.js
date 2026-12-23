@@ -126,6 +126,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* ---------- start screen: Simulation, Play Mode, Learning, Teachers */
     const IC = {
       sim: '<svg viewBox="0 0 24 24"><path d="M3 18h18M5 15l4-5 4 3 6-7"/><circle cx="9" cy="10" r="1.2"/><circle cx="13" cy="13" r="1.2"/></svg>',
+      chem: '<svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/><circle cx="11" cy="18" r="0.8"/><circle cx="14" cy="17" r="0.6"/></svg>',
       play: '<svg viewBox="0 0 24 24"><path d="M2 8c3-3 6 3 9 0s6-3 9 0M2 13c3-3 6 3 9 0s6-3 9 0M2 18c3-3 6 3 9 0s6-3 9 0"/></svg>',
       learn: '<svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/></svg>',
       teach: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M7 20l3-4M17 20l-3-4M7 8h7M7 11h10"/></svg>',
@@ -137,9 +138,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <div class="fs-brand"><div class="fs-emblem"><canvas id="fsLogo"></canvas></div>
           <h1 class="fs-word">FluidSim<span>2D</span></h1>
           <div class="fs-tag">Multiphysics finite-element simulation</div>
-          <div class="fs-phys">Flow · Heat · Structures · Electromagnetics · Supersonic</div></div>
+          <div class="fs-phys">Flow · Heat · Structures · Electromagnetics · Supersonic · Chemistry</div></div>
         <nav class="fs-menu">
           ${item("fsEng", "pri", "sim", "Simulation", "Sketch, mesh and solve validated engineering studies")}
+          ${item("fsChem", "", "chem", "Chemistry Lab", "Reaction–diffusion with real species and rate data, pH maps, mass balance")}
           ${item("fsPlay", "", "play", "Play Mode", "Live flow, heat, structures, magnets and shock waves")}
           ${item("fsLearn", "", "learn", "Learning", "Interactive lessons and worked problems with live views")}
           ${item("fsTeach", "", "teach", "Teachers", "Build lessons from templates and print handouts")}
@@ -148,7 +150,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       start.classList.remove("hidden");
       logo($("fsLogo"));
       const go = (f) => () => { start.classList.add("hidden"); cancelAnimationFrame(F.logoRaf); f(); };
-      $("fsEng").onclick = go(() => H.engineering()); $("fsPlay").onclick = go(() => openHub("play"));
+      $("fsEng").onclick = go(() => H.engineering()); $("fsChem").onclick = go(() => (H.chemistry ? H.chemistry() : H.engineering())); $("fsPlay").onclick = go(() => openHub("play"));
       $("fsLearn").onclick = go(() => openHub("learn")); $("fsTeach").onclick = go(() => openTeach());
     }
     // animated emblem: streamlines of potential flow past a heated cylinder, with its warm wake

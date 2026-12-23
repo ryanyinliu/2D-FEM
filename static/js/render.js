@@ -13,6 +13,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     turbo: [[48, 18, 59], [70, 98, 216], [54, 170, 249], [26, 228, 182], [114, 254, 94], [200, 239, 52], [250, 186, 57], [246, 107, 25], [202, 42, 4], [122, 4, 3]],
     plasma: [[13, 8, 135], [84, 2, 163], [139, 10, 165], [185, 50, 137], [219, 92, 104], [244, 136, 73], [254, 188, 43], [240, 249, 33]],
     magma: [[0, 0, 4], [28, 16, 68], [79, 18, 123], [129, 37, 129], [181, 54, 122], [229, 80, 100], [251, 135, 97], [254, 194, 135], [252, 253, 191]],
+    phind: [[198, 32, 38], [236, 98, 36], [248, 178, 38], [236, 222, 56], [150, 200, 60], [52, 164, 76], [30, 140, 150], [42, 96, 184], [74, 56, 160], [104, 34, 128]],   // universal indicator: pH 1 red … 7 green … 14 violet
     spectral: [[94, 79, 162], [50, 136, 189], [102, 194, 165], [171, 221, 164], [230, 245, 152], [254, 224, 139], [253, 174, 97], [244, 109, 67], [213, 62, 79], [158, 1, 66]],
     rainbow: [[110, 64, 170], [64, 92, 228], [26, 160, 240], [40, 210, 190], [80, 235, 110], [190, 240, 60], [255, 200, 40], [255, 120, 30], [230, 40, 40]],
     neon: [[20, 4, 60], [90, 0, 180], [200, 0, 220], [255, 40, 140], [255, 120, 40], [255, 220, 0], [140, 255, 90], [0, 255, 220]],
@@ -395,8 +396,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const sb = e.bc.sbc || "free", sv = e.bc.sval || [0, 0], vec = (q) => sv[1] ? `(${V3(sv[0], q)}, ${V3(sv[1], q)})` : V3(sv[0], q);
           t = ({ fixed: "fixed", roller: "roller", pressure: "p=" + V3(sv[0], "stress"), traction: "t=" + vec("stress"), force: "F=" + (sv[1] ? `(${(+sv[0]).toPrecision(3)}, ${(+sv[1]).toPrecision(3)}) N` : (+sv[0]).toPrecision(3) + " N"), disp: "u=" + vec("length") })[sb] || "";
         } else if (ph.mag && ph.mag.on) t = "";
+        else if (ph.chem && ph.chem.on) t = FS.ChemUI ? FS.ChemUI.edgeLabel(sk, e) : "";
         else if (f !== "wall") t += ({ inlet: "inlet " + (+fv[1] === 2 ? "f(x,y,s)" : V3(fv[0], "velocity")), moving: "moving " + V3(Math.hypot(+fv[0], +fv[1]), "velocity"), rotating: "ω=" + V3(fv[0], "angvel"), flowrate: "Q=" + V3(fv[0], "flowline"), pressure: "p=" + V3(fv[0], "pressure"), periodic: "periodic" + (e.bc.per && +e.bc.per.dp ? " Δp=" + V3(e.bc.per.dp, "pressure") : ""), outlet: "outlet", slip: "symmetry" })[f] || f;
-        if (e.bc.heat !== "insulated" && !(ph.struct && ph.struct.on) && !(ph.mag && ph.mag.on)) t += (t ? " · " : "") + ({ temperature: e.bc.texpr ? "T(x,y,s)" : "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: e.bc.hcorr ? "h: fin channel" + (e.bc.hcorr.h ? " ≈ " + V3(e.bc.hcorr.h, "htc") : "") + ", T∞=" + V3(e.bc.heatVal[1], "temperature") : "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature"), radiation: "ε=" + (+e.bc.heatVal[0]).toPrecision(2) + ", T_sur=" + V3(e.bc.heatVal[1], "temperature"), convrad: "h=" + V3(e.bc.heatVal[0], "htc") + ", ε=" + (+e.bc.heatVal[2]).toPrecision(2) })[e.bc.heat];
+        if (e.bc.heat !== "insulated" && !(ph.struct && ph.struct.on) && !(ph.mag && ph.mag.on) && !(ph.chem && ph.chem.on)) t += (t ? " · " : "") + ({ temperature: e.bc.texpr ? "T(x,y,s)" : "T=" + V3(e.bc.heatVal[0], "temperature"), flux: "q=" + V3(e.bc.heatVal[0], "heatflux"), convection: e.bc.hcorr ? "h: fin channel" + (e.bc.hcorr.h ? " ≈ " + V3(e.bc.hcorr.h, "htc") : "") + ", T∞=" + V3(e.bc.heatVal[1], "temperature") : "h=" + V3(e.bc.heatVal[0], "htc") + ", T∞=" + V3(e.bc.heatVal[1], "temperature"), radiation: "ε=" + (+e.bc.heatVal[0]).toPrecision(2) + ", T_sur=" + V3(e.bc.heatVal[1], "temperature"), convrad: "h=" + V3(e.bc.heatVal[0], "htc") + ", ε=" + (+e.bc.heatVal[2]).toPrecision(2) })[e.bc.heat];
         if (!t) continue;
         const p = e.point(e.kind === "circle" ? 0.125 : 0.5), w = ctx.measureText(t).width + 10, ab = opt.arrowBoxes || [];
         const ov = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -412,7 +414,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           (b.t === t && Math.hypot(b[0] - box[0], b[1] - box[1]) < 90))) continue;   // same label nearby
         box.t = t; placed.push(box);
         ctx.fillStyle = "rgba(255,255,255,.88)"; ctx.fillRect(X - 5, Y - 9, w, 18);
-        ctx.fillStyle = ph.struct && ph.struct.on ? (FS.BC_STRUCT_COLOR[e.bc.sbc] || "#37474f") : FS.FLOW_COLOR[e.bc.flow]; ctx.fillText(t, X, Y);
+        ctx.fillStyle = ph.struct && ph.struct.on ? (FS.BC_STRUCT_COLOR[e.bc.sbc] || "#37474f") : ph.chem && ph.chem.on ? "#6a1b9a" : FS.FLOW_COLOR[e.bc.flow]; ctx.fillText(t, X, Y);
       }
       ctx.textBaseline = "alphabetic";
     }
@@ -503,7 +505,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     let LO = lo, SC = sc;                                     // local scale per part: set per element
     const pos = ctr != null && lo < ctr && ctr < hi ? (x) => 255 * FS.cmapPos(x, lo, hi, ctr) : (x) => (x - LO) * SC;
     // quadratic (P2) colouring: the value inside each element from its six nodes, no facets on coarse meshes
-    const quad = opt.quadratic !== false, fe = new Float64Array(6);
+    const quad = opt.quadratic !== false && !s.chemical, fe = new Float64Array(6);
     const LN = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]];
     const SUB = [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]];
     const px = new Float64Array(3), py = new Float64Array(3), pv = new Float64Array(3);

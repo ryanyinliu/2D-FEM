@@ -22,6 +22,8 @@
     play: '<path d="M7 4l13 8-13 8z" fill="currentColor"/>',
     lines: '<path d="M3 7c5-4 9 4 18 0M3 12c5-4 9 4 18 0M3 17c5-4 9 4 18 0"/>',
     sum: '<path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+    flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/>',
+    brush: '<path d="M20 4 10 14"/><path d="M10 14c-3 0-4 2-4 4 0 1-1 2-2 2 4 1 8 0 8-4z"/>',
     x: '<path d="M6 6l12 12M18 6 6 18"/>',
     probe: '<circle cx="12" cy="12" r="6"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>',
     ruler: '<path d="M4 18 18 4M6.5 15.5l1.5 1.5M9.5 12.5l1.5 1.5M12.5 9.5l1.5 1.5M15.5 6.5l1.5 1.5"/><circle cx="4" cy="18" r="1.6"/><circle cx="18" cy="4" r="1.6"/>',
@@ -306,16 +308,22 @@
     // (near-)constant data: a range below 1e-6 of the values would give ticks finer than the numbers can resolve
     if (!(y1 - y0 > 1e-6 * Math.max(Math.abs(y0), Math.abs(y1)))) { const m = (y0 + y1) / 2, d = Math.abs(m) * 0.05 || 1; y0 = m - d; y1 = m + d; }
     if (!o.yr) { const pad = (y1 - y0) * 0.05; y0 -= pad; y1 += pad; }
-    const xt = FS.ticksQ(x0, x1, 5, o.xq || null), yt = FS.ticksQ(y0, y1, 5, o.yq || null);
+    // the user's graph settings (tap the graph): title, axis titles, limits and steps; empty = Auto (as computed above)
+    const GP = FS.GP, key = o.key || "ch:" + (cv.id || "") + "|" + GP.key(o.xl) + "|" + GP.key(o.yl), p = GP.get(key), auto = { x0, x1, y0, y1 };
+    if (GP.fixed(p, "x")) [x0, x1] = GP.range(x0, x1, p, "x", o.xq); if (GP.fixed(p, "y")) [y0, y1] = GP.range(y0, y1, p, "y", o.yq);
+    const xl = p.xl != null ? p.xl : o.xl, yl = p.yl != null ? p.yl : o.yl, title = p.title != null ? p.title : o.title;
+    GP.hit(cv, null, key, { title: o.title, xl: o.xl, yl: o.yl, xq: o.xq || null, yq: o.yq || null, auto, redraw: () => chart(cv, series, o) });
+    const xt = GP.ticks(x0, x1, p, "x", o.xq || null, (a, b) => FS.ticksQ(a, b, 5, o.xq || null)), yt = GP.ticks(y0, y1, p, "y", o.yq || null, (a, b) => FS.ticksQ(a, b, 5, o.yq || null));
     const lab = (v, q) => U.num(q ? U.toDisp(v, q) : v, 4);
-    const ylabs = yt.map((v) => lab(v, o.yq)), ml = Math.max(...ylabs.map((t) => g.measureText(t).width), 10) + (o.yl ? 24 : 10), mr = 12, mb = o.xl ? 38 : 22;
+    const ylabs = yt.map((v) => lab(v, o.yq)), ml = Math.max(...ylabs.map((t) => g.measureText(t).width), 10) + (yl ? 24 : 10), mr = 12, mb = xl ? 38 : 22, tH = title ? 20 : 0;
     // legend: series names left to right, wrapping onto more rows when they do not fit the width
-    g.font = "600 11px system-ui"; const leg = []; { let lx = ml + 2, row = 0; for (const S of series) if (S.label) { const w = g.measureText(S.label).width + 18; if (lx > ml + 2 && lx + w > W - 4) { lx = ml + 2; row++; } leg.push([S, lx, 13 + row * 16]); lx += w + 12; } }
-    const mt = leg.length ? 10 + 16 * (1 + Math.max(...leg.map((l) => (l[2] - 13) / 16))) : 10; g.font = "11px system-ui";
+    g.font = "600 11px system-ui"; const leg = []; { let lx = ml + 2, row = 0; for (const S of series) if (S.label) { const w = g.measureText(S.label).width + 18; if (lx > ml + 2 && lx + w > W - 4) { lx = ml + 2; row++; } leg.push([S, lx, tH + 13 + row * 16]); lx += w + 12; } }
+    const mt = Math.max(tH ? 0 : 17, tH + (leg.length ? 10 + 16 * (1 + Math.max(...leg.map((l) => (l[2] - tH - 13) / 16))) : 10));   // (room for the ⚙ settings mark above the plot) g.font = "11px system-ui";
     const PW = W - ml - mr, PH = H - mt - mb;
     const X = (x) => ml + (x - x0) / (x1 - x0) * PW, Y = (y) => o.invert ? mt + (y - y0) / (y1 - y0) * PH : mt + PH - (y - y0) / (y1 - y0) * PH;
     g.strokeStyle = "#e3e8ee"; g.lineWidth = 1;
-    yt.forEach((v, k) => { const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(ml, y); g.lineTo(ml + PW, y); g.stroke(); g.textAlign = "right"; g.fillText(ylabs[k], ml - 5, y + 4); });
+    let yPrev = Infinity;   // (a fine user step: every grid line, but only labels that do not touch the one before)
+    yt.forEach((v, k) => { const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(ml, y); g.lineTo(ml + PW, y); g.stroke(); if (Math.abs(y - yPrev) < 13) return; yPrev = y; g.textAlign = "right"; g.fillText(ylabs[k], ml - 5, y + 4); });
     g.textAlign = "center";
     // x tick labels: kept inside the canvas, and any that would touch the previous one are left out
     let xEnd = -Infinity;
@@ -327,8 +335,10 @@
     const unitOf = (q) => q && U.label(q) ? " " + U.label(q) : "";
     g.fillStyle = "#37474f"; g.font = "600 11px system-ui";
     const fitFont = (t, room) => { g.font = "600 11px system-ui"; const w = g.measureText(t).width; if (w > room) g.font = `600 ${Math.max(7, 11 * room / w)}px system-ui`; };
-    if (o.xl) { const t = o.xl + unitOf(o.xq); fitFont(t, W - 8); const hw = g.measureText(t).width / 2; g.fillText(t, Math.max(4 + hw, Math.min(ml + PW / 2, W - 4 - hw)), H - 6); }
-    if (o.yl) { const t = o.yl + unitOf(o.yq) + (o.invert ? " (axis reversed)" : ""); fitFont(t, PH - 4); g.save(); g.translate(11, mt + PH / 2); g.rotate(-Math.PI / 2); g.fillText(t, 0, 0); g.restore(); }
+    if (title) { g.font = "700 13px system-ui"; const w = g.measureText(title).width; if (w > W - 8) g.font = `700 ${Math.max(8, 13 * (W - 8) / w)}px system-ui`; g.fillStyle = "#1c2733"; g.fillText(title, W / 2, 15); g.fillStyle = "#37474f"; }
+    if (xl) { const t = xl + unitOf(o.xq); fitFont(t, W - 8); const hw = g.measureText(t).width / 2; g.fillText(t, Math.max(4 + hw, Math.min(ml + PW / 2, W - 4 - hw)), H - 6); }
+    if (yl) { let t = yl + unitOf(o.yq) + (o.invert ? " (axis reversed)" : ""); fitFont(t, PH - 4);
+      while (t.length > 2 && g.measureText(t).width > PH - 4) t = t.slice(0, -2).trimEnd() + "…";   /* a very short plot: shortened, not spilling onto the x labels */ g.save(); g.translate(11, mt + PH / 2); g.rotate(-Math.PI / 2); g.fillText(t, 0, 0); g.restore(); }
     g.save(); g.beginPath(); g.rect(ml, mt, PW, PH); g.clip();
     for (const h of o.hlines || []) if (isFinite(h.y)) { g.strokeStyle = h.col || "#78909c"; g.lineWidth = 1; g.setLineDash(h.dash || [5, 4]); g.beginPath(); g.moveTo(ml, Y(h.y)); g.lineTo(ml + PW, Y(h.y)); g.stroke(); g.setLineDash([]); }
     for (const S of series) {
@@ -339,6 +349,7 @@
     }
     g.restore();
     g.textAlign = "left";
+    GP.mark(g, W - 4, 3);
     for (const [S, lx, ly] of leg) { g.font = "600 11px system-ui"; const room = W - 4 - (lx + 18), w = g.measureText(S.label).width; if (w > room) g.font = `600 ${Math.max(7, 11 * room / w)}px system-ui`; g.fillStyle = S.col; g.fillRect(lx, ly - 6, 14, 3); g.fillText(S.label, lx + 18, ly); }
     return { X, Y, x0, x1, y0, y1, xt, yt, ml, mt, PW, PH };
   }
@@ -420,12 +431,16 @@
   function drawEffMap(cv, M) {
     const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 600, H = cv.clientHeight || 320; cv.width = W * dpr; cv.height = H * dpr;
     const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#0e141c"; g.fillRect(0, 0, W, H);
-    const ml = 52, mr = 64, mt = 12, mb = 36, PW = W - ml - mr, PH = H - mt - mb, lut = FS.lut("turbo"), lo = 0.6, hi = 0.98;
-    const X = (n) => ml + n / M.nmax * PW, Y = (t) => mt + PH - t / M.Tmax * PH;
+    // the user's graph settings (tap the map): title, axis titles, speed and torque limits and steps
+    const GP = FS.GP, p = GP.get("effmap"), title = p.title || "", [xa, xb] = GP.range(0, M.nmax, p, "x", null), [ya, yb] = GP.range(0, M.Tmax, p, "y", null);
+    GP.hit(cv, null, "effmap", { xl: "speed", yl: "torque", auto: { x0: 0, x1: M.nmax, y0: 0, y1: M.Tmax }, redraw: () => drawEffMap(cv, M) });
+    const ml = 52, mr = 64, mt = title ? 32 : 20, mb = 36, PW = W - ml - mr, PH = H - mt - mb, lut = FS.lut("turbo"), lo = 0.6, hi = 0.98;
+    const X = (n) => ml + (n - xa) / (xb - xa) * PW, Y = (t) => mt + PH - (t - ya) / (yb - ya) * PH;
+    g.save(); g.beginPath(); g.rect(ml, mt, PW, PH); g.clip();   // (user limits: nothing drawn outside the axes)
     for (let a = 0; a < M.NT; a++) for (let b = 0; b < M.NN; b++) {
       const v = (M.map[a][b] + M.map[a + 1][b] + M.map[a][b + 1] + M.map[a + 1][b + 1]) / 4; if (!isFinite(v)) continue;
       const k = Math.max(0, Math.min(255, Math.round((v - lo) / (hi - lo) * 255))); g.fillStyle = `rgb(${lut[3 * k]},${lut[3 * k + 1]},${lut[3 * k + 2]})`;
-      g.fillRect(X(M.nmax * b / M.NN), Y(M.Tmax * (a + 1) / M.NT), PW / M.NN + 0.6, PH / M.NT + 0.6);
+      const xa0 = X(M.nmax * b / M.NN), ya0 = Y(M.Tmax * (a + 1) / M.NT); g.fillRect(xa0, ya0, X(M.nmax * (b + 1) / M.NN) - xa0 + 0.6, Y(M.Tmax * a / M.NT) - ya0 + 0.6);
     }
     // contour lines (marching squares on the grid)
     g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 1; g.font = "10px system-ui"; g.fillStyle = "#fff";
@@ -453,20 +468,23 @@
     g.textAlign = "center"; g.textBaseline = "middle"; for (const o of placed) g.fillText(o.t, o.x, o.y); g.textBaseline = "alphabetic";
     // maximum-torque envelope
     g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); M.env.forEach((t, b) => { const x = X(M.nmax * b / M.NN), y = Y(t); if (b) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke();
+    g.restore();
     // axes
     g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 1; g.strokeRect(ml, mt, PW, PH); g.fillStyle = "#cfd8e3"; g.font = "11px system-ui"; g.textAlign = "center";
     // ticks on round values (the old ticks sat at fifths of the range: 0, 1234, 2468 … rpm)
-    const tk = (hiV, n) => { const st = FS.niceStep(hiV / n), out = []; for (let v = 0; v <= hiV * (1 + 1e-9); v += st) out.push(+v.toPrecision(10)); return out; };
-    g.strokeStyle = "rgba(255,255,255,.12)";
-    for (const n of tk(M.nmax, 5)) { g.beginPath(); g.moveTo(X(n), mt); g.lineTo(X(n), mt + PH); g.stroke(); g.fillText(String(n), X(n), H - mb + 14); }
-    g.fillText("speed [rpm]", ml + PW / 2, H - 6); g.textAlign = "right";
-    for (const t of tk(M.Tmax, 4)) { g.beginPath(); g.moveTo(ml, Y(t)); g.lineTo(ml + PW, Y(t)); g.stroke(); g.fillText(fmtN(t), ml - 5, Y(t) + 4); }
+    const tk = (n) => (a, b) => FS.ticksQ(a, b, n, null);
+    g.strokeStyle = "rgba(255,255,255,.12)"; let xEnd = -Infinity, yPrev = Infinity;
+    for (const n of GP.ticks(xa, xb, p, "x", null, tk(5))) { g.beginPath(); g.moveTo(X(n), mt); g.lineTo(X(n), mt + PH); g.stroke(); const t = String(+n.toPrecision(6)), w = g.measureText(t).width; if (X(n) - w / 2 < xEnd + 6) continue; g.fillText(t, X(n), H - mb + 14); xEnd = X(n) + w / 2; }
+    g.fillText((p.xl != null ? p.xl : "speed") + " [rpm]", ml + PW / 2, H - 6); g.textAlign = "right";
+    for (const t of GP.ticks(ya, yb, p, "y", null, tk(4))) { g.beginPath(); g.moveTo(ml, Y(t)); g.lineTo(ml + PW, Y(t)); g.stroke(); if (Math.abs(Y(t) - yPrev) < 13) continue; yPrev = Y(t); g.fillText(fmtN(t), ml - 5, Y(t) + 4); }
+    if (title) { g.textAlign = "center"; g.font = "700 13px system-ui"; g.fillStyle = "#e9eef6"; g.fillText(title, W / 2, 20); g.font = "11px system-ui"; g.fillStyle = "#cfd8e3"; }
     // colour scale: the colours are efficiencies from 60 % to 98 % (below 60 % shown as the 60 % colour)
     const bx = ml + PW + 14, bw = 12;
     for (let i = 0; i < PH; i++) { const k = Math.round(255 * (1 - i / PH)); g.fillStyle = `rgb(${lut[3 * k]},${lut[3 * k + 1]},${lut[3 * k + 2]})`; g.fillRect(bx, mt + i, bw, 1.5); }
     g.strokeStyle = "rgba(255,255,255,.5)"; g.strokeRect(bx, mt, bw, PH); g.textAlign = "left"; g.fillStyle = "#cfd8e3";
     for (const e of [0.6, 0.7, 0.8, 0.9, 0.98]) { const y = mt + PH - (e - lo) / (hi - lo) * PH; g.fillRect(bx + bw, y, 4, 1); g.fillText((e === 0.6 ? "≤" : "") + Math.round(e * 100) + "%", bx + bw + 6, y + 4); }
-    g.save(); g.translate(12, mt + PH / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText("torque [N·m]", 0, 0); g.restore();
+    g.save(); g.translate(12, mt + PH / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText((p.yl != null ? p.yl : "torque") + " [N·m]", 0, 0); g.restore();
+    GP.mark(g, W - 4, 2, "#cfd8e3");
   }
   /* magnetic flux lines = contour lines of A_z (equal flux between neighbouring lines) */
   function drawFluxLines(g, v, s, px) {
@@ -492,7 +510,8 @@
   }
   function drawResults() {
     const s = st.solver, f = st.field;
-    if (s.magnetic) { if (!["bmag", "bx", "by", "az", "jz"].includes(f)) { st.field = "bmag"; buildToolbar(); } }
+    if (s.chemical) { const L = s.fieldList(); if (!L.some((q) => q[0] === f)) { st.field = L[0][0]; buildToolbar(); } }
+    else if (s.magnetic) { if (!["bmag", "bx", "by", "az", "jz"].includes(f)) { st.field = "bmag"; buildToolbar(); } }
     else if (s.structural ? !FS.FIELD_INFO[f] || !["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(f) : !s.compressible && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) { st.field = s.structural ? "vm" : s.flow ? "speed" : "T"; buildToolbar(); }
     // on-screen scale: the range follows the view, so it is part of the sharp image's key but not of the coarse
     // whole-domain image (which is only shown underneath while moving)
@@ -799,17 +818,17 @@
       else h += btn("refine", "refine", "Sizes") + btn("madd:circle", "circle", "+ Circle") + btn("madd:rect", "rect", "+ Box") + btn("madd:poly", "line", "+ Polygon") + btn("madd:point", "probe", "+ Point") +
         btn("marcs", "carc", "Radii") + btn("mcorners", "refine", "Corners") + btn("msize", "sliders", "Size map", st.showSize) + btn("mquality", "sum", "Quality") + btn("mesh", "mesh", "Mesh", false, "big green");
     } else if (st.tab === "solve") {
-      h += btn("phys", "phys", "Physics") + (st.sk.physics.struct && st.sk.physics.struct.on ? "" : btn("trans", "clock", st.sk.physics.transient && st.sk.physics.transient.on ? "Transient" : "Steady", !!(st.sk.physics.transient && st.sk.physics.transient.on))) + btn("check", "sum", "Check") + btn("sweep", "linpat", "Design study") + btn("vibrant", "neonflow", "Vibrant") + btn("solve", "play", "Solve", false, "big green");
+      h += btn("phys", isChem() ? "flask" : "phys", "Physics") + ((st.sk.physics.struct && st.sk.physics.struct.on) || isChem() ? "" : btn("trans", "clock", st.sk.physics.transient && st.sk.physics.transient.on ? "Transient" : "Steady", !!(st.sk.physics.transient && st.sk.physics.transient.on))) + btn("check", "sum", "Check") + (isChem() ? "" : btn("sweep", "linpat", "Design study") + btn("vibrant", "neonflow", "Vibrant")) + btn("solve", "play", "Solve", false, "big green");
     } else {
       const s = st.solver;
-      const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["diss", "Φ"], ["T", "T"]].concat(s && s.sa ? [["nut", "ν<sub>t</sub>"]] : []);
-      for (const [f, lab] of FL) {
-        if (s && !s.compressible && !s.structural && !s.magnetic && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) continue;
-        h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", diss: "energy loss", T: "temp.", mach: "Mach", rho: "density", schlieren: "schlieren", pt: "total p", vm: "von Mises", disp: "displacement", ux: "x-disp.", uy: "y-disp.", sxx: "x-stress", syy: "y-stress", sxy: "shear", s1: "max princ.", s2: "min princ.", stt: "hoop", sf: "safety factor", bmag: "flux density", bx: "Bx", by: "By", az: "flux lines A", jz: "current dens." }[f]}</span></button>`;
+      const FL = resultFields(s);
+      for (const [f, lab, sub] of FL) {
+        h += `<button class="tool ${st.field === f ? "on" : ""}" data-act="field:${f}"><b style="font-size:19px">${lab}</b><span>${{ speed: "speed", u: "x-vel", v: "y-vel", p: "pressure", vort: "vorticity", diss: "energy loss", T: "temp.", mach: "Mach", rho: "density", schlieren: "schlieren", pt: "total p", vm: "von Mises", disp: "displacement", ux: "x-disp.", uy: "y-disp.", sxx: "x-stress", syy: "y-stress", sxy: "shear", s1: "max princ.", s2: "min princ.", stt: "hoop", sf: "safety factor", bmag: "flux density", bx: "Bx", by: "By", az: "flux lines A", jz: "current dens." }[f] || (sub || "")}</span></button>`;
       }
       h += '<div class="sep"></div>' + btn("probexy", "probe", "Probe XY") + btn("lineprobe", "ruler", "Line") + btn("edgeplot", "lines", "Edge plot", !!st.edgePick) +
-        (s && s.magnetic ? btn("motor", "phys", "Motor") : "") + (st.sk.airfoil ? btn("airfoil", "sum", "Airfoil") : "") + (s && !s.structural && !s.magnetic ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + btn("vibrant", "neonflow", "Vibrant") + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
+        (s && s.magnetic ? btn("motor", "phys", "Motor") : "") + (st.sk.airfoil ? btn("airfoil", "sum", "Airfoil") : "") + (s && !s.structural && !s.magnetic && !s.chemical ? btn("arrows", "arrows", "Arrows", st.disp.overlay !== "none") : "") + (s && s.chemical ? "" : btn("vibrant", "neonflow", "Vibrant")) + btn("labels", "tag", "Labels", !!(st.disp.autoLabels || (st.sk.labels || []).length)) + btn("display", "sliders", "Display") + btn("photo", "camera", "Picture") + btn("rmesh", "mesh", "Mesh", st.showMesh) + btn("summary", "sum", "Summary");
       if (s && s.history && s.heat) h += btn("thist", "lines", "T vs time");
+      if (s && s.chemical) h += '<div class="sep"></div>' + FS.ChemUI.toolbarButtons(btn, st).replace('data-act="cbrush"', 'data-act="cbrush"');
       if (s && s.nframes > 1) h += '<div class="sep"></div>' + btn("fprev", "prev", "Back") + btn("fplay", st.playing ? "pause" : "play", st.playing ? "Pause" : "Play", st.playing) + btn("fnext", "next", "Step");
     }
     tb.innerHTML = h;
@@ -846,7 +865,7 @@
       multi() { st.multi = !st.multi; if (!st.multi && st.sel.length > 1) st.sel = st.sel.slice(0, 1); buildToolbar(); render(); },
       editsel() { if (st.sel.length) bcSheet(); }, selmenu: selectionSheet, desel() { st.sel = []; closeSheet(); buildToolbar(); render(); },
       lines() { st.showLines = !st.showLines; buildToolbar(); render(); }, rmesh() { st.showMesh = !st.showMesh; buildToolbar(); render(); },
-      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, labels: labelsSheet, check: () => runChecks(true), motor: () => motorSheet(), airfoil: () => airfoilSheet(), sweep: () => sweepSheet(), vibrant: () => vibrantSheet(), edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
+      probexy: probeSheet, lineprobe: lineSheet, thist: historySheet, chist: () => FS.ChemUI.historySheet(chemCtx()), cbal: () => FS.ChemUI.balanceSheet(chemCtx()), ccsv: () => FS.ChemUI.csv(chemCtx()), cbrush: () => (st.chemBrush && st.chemBrush.on ? FS.ChemUI.brushStop(chemCtx()) : FS.ChemUI.brushSheet(chemCtx())), labels: labelsSheet, check: () => runChecks(true), motor: () => motorSheet(), airfoil: () => airfoilSheet(), sweep: () => sweepSheet(), vibrant: () => vibrantSheet(), edgeplot() { st.edgePick = !st.edgePick; buildToolbar(); render(); if (st.edgePick) toast("Tap an edge to plot along it"); }, display: displaySheet, photo: photoSheet, refine: refineSheet,
       mcancel() { st.meshPlace = null; st.placing = null; buildToolbar(); render(); },
       mpdone() { finishPoly(); }, mfine: finenessSheet, marcs: radiiSheet, mcorners: cornersSheet, mquality: qualitySheet,
       msize() { st.showSize = !st.showSize; buildToolbar(); render(); },
@@ -1098,6 +1117,7 @@
     if (mouse && (e.button === 1 || e.button === 2 || (e.button === 0 && (spaceDown || st.hand)))) {   // pan with any mouse
       G = { type: "pan", x0: x, y0: y, cx0: V.cx, cy0: V.cy, moved: false, button: e.button }; cv.style.cursor = "grabbing"; e.preventDefault(); return;
     }
+    if (ptrs.size === 1 && st.tab === "results" && st.chemBrush && st.chemBrush.on && FS.ChemUI.brushPointer(chemCtx(), "down", [V.wx(x), V.wy(y)])) { G = { type: "brush" }; e.preventDefault(); return; }
     if (ptrs.size === 1 && st.tab === "sketch" && MODE !== "simple" && !isDraw()) {
       const h = hitDim(x, y); if (h) { G = { type: "dimdrag", h, x0: x, y0: y, moved: false }; return; }
     }
@@ -1132,6 +1152,7 @@
       return;
     }
     ptrs.set(e.pointerId, [x, y]);
+    if (G && G.type === "brush") { FS.ChemUI.brushPointer(chemCtx(), "move", [V.wx(x), V.wy(y)]); return; }
     if (!G) return;
     if (G.type === "dimdrag") {
       if (!G.moved && Math.hypot(x - G.x0, y - G.y0) < 5) return;
@@ -1204,6 +1225,7 @@
     if (!ptrs.has(e.pointerId)) return;
     const [x, y] = local(e);
     ptrs.delete(e.pointerId);
+    if (G && G.type === "brush") { FS.ChemUI.brushPointer(chemCtx(), "up"); G = null; return; }
     if (G && G.type === "dimdrag") {
       ptrs.clear(); const h = G.h, mv = G.moved; G = null;
       if (cancel) { render(); return; }
@@ -1639,7 +1661,7 @@
     const fluidPair = pcs.some((q) => q.role === "ff") || (pcs.some((q) => q.role === "same") && st.sk.ifaces[e.id]);
     const RN = { fs: "solid | fluid: no-slip wall, heat conducts across", ss: "solid | solid: perfect thermal contact", same: "same fluid on both sides: an open line (flow crosses it)", ff: "two fluid areas" };
     const ifc = st.sk.ifaces[e.id] || null;
-    const ifaceHtml = pcs.some((q) => q.role !== "boundary") ? `<h3>Interface between areas</h3><div class="sub">${Array.from(roles).filter((r) => r !== "boundary" && r !== "none").map((r) => RN[r]).join(" · ")}</div>` +
+    const ifaceHtml = isChem() ? (pcs.some((q) => q.role !== "boundary") ? '<h3>Between two areas</h3><div class="sub">Open for chemistry: species diffuse across. (A solid area beside it acts as a wall.)</div>' : "") : pcs.some((q) => q.role !== "boundary") ? `<h3>Interface between areas</h3><div class="sub">${Array.from(roles).filter((r) => r !== "boundary" && r !== "none").map((r) => RN[r]).join(" · ")}</div>` +
       ((ffAny || fluidPair) ? `${chipRow("ifc", [["wall", "Thin wall (no flow across)"], ["open", "Open (flow crosses)"]], ifc || (pcs.some((q) => q.role === "same") ? "open" : ""))}<div class="sub">${ifc ? "" : "<b>Choose one</b>: the solver asks before it runs. "}Heat always conducts across.</div>` : "") : "";
     // structural analysis: supports and loads instead of flow and heat conditions
     const stc = !!(st.sk.physics.struct && st.sk.physics.struct.on), sb = bc.sbc || "free", sv = bc.sval || [0, 0], axiS = stc && st.sk.physics.struct.model === "axisym";
@@ -1655,12 +1677,14 @@
       <div class="sub">${es.length > 1 ? `Changes apply to all selected edges (${es.map((x) => "#" + x.id).join(", ")}), highlighted in lime green` : describeEnt(e) + " · highlighted in lime green"}</div>
       ${ifaceHtml}
       ${stc ? structHtml : ""}
-      ${stc || onlyInternal ? "" : `<h3>Flow boundary condition</h3>${chips(FS.FLOW_TYPES, bc.flow, "flow", FN)}<div class="sub" style="margin-top:6px">${fdesc}</div>${flowIn}
+      ${isChem() && !onlyInternal ? FS.ChemUI.edgeHtml(chemCtx(), es) : ""}
+      ${stc || onlyInternal || isChem() ? "" : `<h3>Flow boundary condition</h3>${chips(FS.FLOW_TYPES, bc.flow, "flow", FN)}<div class="sub" style="margin-top:6px">${fdesc}</div>${flowIn}
       <h3>Heat boundary condition</h3>${chips(FS.HEAT_TYPES, bc.heat, "heat", HN)}${heatIn}`}
       <h3>Mesh</h3><div class="row">${inpU("eh", "Edge element size (blank = global)", e.h == null ? "" : e.h, "length")}</div>
       ${geom}
       <div class="btnrow"><button class="btn danger" id="bDel">Delete</button><button class="btn primary" id="bDone">Done</button></div>`, (root) => {
       const apply = (fn, geomChange) => { snapshot(); for (const x of st.sel) fn(x); changed(geomChange === true); bcSheet(); };
+      if (isChem() && !onlyInternal) FS.ChemUI.edgeBind(chemCtx(), root, es.slice(), bcSheet);
       root.querySelectorAll("[data-sbc]").forEach((b) => b.onclick = () => apply((x) => { x.bc.sbc = b.dataset.sbc; if (!x.bc.sval) x.bc.sval = [0, 0]; }));
       for (const [id, k] of [["sv0", 0], ["sv1", 1]]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const q = sb === "disp" ? "length" : sb === "force" ? null : "stress"; const v = q ? numU(el.value, q) : num(el.value); if (v == null || !isFinite(v)) return; apply((x) => { x.bc.sval = (x.bc.sval || [0, 0]).slice(); x.bc.sval[k] = v; }); }; }
       const Tdef = U.nd() ? 0 : (+st.sk.physics.Tref || 293.15);
@@ -1783,6 +1807,7 @@
   function probeFieldList(s) {
     if (!s) return [];
     if (s.structural) return [["vm", "σ<sub>vM</sub> (von Mises)"], ["disp", "|u| (displacement)"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"], ["sf", "safety factor"]];
+    if (s.chemical) return s.fieldList().map(([f, lab]) => [f, lab]);
     if (s.magnetic) return [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J<sub>z</sub>"]];
     const f = PROBE_FIELDS.filter(([k]) => !((k === "T" && !s.heat) || (k !== "T" && !s.flow)));
     return s.compressible ? f.concat([["mach", "Mach"], ["rho", "ρ"]]) : f;
@@ -2499,9 +2524,12 @@
     });
   }
 
-  const ANALYSIS = [["flow", "Flow & heat"], ["struct", "Structure (stress)"], ["mag", "Magnetic (motor)"]];
-  const setAnalysis = (k) => { snapshot(); const p = st.sk.physics; p.struct = Object.assign({ model: "stress", thickness: 0.01, gravity: false }, p.struct || {}, { on: k === "struct" }); p.mag = Object.assign({ L: 0.05, I: 0, mode: "q", poles: 10, slots: 12, turns: 20, Vdc: 48, nmax: 6000, fill: 0.45, Tcu: 80, center: [0, 0] }, p.mag || {}, { on: k === "mag" }); st.solver = null; changed(false); buildToolbar(); physicsSheet(); };
-  const isMag = () => !!(st.sk.physics.mag && st.sk.physics.mag.on), isStruct = () => !!(st.sk.physics.struct && st.sk.physics.struct.on);
+  const ANALYSIS = [["flow", "Flow & heat"], ["struct", "Structure (stress)"], ["mag", "Magnetic (motor)"], ["chem", "Chemistry (reaction–diffusion)"]];
+  const setAnalysis = (k) => { snapshot(); const p = st.sk.physics; p.struct = Object.assign({ model: "stress", thickness: 0.01, gravity: false }, p.struct || {}, { on: k === "struct" }); p.mag = Object.assign({ L: 0.05, I: 0, mode: "q", poles: 10, slots: 12, turns: 20, Vdc: 48, nmax: 6000, fill: 0.45, Tcu: 80, center: [0, 0] }, p.mag || {}, { on: k === "mag" }); p.chem = Object.assign({ species: [], reactions: [], T: 298.15, tEnd: 60, dt: 0.5, every: 1, theta: 1 }, p.chem || {}, { on: k === "chem" }); st.solver = null; changed(false); buildToolbar(); physicsSheet(); };
+  const isMag = () => !!(st.sk.physics.mag && st.sk.physics.mag.on), isStruct = () => !!(st.sk.physics.struct && st.sk.physics.struct.on), isChem = () => !!(st.sk.physics.chem && st.sk.physics.chem.on) && !isMag() && !isStruct();
+  /* what the Chemistry Lab screens (chemui.js) use of the app */
+  const chemCtx = () => ({ st, U, ANALYSIS, openSheet, closeSheet, snapshot, changed, toast, chipRow, inp, inpU, num, numU, fU, sliderU, devSection, doSolve, setAnalysis, applyUnits, buildToolbar, render, chart, copyText,
+    setAreaKey, liveRefresh: () => { st.diag = st.solver.diagnostics(); render(); } });
   /* magnetic (motor) settings */
   function magPhysicsSheet() {
     const p = st.sk.physics, c = p.mag, g = c.gap || [0, 0];
@@ -2555,6 +2583,7 @@
   function physicsSheet() {
     if (st.sk.physics.mag && st.sk.physics.mag.on) return magPhysicsSheet();
     if (st.sk.physics.struct && st.sk.physics.struct.on) return structPhysicsSheet();
+    if (isChem()) return FS.ChemUI.physicsSheet(chemCtx());
     const p = st.sk.physics, nd = st.sk.units && st.sk.units.system === "nd";
     const tr = p.transient = Object.assign(nd ? { on: false, dt: 0.02, tEnd: 2, every: 5 } : { on: false, dt: 10, tEnd: 1200, every: 3, mode: "thermal", T0: p.Tref || 293.15 }, p.transient || {});
     const local = !FS.CAPS.server;
@@ -3021,6 +3050,14 @@
     const R2 = FS.regions(st.sk); st.sk.regions[R2.faces[fi].assigned >= 0 ? R2.faces[fi].assigned : st.sk.regions.length - 1].mag = mag;
     changed(false);
   }
+  /* any per-area setting (chemistry: { C0, S, T }) on the area's region entry */
+  function setAreaKey(fi, key, val) {
+    const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
+    snapshot();
+    if (f.assigned < 0) st.sk.regions.push({ seed: f.pt.slice(), mat: FS.matCopy(f.mat), q: +f.q || 0 });
+    const R2 = FS.regions(st.sk); st.sk.regions[R2.faces[fi].assigned >= 0 ? R2.faces[fi].assigned : st.sk.regions.length - 1][key] = val;
+    changed(false);
+  }
   function setAreaPorous(fi, porous) {
     const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
     snapshot();
@@ -3035,7 +3072,7 @@
     const R = FS.regions(st.sk), f = R.faces[fi]; if (!f) return;
     snapshot();
     const entry = { seed: f.pt.slice(), mat: FS.matCopy(mat), q: q == null ? (+f.q || 0) : q };
-    if (f.assigned >= 0) { entry.seed = st.sk.regions[f.assigned].seed; if (st.sk.regions[f.assigned].porous && mat.kind === "fluid") entry.porous = st.sk.regions[f.assigned].porous; st.sk.regions[f.assigned] = entry; } else st.sk.regions.push(entry);
+    if (f.assigned >= 0) { entry.seed = st.sk.regions[f.assigned].seed; if (st.sk.regions[f.assigned].porous && mat.kind === "fluid") entry.porous = st.sk.regions[f.assigned].porous; if (st.sk.regions[f.assigned].chem) entry.chem = st.sk.regions[f.assigned].chem; st.sk.regions[f.assigned] = entry; } else st.sk.regions.push(entry);
     changed(false); st.mesh && (st.mesh.regions = FS.regions(st.sk));
   }
   function matPropsRows(m) {
@@ -3050,16 +3087,18 @@
     st.nextFace = fi;
     const m = f.mat, src = FS.MAT_SOURCES[m.src] || m.src || "";
     const fluidish = m.kind === "fluid";
-    openSheet(`<h2>Area ${fi + 1}: ${m.name}</h2><div class="sub">Highlighted in lime green · ${m.kind === "void" ? "Empty: cut out of the model" : (fluidish ? "Fluid: flow + heat" : "Solid: heat conduction only")} · ${fU(Math.abs(f.area), "area")}${(m.fn || m.gas) && !(st.sk.units.system === "nd") ? ` · properties at ${fU(st.sk.physics.Tref, "temperature")}${m.gas || m.fn === "air" ? `, ${fU(st.sk.physics.pref || 101325, "pressure")}` : ""}` : ""}</div>
+    openSheet(`<h2>Area ${fi + 1}: ${m.name}</h2><div class="sub">Highlighted in lime green · ${m.kind === "void" ? "Empty: cut out of the model" : (fluidish ? (isChem() ? "Fluid: species diffuse and react" : "Fluid: flow + heat") : (isChem() ? "Solid: a wall for chemistry" : "Solid: heat conduction only"))} · ${fU(Math.abs(f.area), "area")}${(m.fn || m.gas) && !(st.sk.units.system === "nd") ? ` · properties at ${fU(st.sk.physics.Tref, "temperature")}${m.gas || m.fn === "air" ? `, ${fU(st.sk.physics.pref || 101325, "pressure")}` : ""}` : ""}</div>
       <table class="kv">${matPropsRows(m)}</table>${src ? `<div class="sub" style="margin-top:6px">Source: ${src}</div>` : ""}
       ${m.kind === "void" ? "" : `<h3>Heat generated in this area</h3>${sliderU("aq", "Volumetric heat source q‴", f.q || 0, "volheat", 0, st.sk.units.system === "nd" ? 10 : 1e7, "0 = none; e.g. a chip or a resistor")}`}
       ${fluidish ? (() => { const por = f.assigned >= 0 && st.sk.regions[f.assigned] ? st.sk.regions[f.assigned].porous : null; return `<h3>Porous zone (Darcy–Forchheimer)</h3><label class="switch">Packed bed, foam, filter or fin array as a porous medium<input type="checkbox" id="apo" ${por ? "checked" : ""}></label>${por ? `<div class="row">${inpU("aK", "Permeability K", por.K, "area")}${inpU("aC", "Forchheimer C_F", por.CF || 0, "ratio", "≈ 0.55 for packed beds")}</div><div class="sub">Momentum sink −(μ/K)u − (C_F ρ/√K)|u|u.</div>` : ""}`; })() : ""}
+      ${isChem() ? FS.ChemUI.areaHtml(chemCtx(), fi, f) : ""}
       ${isMag() && m.kind !== "void" ? (() => { const mg = (f.assigned >= 0 && st.sk.regions[f.assigned] && st.sk.regions[f.assigned].mag) || { role: FS.magProps(m).type === "magnet" ? "magnet" : "none" }, mp = FS.magProps(m);
         return `<h3>Magnetic role</h3>${chipRow("mrole", [["none", mp.type === "steel" ? "Iron (nonlinear B–H)" : "Passive (μr = " + (mp.mur || 1) + ")"], ["magnet", "Permanent magnet"], ["coil", "Coil side"]], mg.role || "none")}
         ${mg.role === "magnet" ? `<div class="sub">Remanence B<sub>r</sub> ${mp.type === "magnet" ? mp.Br + " T, μ<sub>r</sub> " + mp.mur : "1.2 T (choose an NdFeB or ferrite material for exact values)"}.</div>${chipRow("mdir", [["radial", "Radial"], ["angle", "Along an angle"]], mg.dir || "radial")}${chipRow("msgn", [["1", mg.dir === "angle" ? "Along" : "North out"], ["-1", mg.dir === "angle" ? "Reversed" : "North in"]], String(mg.sign || 1))}${mg.dir === "angle" ? `<div class="row">${inpU("mang", "Magnetisation angle", mg.angle || 0, "angle")}</div>` : ""}` : ""}
         ${mg.role === "coil" ? `<div class="sub">Current density J = N i / area (${fU(Math.abs(f.area), "area")}).</div>${chipRow("mph", [["A", "Phase A"], ["B", "Phase B"], ["C", "Phase C"]], mg.phase || "A")}${chipRow("msgn", [["1", "Out of the screen (+)"], ["-1", "Into the screen (−)"]], String(mg.sign || 1))}<div class="row">${inp("mturns", "Turns in this coil side", mg.turns || st.sk.physics.mag.turns || 20)}</div>` : ""}`; })() : ""}
       <div class="btnrow"><button class="btn" id="bVoid">Make empty (cut out)</button><button class="btn" id="bCustom">Edit properties</button></div>
       <div class="btnrow"><button class="btn" id="bDone">Done</button><button class="btn primary" id="bPick">Change material</button></div>`, (root) => {
+      if (isChem()) FS.ChemUI.areaBind(chemCtx(), root, fi, () => regionSheet(fi));
       const mgNow = () => Object.assign({}, (f.assigned >= 0 && st.sk.regions[f.assigned] && st.sk.regions[f.assigned].mag) || {});
       root.querySelectorAll("[data-mrole]").forEach((b) => b.onclick = () => { const r = b.dataset.mrole; setAreaMag(fi, r === "none" ? null : Object.assign(mgNow(), { role: r }, r === "coil" ? { phase: mgNow().phase || "A", sign: mgNow().sign || 1, turns: mgNow().turns || st.sk.physics.mag.turns || 20 } : { dir: mgNow().dir || "radial", sign: mgNow().sign || 1 })); regionSheet(fi); });
       root.querySelectorAll("[data-mdir]").forEach((b) => b.onclick = () => { setAreaMag(fi, Object.assign(mgNow(), { dir: b.dataset.mdir })); regionSheet(fi); });
@@ -3226,6 +3265,7 @@
 
   // fluid|fluid interfaces need a decision (thin wall or open) before solving
   function unsetInterfaces() {
+    if (isChem()) return [];                // chemistry: lines between fluid areas are open (species cross them)
     let R; try { R = FS.regions(st.sk); } catch (e) { return []; }
     const ids = new Set(); for (const p of R.pieces) if (p.role === "ff" && !p.iface) ids.add(p.e.id);
     return st.sk.entities.filter((e) => ids.has(e.id));
@@ -3375,6 +3415,25 @@
   }
   /* Fully define: how many degrees of freedom are left, and fix everything in place if wanted */
   // examples open fully dimensioned (driving dimensions measured from the geometry, so nothing moves)
+  /* Chemistry Lab: the opening screen's button. The same guided steps as every simulation, with chemistry menus */
+  function chemStartSheet() {
+    const L = FS.CHEMISTRY || [];
+    openSheet(`<h2>Chemistry Lab</h2>
+      <div class="sub">Species diffuse and react in 2D: ∂C/∂t = ∇·(D∇C) + R(C, T). Real diffusion coefficients (CRC Handbook, Massman) and rate constants (Pinsent, Eigen, JPL) with their sources. Work through the steps at the top as for any simulation:</div>
+      <ol class="sub" style="margin:6px 0 4px 18px;padding:0">
+        <li><b>Sketch</b> the vessel, channel or slice of air (or start from an example).</li>
+        <li><b>Setup</b>: tap an area for its liquid or gas and its starting concentrations or a source; tap an edge for a fixed concentration, a flux or mass transfer (edges are walls otherwise).</li>
+        <li><b>Mesh</b>, then <b>Solve → Physics</b>: species, reactions (from the library or typed, checked for balance), temperature, run time and time step, units (M, mM, mol/m³, ppm).</li>
+        <li><b>Results</b>: concentration and pH maps, probe, line and edge plots, amounts against time, the mass balance, CSV, and a live brush to add chemicals.</li></ol>
+      <h3>Start from</h3><div class="list">${L.map((x, i) => `<button data-chx="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
+      <div class="btnrow"><button class="btn" id="bLater">Close</button></div>`, (root) => {
+      root.querySelectorAll("[data-chx]").forEach((b) => b.onclick = () => openChemExample(+b.dataset.chx));
+      root.querySelector("#bLater").onclick = closeSheet;
+    });
+  }
+  function openChemExample(i) {
+    const X = FS.CHEMISTRY[i]; if (!X) return; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 7000);
+  }
   function exDims(sk) { try { FS.autoDimension(sk.sk || sk); } catch (e) { /* the example still opens */ } return sk; }
   function fullyDefineSheet() {
     const r = FS.solveRelations(st.sk), used = new Set((st.sk.rel || []).flatMap((q) => FS.relationEntities(q)));
@@ -3450,6 +3509,7 @@
       ${window.__fun ? '<button class="btn block funbtn" id="bFun">⌂ Home: Play Mode, Learning, Teachers</button>' : ""}
       <h3>Examples</h3><div class="list">${FS.EXAMPLES.map((x, i) => `<button data-ex="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
       ${FS.MOTORS ? `<h3>Electric motors (magnetic)</h3><div class="list">${FS.MOTORS.map((x, i) => `<button data-mot="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
+      ${FS.CHEMISTRY ? `<h3>Chemistry (reaction–diffusion)</h3><div class="list">${FS.CHEMISTRY.map((x, i) => `<button data-chx="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.STRUCTURAL ? `<h3>Structural (stress)</h3><div class="list">${FS.STRUCTURAL.map((x, i) => `<button data-st="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.SUPERSONIC && FS.COMP_READY ? Array.from(new Set(FS.SUPERSONIC.map((x) => x.cat))).map((cat) => `<h3>Supersonic: ${cat}</h3><div class="list">${FS.SUPERSONIC.map((x, i) => x.cat === cat ? `<button data-ss="${i}">${x.name}<span class="meta">open</span></button>` : "").join("")}</div>`).join("") : ""}
       ${FS.MECHANISMS ? `<h3>Engineering mechanisms</h3><div class="list">${FS.MECHANISMS.map((x, i) => `<button data-mech="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
@@ -3460,6 +3520,7 @@
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
       <p class="sub"><b>Open-source notice.</b> Includes Delaunator (github.com/mapbox/delaunator), which bundles robust-predicates (Unlicense).<br><br>ISC License<br><br>Copyright (c) 2026, Mapbox<br><br>Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.<br><br>THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>`, (root) => {
       root.querySelectorAll("[data-mot]").forEach((b) => b.onclick = () => { const X = FS.MOTORS[+b.dataset.mot]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
+      root.querySelectorAll("[data-chx]").forEach((b) => b.onclick = () => openChemExample(+b.dataset.chx));
       root.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { const X = FS.STRUCTURAL[+b.dataset.st]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ss]").forEach((b) => b.onclick = () => { const X = FS.SUPERSONIC[+b.dataset.ss]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
@@ -3511,7 +3572,9 @@
       <li><b>Sketch</b>: pick Line, Rectangle, Circle or an arc tool and tap. Press and drag to aim with the magnifier; points snap to corners, mid/centre points and the grid. Lines chain: tap the first point (or <i>Close shape</i>) to close. <b>Type XY</b> enters exact points: x, y · polar r, θ · length & angle · Δx, Δy · between two points. Red rings mark open ends.</li>
       <li><b>Setup</b>: every closed area is detected automatically and filled with a material (outer areas air, enclosed areas aluminium). Tap inside an area to pick its material from the library (solids, liquids, gases) or make it empty (a hole). Tap an edge for its flow BC (wall, moving wall, inlet, outlet, slip) and heat BC (insulated, temperature, flux, convection). A line across an area splits it into two areas.</li>
       <li><b>Solve</b>: set gravity, reference temperature and mesh size in <i>Physics</i>; refine the mesh in <i>Refine</i>; then tap <i>Solve</i>. Solids conduct heat, fluids flow (conjugate heat transfer).</li>
-      <li><b>Results</b>: switch fields, toggle streamlines, tap to probe values. <i>Probe XY</i> interpolates at typed coordinates; <i>Line</i> plots a field along A→B with its flow rate. <i>Summary</i> shows forces, heat flows and conservation checks.</li></ol>
+      <li><b>Results</b>: switch fields, toggle streamlines, tap to probe values. <i>Probe XY</i> interpolates at typed coordinates; <i>Line</i> plots a field along A→B with its flow rate. <i>Summary</i> shows forces, heat flows and conservation checks.</li>
+      <li><b>Chemistry Lab</b> (opening screen, or Physics → Analysis → Chemistry): species diffuse and react in liquids and gases. Add species and reactions (library or typed, checked for balance) in Physics; tap an area for starting concentrations, an edge for a fixed value or a flux. Results: concentration and pH maps, amounts vs time, mass balance, CSV and a live brush.</li>
+      <li><b>Graphs</b>: tap any graph (or focus it and press Enter) to set its title, axis titles, and each axis's min, max and step. Empty boxes are Auto and follow the data; <i>All Auto</i> resets. A live graph keeps the limits you set while it updates.</li></ol>
       <p>Two fingers: pan &amp; zoom. ↶ undoes, ↷ redoes. ☰ has examples and saved sketches. With a keyboard and mouse, press <b>?</b> for all shortcuts.</p>
       <p><b>Start here:</b> the vented electronics enclosure is loaded — tap the green <b>Solve ▶</b> button (steady state, then a 1 h warm-up), then explore the Results tab and <b>T vs time</b>.</p>
       <div class="legend"><span><i class="swatch" style="background:#1a2330"></i>wall</span><span><i class="swatch" style="background:#2e7d32"></i>moving</span><span><i class="swatch" style="background:#1565c0"></i>inlet</span><span><i class="swatch" style="background:#c62828"></i>outlet</span><span><i class="swatch" style="background:#7b1fa2"></i>slip</span><span><i class="swatch" style="background:#ff7043;height:8px"></i>T fixed</span><span><i class="swatch" style="background:#fbc02d;height:8px"></i>flux</span><span><i class="swatch" style="background:#26c6da;height:8px"></i>convection</span></div>
@@ -3535,7 +3598,12 @@
   }
   const zoomBy = (k) => { V.s *= k; render(); };
   const panBy = (dx, dy) => { V.cx += dx * V.W / V.s; V.cy += dy * V.H / V.s; render(); };
-  const FIELDS_ORDER = ["speed", "u", "v", "p", "vort", "diss", "T", "nut"];
+  /* the result fields of a solver, as the Results toolbar lists them: [name, label] (the [ and ] keys cycle these) */
+  function resultFields(s) {
+    if (s && s.chemical) return s.fieldList().map(([f, lab, q]) => [f, lab.replace(/^\[|\]$/g, ""), f === "pH" ? "pH" : f.startsWith("r:") ? "rate" : "conc."]);
+    const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["diss", "Φ"], ["T", "T"]].concat(s && s.sa ? [["nut", "ν<sub>t</sub>"]] : []);
+    return FL.filter(([f]) => !(s && !s.compressible && !s.structural && !s.magnetic && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))));
+  }
   document.addEventListener("keydown", (ev) => {
     const t = ev.target, typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
     const k = ev.key, sheetOpen = !$("sheet").classList.contains("hidden"), busyOn = !$("busy").classList.contains("hidden");
@@ -3598,7 +3666,7 @@
       if (kl === "p") { run("phys"); return; }
     } else if (st.tab === "results" && st.solver) {
       if (k === "[" || k === "]") {
-        const s = st.solver, avail = FIELDS_ORDER.filter((f) => !((f === "T" && !s.heat) || (f !== "T" && !s.flow)));
+        const s = st.solver, avail = resultFields(s).map((f) => f[0]); if (!avail.length) return;
         const i = (avail.indexOf(st.field) + (k === "]" ? 1 : avail.length - 1)) % avail.length; run("field:" + avail[i]); return;
       }
       const map = { w: "arrows", d: "display", i: "photo", x: "probexy", n: "lineprobe", u: "summary" };
@@ -3617,14 +3685,8 @@
   function drawResiduals() {
     const s = current, H = s && s.liveHist; if (!H || H.length < 2) return;
     const c = $("busyRes"); c.classList.remove("hidden");
-    const dpr = window.devicePixelRatio || 1, W = c.clientWidth || 320, Hh = c.clientHeight || 90; c.width = W * dpr; c.height = Hh * dpr;
-    const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, Hh);
-    const v = H.slice(-240).map((r) => Math.log10(Math.max(r, 1e-300))), lo = Math.min(...v), hi = Math.max(...v), span = Math.max(hi - lo, 1);
-    g.strokeStyle = "rgba(120,130,140,.35)"; g.lineWidth = 1; g.font = "10px system-ui"; g.fillStyle = "#6b7785";
-    for (let d = Math.ceil(lo); d <= Math.floor(hi); d += Math.max(1, Math.round(span / 4))) { const y = 6 + (hi - d) / span * (Hh - 18); g.beginPath(); g.moveTo(30, y); g.lineTo(W - 4, y); g.stroke(); g.fillText("1e" + d, 2, y + 3); }
-    g.strokeStyle = "#1e88e5"; g.lineWidth = 1.6; g.beginPath();
-    v.forEach((r, i) => { const x = 30 + i / Math.max(v.length - 1, 1) * (W - 36), y = 6 + (hi - r) / span * (Hh - 18); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke();
-    g.fillStyle = "#6b7785"; g.fillText("residual |R| per Newton iteration", 32, Hh - 3);
+    const n0 = Math.max(0, H.length - 240), pts = H.slice(n0).map((r, i) => [n0 + i + 1, Math.log10(Math.max(r, 1e-300))]);
+    chart(c, [{ pts, col: "#1e88e5", width: 1.6 }], { key: "residuals", xl: "Newton iteration", yl: "log₁₀ |R|" });
   }
   // ---------------------------------------------------------- solve progress, time left, background solving
   const fmtEta = (s) => s == null ? "estimating time left…" : s < 60 ? `about ${Math.max(1, Math.round(s))} s left` :
@@ -4156,29 +4218,32 @@
     await sleep(30);
     try {
       const magn = isMag(), comp = !!(st.sk.physics.comp && st.sk.physics.comp.on) && !isStruct() && !magn, strc = isStruct() && !magn;
-      const s = magn ? new FS.MagSolver(st.mesh, st.sk, blog) : strc ? new FS.StructSolver(st.mesh, st.sk, blog) : comp ? new FS.CompSolver(st.mesh, st.sk, blog) : new FS.Solver(st.mesh, st.sk, blog);
+      const chm = isChem();
+      const s = chm ? new FS.ChemSolver(st.mesh, st.sk, blog) : magn ? new FS.MagSolver(st.mesh, st.sk, blog) : strc ? new FS.StructSolver(st.mesh, st.sk, blog) : comp ? new FS.CompSolver(st.mesh, st.sk, blog) : new FS.Solver(st.mesh, st.sk, blog);
       current = s;
-      blog(magn ? "Magnetostatics (motor)" : strc ? "Structural analysis (linear elastic)" : comp ? `${s.nc} gas cells (compressible ${s.mu0 ? "Navier–Stokes" : "Euler"}${s.axi ? ", axisymmetric" : ""})` : `${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
+      blog(chm ? "Chemistry: reaction–diffusion" : magn ? "Magnetostatics (motor)" : strc ? "Structural analysis (linear elastic)" : comp ? `${s.nc} gas cells (compressible ${s.mu0 ? "Navier–Stokes" : "Euler"}${s.axi ? ", axisymmetric" : ""})` : `${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
       if (s.ndof > 60000) blog("Large problem — this may take a while on a phone.");
       const trn = st.sk.physics.transient;
       $("btnPause").classList.remove("hidden"); $("btnPause").textContent = "Pause";
-      $("btnStopKeep").classList.toggle("hidden", !(trn && trn.on && s.transient));
+      $("btnStopKeep").classList.toggle("hidden", !(chm || (trn && trn.on && s.transient)));
       s.onProgress = onSolveProgress; await solveStarted();
       if (st.sk.airfoil && !comp && !strc && !magn) { const hist = s.afHist = []; s.onIter = (U) => { const L = FS.airfoilLoads(s, U); hist.push([L.Cl, L.Cd]); }; }   // lift and drag at every iteration
-      if (trn && trn.on && s.transient && !strc && !magn) await s.transient(); else if (FS.airfoilTurb(st.sk) && s.flow && !comp && !strc && !magn) await FS.airfoilRANS(s); else await s.solve();
+      if (chm) await s.solve(); else if (trn && trn.on && s.transient && !strc && !magn) await s.transient(); else if (FS.airfoilTurb(st.sk) && s.flow && !comp && !strc && !magn) await FS.airfoilRANS(s); else await s.solve();
       solveEnded(true, `Finished in ${fU(s.info.time, "cputime", 3)}`);
       st.solver = s; st.raster = null; st.rasterFull = null; st.iso = null; st.lines = null; st.diag = s.diagnostics();
       busy(false);
       const sf = st.sk.physics.showField;
       if (st.sk.physics.display && st.sk.physics.display.overlay && !st.sk._displayApplied) { st.disp.overlay = st.sk.physics.display.overlay; st.sk._displayApplied = true; saveDisp(); }   // an example's recommended overlay, once
-      st.field = s.magnetic ? (["bmag", "bx", "by", "az", "jz"].includes(sf) ? sf : "bmag") : s.structural ? (["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(sf) ? sf : "vm") : s.compressible ? (["mach", "p", "rho", "T", "schlieren", "speed", "vort", "pt"].includes(sf) ? sf : "mach") : !s.flow ? "T" : sf === "T" && s.heat ? "T" : ["speed", "p", "vort", "diss", "u", "v"].includes(sf) ? sf : "speed";
+      if (s.chemical) { for (const [f, , q] of s.fieldList()) FIELD_Q[f] = q; if (st.chemBrush) st.chemBrush.on = false; }
+      st.field = s.chemical ? (s.fieldList().some((f) => f[0] === sf) ? sf : "c:" + Math.max(0, s.sp.length - 1)) : s.magnetic ? (["bmag", "bx", "by", "az", "jz"].includes(sf) ? sf : "bmag") : s.structural ? (["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(sf) ? sf : "vm") : s.compressible ? (["mach", "p", "rho", "T", "schlieren", "speed", "vort", "pt"].includes(sf) ? sf : "mach") : !s.flow ? "T" : sf === "T" && s.heat ? "T" : ["speed", "p", "vort", "diss", "u", "v"].includes(sf) ? sf : "speed";
       setTab("results"); fit();
       const d = st.diag;
       let msg = (s.info.stoppedAt != null ? `Stopped at t = ${fU(s.t, "time")}: ${s.info.stoppedAt} steps kept` : `Solved in ${fU(s.info.time, "cputime", 3)}`) + (s.history && s.info.stoppedAt == null ? ` · ${s.info.steps} time steps` : "");
-      if (s.magnetic) msg = `Solved in ${fU(s.info.time, "cputime", 3)}${d.torque != null ? ` · torque ${fmtN(d.torque)} N·m` : ""} · magnet flux ${fmtN(s.psiPM * 1e3)} mWb · peak |B| ${fmtN(d.Bmax)} T`;
+      if (s.chemical) msg = FS.ChemUI.solvedMessage(chemCtx(), s);
+      else if (s.magnetic) msg = `Solved in ${fU(s.info.time, "cputime", 3)}${d.torque != null ? ` · torque ${fmtN(d.torque)} N·m` : ""} · magnet flux ${fmtN(s.psiPM * 1e3)} mWb · peak |B| ${fmtN(d.Bmax)} T`;
       else if (s.structural) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · peak von Mises ${fU(d.vmMax, "stress", 3)} · max displacement ${fU(d.dispMax, "length", 3)} · safety factor ${fmtN(d.sfMin)}`;
       else if (s.compressible) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · ${s.info.steps ? s.info.steps + " time steps" : s.info.iterations + " iterations" + (s.info.converged ? " ✓" : " (not fully converged)")} · peak Mach ${d.Mmax.toFixed(2)} · mass ${Math.abs(d.massRel) < 5e-3 ? "✓" : "⚠"}`;
-      else if (s.heat) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
+      else if (s.heat && !s.chemical) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
       if (st.sk.airfoil && s.flow && !s.compressible) { try { const L = FS.airfoilLoads(s); msg += ` · Cl ${L.Cl.toFixed(3)} · Cd ${L.Cd.toFixed(4)}`; } catch (e) { /* no loads */ } }
       if (s.flow && !s.compressible && !s.structural && !s.magnetic) msg += ` · mass ${Math.abs(d.netOutflow) <= 1e-8 * Math.max(1e-12, d.inflow) + 1e-14 ? "✓" : "⚠"}`;
       toast(msg, false, 3500);
@@ -4275,6 +4340,7 @@
   let helpDue = firstRun;
   const FUN = FS.FunMode ? FS.FunMode({ LS, toast, vibrant: (sk, S, cb) => vibEnter(sk, S, cb),
     engineering: () => { render(); if (helpDue) { helpDue = false; LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); } },
+    chemistry: () => { render(); chemStartSheet(); },
     toSim: (cb, skj) => teachBridge(cb, skj) }) : null;
   if (FUN) FUN.boot(); else if (firstRun) { LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); }
   window.__fun = FUN;
@@ -4314,6 +4380,6 @@
     if (capApp) capApp.exitApp();
   }
   if (capApp) capApp.addListener("backButton", onBack);
-  window.__app = { teachBridge, airfoilSheet, dimEditSheet, varsSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
+  window.__app = { chemStartSheet, openChemExample, regionSheet, bcSheet, teachBridge, airfoilSheet, dimEditSheet, varsSheet, legalSheet, chart, drawEffMap, changed, saveDoc, saveSheet, timeSheet, onBack, vibEnter, vibExit, fun: () => window.__fun, vibrantSheet, VIB, runChecks, sweepSheet, settingsSheet, customMatSheet, closeSheet, selectionSheet, labelsSheet, renderPicture, plotLabelItems, onSolveProgress, backgroundSheet,  st, V, setTab, doSolve, doMesh, render, fit, loadSketch, addPoint, setMode, applyTheme, edgePlotSheet };
 })();
 
