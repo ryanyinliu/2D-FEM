@@ -54,28 +54,35 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <td><button class="btn small" data-rxed="${k}">Edit</button> <button class="btn small" data-rxdel="${k}" aria-label="Remove reaction ${k + 1}">✕</button></td></tr>`; }).join("");
     const Dmax = Math.max(1e-30, ...c.species.map((s) => D25(s, solv) || 0)), hh = +sk.physics.h || sk.scale() / 30, L = sk.scale();
     const dtExp = hh * hh / 4 / 4 / Dmax, tDiff = L * L / Math.max(Dmax, 1e-30) / 4;
-    const ready = [["Fluid area (liquid or gas)", fl.length > 0], ["At least one species", c.species.length > 0], ["Reactions balanced", c.reactions.every((r) => { const q = UI.checkReaction(sk, r.eq); return q.ok && q.balanced && !q.missing.length; })]];
+    const rxOk = c.reactions.every((r) => { const q = UI.checkReaction(sk, r.eq); return q.ok && q.balanced && !q.missing.length; });
+    const ready = [["Fluid area (liquid or gas)", fl.length > 0, "Sketch a closed shape and set it to a liquid or gas in Setup", null],
+      ["Species", c.species.length > 0, "Add at least one", "chS"], ["Reactions balanced", rxOk, "Fix the reaction marked ⚠", "chR"],
+      ["Run time and time step", +c.tEnd > 0 && +c.dt > 0 && +c.dt <= +c.tEnd, "Set both, time step shorter than the run", "chT"]];
+    const allReady = ready.every((r) => r[1]);
     openSheet(`<h2>Physics: Chemistry</h2>
       <h3>Analysis</h3>${chipRow("anl", ctx.ANALYSIS, "chem")}
-      <div class="sub">Reaction–diffusion: ∂C<sub>i</sub>/∂t = ∇·(D<sub>i</sub>∇C<sub>i</sub>) + R<sub>i</sub>(C, T) + S<sub>i</sub> in the liquid and gas areas (solids and empty areas are walls). Mass-action rates with Arrhenius k(T) = k<sub>ref</sub>·exp(−E<sub>a</sub>/R·(1/T − 1/T<sub>ref</sub>)). Diffusion coefficients follow the area's solvent (water-like liquids or air-like gases) and its temperature.</div>
-      <div class="chk-list">${ready.map(([t, okk]) => `<div class="sub" style="margin:2px 0">${okk ? "✅" : "⬜"} ${t}</div>`).join("")}</div>
-      <h3>Units</h3>${chipRow("cu", [["M", "M (mol/L)"], ["mM", "mM"], ["mol/m³", "mol/m³ (SI)"], ["ppm", "ppm (gas, 25 °C)"]], cu)}
-      <div class="sub">How concentrations are shown and typed. Everything is computed in SI (mol/m³ = mM). ppm is a mole fraction in air at 1 atm, 25 °C (1 ppm = 40.9 µmol/m³).</div>
-      <h3>Species (${c.species.length})</h3>
+      <div class="chready ${allReady ? "ok" : ""}" role="status"><b>${allReady ? "✓ Ready to solve" : "Before you solve"}</b>
+        ${ready.map(([t, okk, fix, sec]) => `<button class="chri${okk ? " ok" : ""}" ${sec ? `data-go="${sec}"` : "disabled"}><span aria-hidden="true">${okk ? "✓" : "○"}</span>${t}${okk ? "" : `<small>${fix}</small>`}</button>`).join("")}</div>
+      <h3 id="chS">1 · Species (${c.species.length})</h3>
       ${c.species.length ? `<table class="kv chemt"><tr><th>Species</th><th>D at ${fU(+c.T || 298.15, "temperature", 4)}</th><th>Start ${esc(U.label("conc"))}</th><th></th></tr>${spRows}</table><div class="sub">The starting value applies to every area; tap an area in Setup to give it its own value or a source.</div>` : '<p class="sub"><b>No species yet.</b> Add them from the library (real diffusion coefficients with sources) or define your own.</p>'}
       <div class="btnrow"><button class="btn" id="bSpLib">+ Species from library</button><button class="btn" id="bSpOwn">+ Own species</button></div>
-      <h3>Reactions (${c.reactions.length})</h3>
+      <h3 id="chR">2 · Reactions (${c.reactions.length})</h3>
       ${c.reactions.length ? `<table class="kv chemt">${rxRows}</table>` : '<p class="sub">No reactions: pure diffusion. Add one from the library or type your own, e.g. <code>CO2 + OH- -> HCO3-</code> (use <code>&lt;=&gt;</code> for a reversible one).</p>'}
       <div class="btnrow"><button class="btn" id="bRxLib">+ Reaction from library</button><button class="btn" id="bRxOwn">+ Type a reaction</button></div>
-      <h3>Conditions</h3>
+      <h3 id="chT">3 · Temperature and time</h3>
       <div class="row">${inpU("cT", "Temperature (all areas)", c.T, "temperature")}</div>
-      <h3>Time</h3>
       <div class="row">${inpU("ctE", "Run time", c.tEnd, "time")}${inpU("cdt", "Time step", c.dt, "time")}${inp("cfr", "Frames to keep", Math.max(2, Math.round((+c.tEnd || 1) / (+c.dt || 1) / Math.max(1, +c.every || 1)) + 1))}</div>
       ${chipRow("csch", [["bdf2", "Coupled BDF2 (accurate, 2nd order)"], ["be", "Coupled backward Euler (robust)"], ["split", "Split (fast; one fast reaction)"]], c.scheme === "be" || c.scheme === "split" ? c.scheme : "bdf2")}
-      <div class="sub">Implicit diffusion and implicit reactions (Strang splitting, adaptive reaction sub-steps): stable at any time step. For reference, an explicit scheme would need Δt ≤ ${fU(dtExp, "time", 2)} on this mesh. Diffusion across the model takes about ${fU(tDiff, "time", 2)} (L²/4D).${+c.dt > (+c.tEnd || 1) / 5 ? " <b>Few steps: shorten the time step for an accurate history.</b>" : ""}</div>
-      <h3>Mesh</h3>${ctx.sliderU("h", "Element size h", sk.physics.h, "length", sk.scale() / 2000, sk.scale() / 5, "smaller = finer & slower; reacting fronts need several elements across", true)}${ctx.devSection(true)}
-      <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSolve">Solve ▶</button></div>`, (root) => {
+      <div class="sub">Implicit diffusion and implicit reactions (Strang splitting, adaptive reaction sub-steps): stable at any time step. For reference, an explicit scheme would need Δt ≤ ${fU(dtExp, "time", 2)} on this mesh. Diffusion across the model takes about <b>${fU(tDiff, "time", 2)}</b> (L²/4D).${+c.dt > (+c.tEnd || 1) / 5 ? " <b>Few steps: shorten the time step for an accurate history.</b>" : ""}</div>
+      <div class="btnrow"><button class="btn small" id="bTd">Run that long (${fU(tDiff, "time", 2)}, 50 steps)</button></div>
+      <h3>4 · Units</h3>${chipRow("cu", [["M", "M (mol/L)"], ["mM", "mM"], ["mol/m³", "mol/m³ (SI)"], ["ppm", "ppm (gas, 25 °C)"]], cu)}
+      <div class="sub">How concentrations are shown and typed. Everything is computed in SI (mol/m³ = mM). ppm is a mole fraction in air at 1 atm, 25 °C (1 ppm = 40.9 µmol/m³).</div>
+      <h3>5 · Mesh</h3>${ctx.sliderU("h", "Element size h", sk.physics.h, "length", sk.scale() / 2000, sk.scale() / 5, "smaller = finer & slower; reacting fronts need several elements across", true)}${ctx.devSection(true)}
+      <details class="chhow"><summary>The equations</summary><div class="sub">Reaction–diffusion: ∂C<sub>i</sub>/∂t = ∇·(D<sub>i</sub>∇C<sub>i</sub>) + R<sub>i</sub>(C, T) + S<sub>i</sub> in the liquid and gas areas (solids and empty areas are walls). Mass-action rates with Arrhenius k(T) = k<sub>ref</sub>·exp(−E<sub>a</sub>/R·(1/T − 1/T<sub>ref</sub>)). Diffusion coefficients follow the area's solvent (water-like liquids or air-like gases) and its temperature.</div></details>
+      <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bSolve" ${allReady ? "" : 'title="Not ready yet: see the list at the top"'}>Solve ▶</button></div>`, (root) => {
       const re = () => UI.physicsSheet(ctx);
+      root.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => { const t = root.querySelector("#" + b.dataset.go); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); });
+      const td = root.querySelector("#bTd"); if (td) td.onclick = () => { if (!(tDiff > 0 && isFinite(tDiff))) return; snapshot(); const r2 = (v) => +v.toPrecision(2); c.tEnd = r2(tDiff); c.dt = r2(tDiff / 50); c.every = 1; changed(false); re(); };
       root.querySelectorAll("[data-anl]").forEach((b) => b.onclick = () => ctx.setAnalysis(b.dataset.anl));
       root.querySelectorAll("[data-cu]").forEach((b) => b.onclick = () => { const u = b.dataset.cu, rate = { M: "M/s", mM: "mM/s", "mol/m³": "mol/(m³·s)", ppm: "mol/(m³·s)" }[u];
         sk.units.over = Object.assign({}, sk.units.over, { conc: u, molrate: rate }); ctx.applyUnits(); changed(false); re(); });
@@ -269,12 +276,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   // where every mole came from: start, edges, reactions, sources, injections, clipping; the error that is left
   UI.balanceSheet = function (ctx) {
     const { st, openSheet, closeSheet, fU, U } = ctx, s = st.solver; if (!s) return;
-    const B = s.balance(), f = (v) => fU(v, "molline", 4);
+    const B = s.balance(), f = (v) => { const d = U.toDisp(v, "molline"); return Math.abs(d) < 1e-14 ? "0" : String(+(+d).toPrecision(4)); };
+    const good = B.every((b) => Math.abs(b.rel) < 1e-6);
     const rx = s.rx.length ? s.rx.map((r, k) => { let net = 0; return `<li>${prettyEq(r.eq || st.sk.physics.chem.reactions[k].eq)}</li>`; }).join("") : "";
-    openSheet(`<h2>Mass balance</h2><div class="sub">For each species over the whole run (per metre of depth): what is there now must equal what was there at the start plus what came in through the edges, what the reactions made (negative = used up), what the area sources and your brush added. The difference is the numerical error. Reactions conserve every element and the charge exactly (each node is solved in its reaction extents), and zero-flux walls let nothing through.</div>
-      <div style="overflow-x:auto"><table class="kv chemt"><tr><th>Species</th><th>Start</th><th>Edges in</th><th>Reactions</th><th>Sources + brush</th><th>Now</th><th>Error</th></tr>
+    openSheet(`<h2>Mass balance</h2>
+      <div class="chverdict ${good ? "ok" : "bad"}">${good ? "✓ Every species balances: nothing is lost or created by the numerics (error below 10⁻⁶)." : "⚠ Some species do not balance to 10⁻⁶: try a smaller time step or a finer mesh."}</div>
+      <div class="sub"><b>Now = Start + Edges in + Reactions + Sources.</b> Reactions are negative where a species is used up. Error is what is left over, relative to the largest amount.</div>
+      <div class="chtwrap"><table class="kv chemt"><caption>Amounts per metre of depth, in ${esc(U.label("molline"))}</caption><tr><th>Species</th><th>Start</th><th>Edges in</th><th>Reactions</th><th>Sources + brush</th><th>Now</th><th>Error</th></tr>
       ${B.map((b) => `<tr><td><b>${pretty(b.name)}</b></td><td>${f(b.start)}</td><td>${f(b.edges)}</td><td>${f(b.react)}</td><td>${f(b.src + b.inj)}</td><td>${f(b.now)}</td><td style="color:${Math.abs(b.rel) < 1e-6 ? "#2e7d32" : "#c62828"}">${b.rel.toExponential(1)}${b.clip ? `<br><small>clipped ${f(b.clip)}</small>` : ""}</td></tr>`).join("")}</table></div>
       ${rx ? `<h3>Reactions</h3><ol class="sub">${rx}</ol>` : ""}
+      <details class="chhow"><summary>Why it balances</summary><div class="sub">Reactions conserve every element and the charge exactly (each node is solved in its reaction extents), and zero-flux walls let nothing through. So only the edges, the area sources and the brush change the total; the error column measures the time stepping and the linear solver.</div></details>
       ${s.warnings.length ? `<h3>Warnings</h3><ul class="sub">${s.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : '<div class="sub">No warnings: no negative concentrations were removed, every reaction step converged.</div>'}
       <div class="sub">Units: ${esc(U.label("molline"))}. Time steps ${s.info.steps}, Δt ${fU(s.info.dt, "time", 3)}; ${s.nn} nodes × ${s.sp.length} species.</div>
       <div class="btnrow"><button class="btn primary" id="bOk">Close</button></div>`, (root) => { root.querySelector("#bOk").onclick = closeSheet; });

@@ -655,3 +655,62 @@ body.hl-on #scrim { background: transparent; }
   #mol .msheet { align-items: center; } #mol .mcard { border-radius: 18px; }
 }
 #mol .mtip { top: calc(58px + env(safe-area-inset-top, 0px)); bottom: auto; }
+/* molecular lab: setup tabs, molecule picker, hints */
+#mol .mtop #mHelp { margin-left: auto; width: 44px; justify-content: center; padding: 0; font-size: 17px; }
+#mol .mhint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(16,24,36,.9); border: 1px solid #2c3a48; border-radius: 14px; padding: 10px 14px; font-size: 14px; text-align: center; pointer-events: none; max-width: 86%; }
+#mol .mhint.hidden { display: none; }
+#mol .mticks { position: relative; height: 16px; margin: -4px 9px 2px; font-size: 11px; color: #7f93a6; }
+#mol .mticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; } #mol .mticks span:last-child { transform: translateX(-100%); }
+#mol .mtabs { display: flex; gap: 4px; background: #17212b; border-radius: 22px; padding: 4px; margin: 10px 0 12px; }
+#mol .mtabs button { flex: 1; min-height: 40px; border: 0; border-radius: 18px; background: transparent; color: #cfe0ef; font: 600 14px system-ui; cursor: pointer; }
+#mol .mtabs button.on { background: #1e88e5; color: #fff; }
+#mol .mlabel { font-size: 12.5px; color: #9fb0c0; min-width: 84px; }
+#mol .mf.sm { flex: 0 0 auto; flex-direction: row; align-items: center; } #mol .mf.sm input { width: 76px; }
+#mol .mstep .mx2 { width: 34px; height: 34px; font-size: 13px; color: #9fb0c0; }
+#mol .msearch { width: 100%; height: 44px; border-radius: 22px; border: 1px solid #3a4a5a; background: #17212b; color: #e6edf3; padding: 0 16px; font: 15px system-ui; box-sizing: border-box; }
+#mol .mpick { grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
+#mol .mprow { display: grid; grid-template-columns: 1fr 48px; gap: 6px; background: #17212b; border: 1px solid #2c3a48; border-radius: 12px; padding: 2px; }
+#mol .mprow.off { opacity: .55; }
+#mol .mprow .mpm { border: 0; background: transparent; padding: 8px 10px; }
+#mol .mprow .mform { color: #e6edf3; font-size: 13.5px; }
+#mol .mprow .mpadd { width: 44px; height: 44px; align-self: center; border-radius: 22px; border: 1px solid #1e88e5; background: #1e88e5; color: #fff; font: 700 22px system-ui; justify-content: center; align-items: center; padding: 0; }
+#mol .mprow .mpadd:disabled { background: transparent; border-color: #3a4a5a; color: #5d6b7a; }
+#mol .mpinfo { grid-column: 1 / -1; padding: 0 10px 10px; font-size: 12.5px; color: #b8c7d6; line-height: 1.5; display: grid; gap: 2px; }
+#mol .mpinfo a { color: #64b5f6; } #mol .mono { font-family: ui-monospace, monospace; font-size: 11.5px; color: #8fa4b8; word-break: break-all; }
+#mol .mhelp { padding-left: 20px; } #mol .mhelp li { margin: 4px 0; }
+#mol button:disabled { opacity: .5; cursor: default; }
+/* Chemistry Lab chooser: two labs, examples with one-line descriptions */
+.chmodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 10px 0 6px; }
+.chmode { display: grid; grid-template-columns: 40px 1fr; column-gap: 10px; row-gap: 2px; text-align: left; padding: 12px; border-radius: 14px; border: 1.5px solid var(--soft-line); background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; }
+.chmode .chi { grid-row: span 3; font-size: 28px; line-height: 40px; text-align: center; color: var(--acc); }
+.chmode b { font-size: 15.5px; } .chmode span:not(.chi) { font-size: 13px; color: var(--mut); line-height: 1.4; } .chmode small { font-size: 12px; color: var(--acc); font-weight: 600; }
+.chmode.on { border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc) inset; background: var(--acc2); }
+.list.chex button > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.list.chex small { color: var(--mut); font-size: 12.5px; line-height: 1.4; }
+.chhow { margin: 12px 0 4px; } .chhow summary { cursor: pointer; font-weight: 600; min-height: 40px; display: flex; align-items: center; }
+/* "About this example" card over the canvas */
+.exinfo { position: absolute; left: 50%; transform: translateX(-50%); top: 10px; z-index: 4; width: min(520px, calc(100% - 96px)); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.18); display: grid; grid-template-columns: 1fr 44px; }
+.exinfo.hidden { display: none; }
+.exinfo .exhead { display: flex; align-items: center; gap: 8px; min-height: 44px; border: 0; background: none; color: inherit; text-align: left; padding: 6px 4px 6px 12px; font: inherit; cursor: pointer; min-width: 0; }
+.exinfo .exi { color: var(--acc); font-size: 18px; } .exinfo .ext { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: 14px; }
+.exinfo .ext small { color: var(--mut); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.exinfo .exc { color: var(--mut); }
+.exinfo .exx { width: 44px; height: 44px; border: 0; background: none; color: var(--mut); font-size: 16px; cursor: pointer; }
+.exinfo .exbody { grid-column: 1 / -1; padding: 0 14px 12px 40px; font-size: 13.5px; line-height: 1.5; max-height: 38vh; overflow-y: auto; }
+.exinfo .exnext { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--acc2); }
+#stage.toasting .exinfo { top: 62px; }
+/* chemistry mass balance */
+.chverdict { padding: 10px 12px; border-radius: 12px; font-weight: 600; margin: 6px 0; } .chverdict.ok { background: #e8f5e9; color: #1b5e20; } .chverdict.bad { background: #fff3e0; color: #bf360c; }
+body.theme-dark .chverdict.ok { background: #1b3a24; color: #a5d6a7; } body.theme-dark .chverdict.bad { background: #3e2a16; color: #ffcc80; }
+.chtwrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.chemt caption { caption-side: top; text-align: left; font-size: 12.5px; color: var(--mut); padding: 2px 0 6px; }
+.chemt td, .chemt th { font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 14px; }
+.chemt td:first-child, .chemt th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.list.chex .meta { white-space: nowrap; }
+@media (max-width: 560px) { #mol .mlabel { flex-basis: 100%; } }
+/* chemistry physics: ready-to-solve card */
+.chready { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface2); margin: 8px 0; }
+.chready.ok { border-color: #a5d6a7; } .chready > b { font-size: 14.5px; }
+.chready .chri { display: grid; grid-template-columns: 22px 1fr; text-align: left; border: 0; background: none; color: var(--ink); font: inherit; padding: 4px 0; min-height: 32px; cursor: pointer; }
+.chready .chri span { color: var(--mut); font-weight: 700; } .chready .chri.ok span { color: var(--ok); }
+.chready .chri small { grid-column: 2; color: var(--warn); font-size: 12.5px; } .chready .chri:disabled { cursor: default; opacity: 1; }

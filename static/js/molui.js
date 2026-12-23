@@ -44,11 +44,12 @@
     if ($("mol")) return;
     const el = document.createElement("div"); el.id = "mol"; el.className = "hidden"; el.setAttribute("aria-label", "Molecular lab");
     el.innerHTML = `<div class="mview"><canvas id="molcv" aria-label="Molecules: drag to turn, pinch or scroll to zoom, tap an atom for details"></canvas>
-        <div class="mtop"><button class="mb" id="mExit" aria-label="Leave the molecular lab">✕ Exit</button><div class="mtitle" id="mTitle"></div></div>
+        <div class="mtop"><button class="mb" id="mExit" aria-label="Leave the molecular lab">✕ Exit</button><div class="mtitle" id="mTitle"></div><button class="mb" id="mHelp" aria-label="How to use the molecular lab">?</button></div>
+        <div class="mhint hidden" id="mHint" role="note"><b>Drag</b> to turn · <b>pinch</b> or scroll to zoom · <b>tap an atom</b> for details</div>
         <div class="mstat" id="mStat" aria-live="off"></div><div class="mtip hidden" id="mTip"></div></div>
       <div class="mpanel" id="mPanel"></div><div class="msheet hidden" id="mSheet" role="dialog" aria-modal="true"></div>`;
     document.body.appendChild(el);
-    $("mExit").onclick = () => UI.close();
+    $("mExit").onclick = () => UI.close(); $("mHelp").onclick = () => helpSheet();
     const cv = $("molcv");
     cv.addEventListener("pointerdown", pDown); cv.addEventListener("pointermove", pMove); cv.addEventListener("pointerup", pUp); cv.addEventListener("pointercancel", pUp);
     cv.addEventListener("wheel", (e) => { e.preventDefault(); M.zoom = Math.max(0.3, Math.min(6, M.zoom * Math.exp(-e.deltaY * 0.0015))); M.dirty = true; }, { passive: false });
@@ -62,12 +63,12 @@
     }, true);
     document.addEventListener("visibilitychange", () => { if (M.on && document.visibilityState === "hidden" && M.running) setRun(false); });
   }
-  UI.open = function (hooks, presetId) {
+  UI.open = function (hooks, presetId, tab) {
     H = hooks || H; build();
     const el = $("mol"); el.classList.remove("hidden"); M.on = true;
     try { history.pushState({ mol: 1 }, ""); M.hist0 = true; } catch (e) { M.hist0 = false; }
     resize(); panel();
-    if (presetId) startPreset(presetId); else if (!M.spec) setupSheet(); else M.dirty = true;
+    if (presetId) startPreset(presetId); else if (!M.spec || tab) setupSheet(tab); else M.dirty = true;
     cancelAnimationFrame(M.raf); M.raf = requestAnimationFrame(frameLoop);
   };
   UI.close = function (fromPop) {
@@ -83,7 +84,9 @@
   /* ------------------------------------------------------------------ running: a worker, or slices on the page */
   function startSpec(spec) {
     stopEngine();
-    M.spec = spec; M.hist = []; M.frame = null; M.frames = null; M.hi = null; M.err = null; M.t0wall = performance.now(); M.steps0 = 0; M.rate = 0;
+    M.spec = spec; M.hist = []; M.frame = null; M.frames = null; M.hi = null; M.err = null; M.sel = null; if ($("mTip")) $("mTip").classList.add("hidden");
+    if (!spec.box) { const n = spec.x.length / 3, c = [0, 1, 2].map((k) => spec.x.filter((_, i) => i % 3 === k).reduce((a, v) => a + v, 0) / n);   // isolated: frame the molecule
+      let r = 0; for (let i = 0; i < n; i++) r = Math.max(r, Math.hypot(spec.x[3 * i] - c[0], spec.x[3 * i + 1] - c[1], spec.x[3 * i + 2] - c[2])); M.ext = Math.max(6, 2 * r + 4); } else M.ext = null; M.t0wall = performance.now(); M.steps0 = 0; M.rate = 0;
     const ffe = ffGet(spec.ffKey);
     const wspec = { ffText: ffe.text, el: spec.el, x: spec.x, box: spec.box, T: spec.T, dt: spec.dt || 0.25, thermostat: spec.thermostat || "berendsen", relax: 40, seed: spec.seed || 1, every: 20 };
     let w = null;
@@ -97,7 +100,7 @@
       try { M.local = new FS.ReaxRunner(Object.assign({ ffObj: ffe.ff }, wspec)); localFrame(); } catch (e) { M.err = e.message; toast("Cannot start: " + e.message, true); }
     }
     M.R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; rotate(0.5, -0.35); M.zoom = 1; M.pan = [0, 0];
-    $("mTitle").textContent = spec.name; panel(); setRun(true);
+    $("mTitle").textContent = spec.name; panel(); setRun(true); showHint();
   }
   function stopEngine() { if (M.worker) { M.worker.terminate(); M.worker = null; } M.local = null; M.running = false; }
   function localFrame() { const s = M.local.snapshot(), h = M.local.md.history.slice(M.hist.length); onMsg({ type: "frame", s, hist: h }); }
@@ -112,7 +115,7 @@
   function setRun(on) {
     M.running = !!on && !!(M.worker || M.local);
     if (M.worker) M.worker.postMessage({ type: "run", on: M.running });
-    M.rateT = null; const b = $("mRun"); if (b) { b.textContent = M.running ? "❚❚ Pause" : "▶ Run"; b.classList.toggle("on", M.running); }
+    M.rateT = null; M.dirty = true; const b = $("mRun"); if (b) { b.textContent = M.running ? "❚❚ Pause" : "▶ Run"; b.classList.toggle("on", M.running); }
   }
   function setParam(o) { if (M.worker) M.worker.postMessage({ type: "set", o }); if (M.local) M.local.set(o); Object.assign(M.spec, o); }
   function startPreset(id) {
@@ -165,7 +168,7 @@
     const s = M.frame, sp = M.spec; if (!s) return null;
     const n = s.x.length / 3, L = sp.box ? sp.box : null, c = L ? [L[0] / 2, L[1] / 2, L[2] / 2] : [0, 0, 0];
     if (!L) { for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) c[k] += s.x[3 * i + k] / n; }
-    const ext = L ? Math.max(...L) : 20, sc = M.zoom * Math.min(M.W, M.H) / (ext * 1.85), D = ext * 3.2, R = M.R, cx = M.W / 2 + M.pan[0], cy = M.H / 2 + M.pan[1];
+    const ext = L ? Math.max(...L) : (M.ext || 20), sc = M.zoom * Math.min(M.W, M.H) / (ext * 1.85), D = ext * 3.2, R = M.R, cx = M.W / 2 + M.pan[0], cy = M.H / 2 + M.pan[1];
     const P = (x, y, z) => { const a = x - c[0], b = y - c[1], d = z - c[2];
       const X = R[0][0] * a + R[0][1] * b + R[0][2] * d, Y = R[1][0] * a + R[1][1] * b + R[1][2] * d, Z = R[2][0] * a + R[2][1] * b + R[2][2] * d, f = D / (D - Z);
       return [cx + X * sc * f, cy - Y * sc * f, Z, sc * f]; };
@@ -219,16 +222,16 @@
   function stats() {
     const s = M.frame, el = $("mStat"); if (!s || !el) return;
     const last = M.hist[M.hist.length - 1], E0 = M.hist.length ? M.hist[0].Etot : 0;
-    el.innerHTML = `t = <b>${(s.t / 1000).toFixed(3)} ps</b> · T = <b>${s.T.toFixed(0)} K</b><br>${M.spec.el.length} atoms · E<sub>pot</sub> ${s.U.toFixed(0)} kcal/mol${M.rate ? ` · ${(M.rate / 1000).toFixed(3)} ps/s` : ""}${M.spec.thermostat === "none" && last ? `<br>energy change ${(last.Etot - E0).toFixed(2)} kcal/mol` : ""}`;
+    el.innerHTML = `${M.running ? "▶ running" : "❚❚ paused"} · <b>${(s.t / 1000).toFixed(2)} ps</b> simulated · now <b>${s.T.toFixed(0)} K</b><br>${M.spec.el.length} atoms${M.spec.box ? ` in a ${(M.spec.box[0] / 10).toFixed(1)} nm box` : ", no box"}${M.rate ? ` · ${(M.rate / 1000).toFixed(2)} ps per second` : ""}${M.spec.thermostat === "none" && last ? `<br>energy change ${(last.Etot - E0).toFixed(2)} kcal/mol (should stay near 0)` : ""}`;
     const sp = $("mSpecies"); if (sp && M.mol) {
       const C = Object.entries(M.mol.counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       const key = C.map((c) => c.join(":")).join(",") + "|" + M.hi; if (sp.dataset.k !== key) { sp.dataset.k = key;
-        sp.innerHTML = C.map(([f, c]) => `<button class="mchip${M.hi === f ? " on" : ""}" data-mf="${esc(f)}" title="${esc(NAME[f] || f)}: tap to highlight">${esc(show(f))} <b>×${c}</b></button>`).join("");
+        sp.innerHTML = C.map(([f, c]) => `<button class="mchip${M.hi === f ? " on" : ""}" data-mf="${esc(f)}" title="${esc(NAME[f] || f)}: tap to highlight">${esc(!SHOW[f] && NAME[f] && f.length > 6 ? NAME[f] : show(f))} <b>×${c}</b></button>`).join("");
         sp.querySelectorAll("[data-mf]").forEach((b) => b.onclick = () => { M.hi = M.hi === b.dataset.mf ? null : b.dataset.mf; M.dirty = true; sp.dataset.k = ""; }); }
     }
   }
   /* pointer: one finger turns, two pinch and move, a tap picks an atom */
-  function pDown(e) { const cv = $("molcv"); cv.setPointerCapture(e.pointerId); M.ptr.set(e.pointerId, [e.clientX, e.clientY]); M.tap = M.ptr.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; }
+  function pDown(e) { hideHint(); const cv = $("molcv"); cv.setPointerCapture(e.pointerId); M.ptr.set(e.pointerId, [e.clientX, e.clientY]); M.tap = M.ptr.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; }
   function pMove(e) {
     if (!M.ptr.has(e.pointerId)) return;
     const prev = M.ptr.get(e.pointerId), cur = [e.clientX, e.clientY];
@@ -263,14 +266,17 @@
     t.classList.remove("hidden"); t.querySelector(".mx").onclick = () => { M.sel = null; M.dirty = true; tip(); };
   }
 
+  function hideHint() { const h = $("mHint"); if (h && !h.classList.contains("hidden")) { h.classList.add("hidden"); try { localStorage.setItem(LSK + ".hint", "1"); } catch (e) { } } }
+  function showHint() { const h = $("mHint"); let seen = false; try { seen = !!localStorage.getItem(LSK + ".hint"); } catch (e) { } if (h && !seen) { h.classList.remove("hidden"); clearTimeout(M.hintT); M.hintT = setTimeout(hideHint, 9000); } }
   /* ------------------------------------------------------------------ panel */
   function panel() {
     const p = $("mPanel"); if (!p) return; const sp = M.spec || {};
     const chip = (grp, val, lab, on) => `<button class="mchip${on ? " on" : ""}" data-${grp}="${val}">${lab}</button>`;
     p.innerHTML = `<div class="mrow"><button class="mb pri" id="mRun">${M.running ? "❚❚ Pause" : "▶ Run"}</button><button class="mb" id="mRestart" title="Start this run again">↺ Restart</button><button class="mb" id="mSetup">⚗ Setup</button><button class="mb" id="mMore">⋯ More</button></div>
       ${sp.about ? `<div class="msub">${esc(sp.about)}</div>` : ""}
-      <div class="mlab"><label for="mT">Temperature</label><span id="mTv">${(sp.T || 300).toFixed(0)} K</span></div>
-      <input type="range" id="mT" min="100" max="5000" step="50" value="${sp.T || 300}" aria-label="Target temperature">
+      <div class="mlab"><label for="mT">Temperature${sp.thermostat === "none" ? " (only at Restart while isolated)" : ""}</label><span id="mTv">${tK(sp.T || 300)}</span></div>
+      <input type="range" id="mT" min="100" max="5000" step="50" value="${sp.T || 300}" aria-label="Target temperature in kelvin">
+      <div class="mticks" aria-hidden="true"><span style="left:4.1%">room</span><span style="left:38.8%">flame</span><span style="left:59.2%">fast reactions</span><span style="left:100%">5000 K</span></div>
       <div class="mrow">${chip("mth", "berendsen", "Hold temperature", sp.thermostat !== "none")}${chip("mth", "none", "Isolated (constant energy)", sp.thermostat === "none")}</div>
       <h4>Molecules now</h4><div class="mrow wrap" id="mSpecies"></div>
       <div class="mrow">${chip("mpl", "species", "Molecules", M.plot === "species")}${chip("mpl", "T", "Temperature", M.plot === "T")}${chip("mpl", "E", "Energy", M.plot === "E")}</div>
@@ -280,8 +286,8 @@
       <div class="msub">${legend()}</div>`;
     $("mRun").onclick = () => setRun(!M.running);
     $("mRestart").onclick = () => { if (M.spec) startSpec(Object.assign({}, M.spec)); };
-    $("mSetup").onclick = setupSheet; $("mMore").onclick = moreSheet;
-    const T = $("mT"); T.oninput = () => { $("mTv").textContent = T.value + " K"; }; T.onchange = () => setParam({ T: +T.value });
+    $("mSetup").onclick = () => setupSheet(); $("mMore").onclick = moreSheet;
+    const T = $("mT"); T.oninput = () => { $("mTv").textContent = tK(+T.value); }; T.onchange = () => setParam({ T: +T.value });
     p.querySelectorAll("[data-mth]").forEach((b) => b.onclick = () => { setParam({ thermostat: b.dataset.mth }); panel(); });
     p.querySelectorAll("[data-mpl]").forEach((b) => b.onclick = () => { M.plot = b.dataset.mpl; panel(); plots(); });
     p.querySelectorAll("[data-mst]").forEach((b) => b.onclick = () => { M.style = b.dataset.mst; panel(); M.dirty = true; });
@@ -289,6 +295,7 @@
     p.querySelectorAll("[data-mbx]").forEach((b) => b.onclick = () => { M.box = !M.box; panel(); M.dirty = true; });
     M.dirty = true; plots();
   }
+  function tK(T) { return `${Math.round(T)} K · ${Math.round(T - 273.15)} °C`; }
   function legend() {
     if (!M.spec) return "";
     if (M.color === "charge") return `<span class="mdot" style="background:${qCol(-0.7)}"></span>negative <span class="mdot" style="background:#fff"></span>neutral <span class="mdot" style="background:${qCol(0.7)}"></span>positive (charges from charge equilibration, every step)`;
@@ -319,72 +326,182 @@
   function closeSheet() { const s = $("mSheet"); if (s) { s.classList.add("hidden"); s.innerHTML = ""; } }
   function toast(t, bad) { if (H.toast) H.toast(t, bad, 6000); }
 
-  function setupSheet() {
-    const L = FS.REAX_PRESETS, ffs = ffList();
-    sheet(`<h2>Molecular lab (ReaxFF)</h2>
-      <div class="msub">Atoms move by Newton's laws in a box a few nanometres wide, with forces from the ReaxFF reactive force field: bonds stretch, break and form as the atoms move, so reactions happen by themselves. The same equations and parameters as LAMMPS (checked to 10⁻¹¹ kcal/mol). Runs are hot and dense so that chemistry happens within picoseconds.</div>
-      <h3>Ready-made runs</h3><div class="mlist">${L.map((p) => `<button data-mp="${p.id}"><b>${esc(p.name)}</b><span>${esc(p.about)}</span><i>${p.mix.map(([m, c]) => c + " " + show(m)).join(" + ")} · ${p.T} K · ${esc(ffGet(p.ff).info.name)}</i></button>`).join("")}</div>
-      <h3>Your own</h3><div class="mrow"><button class="mb" id="mBuild">Build a mixture…</button><button class="mb" id="mXyz">Open an XYZ file…</button><button class="mb" id="mFF">Force field: ${esc(ffGet(M.ffKey).info.name)}…</button></div>
-      <div class="mrow end"><button class="mb" id="mClose">Close</button></div>`, (r) => {
-      r.querySelectorAll("[data-mp]").forEach((b) => b.onclick = () => { closeSheet(); startPreset(b.dataset.mp); });
-      r.querySelector("#mBuild").onclick = buildSheet; r.querySelector("#mXyz").onclick = xyzOpen; r.querySelector("#mFF").onclick = ffSheet;
-      r.querySelector("#mClose").onclick = closeSheet;
-    });
+  /* ------------------------------------------------------------------ force field: chosen from the elements, or the user's pick */
+  const ORDER = ["cho", "rdx", "fc"];
+  function ffCovers(key, els) { try { const f = ffGet(key).ff; return els.every((e) => f.elements.includes(e)); } catch (e) { return false; } }
+  function autoFF(els) {
+    if (M.ffPick && M.ffPick !== "auto" && ffCovers(M.ffPick, els)) return M.ffPick;
+    const keys = ORDER.filter((k) => FS.REAXFF_FILES && FS.REAXFF_FILES[k]).concat(userFF() ? ["user"] : []);
+    return keys.find((k) => ffCovers(k, els)) || null;
   }
-  function buildSheet() {
-    const ffe = ffGet(M.ffKey), els = new Set(ffe.ff.elements);
-    const mols = Object.keys(FS.REAX_MOLECULES).filter((k) => FS.REAX_MOLECULES[k].el.every((e) => els.has(e)));
-    const B = M.build = Object.assign({ counts: {}, density: 0.15, T: 2500, dt: 0.25 }, M.build || {});
-    const atoms = () => mols.reduce((a, k) => a + (B.counts[k] || 0) * FS.REAX_MOLECULES[k].el.length, 0);
-    sheet(`<h2>Build a mixture</h2><div class="msub">Force field <b>${esc(ffe.info.name)}</b> (elements ${esc(ffe.ff.elements.join(", "))}). Pick molecules; they are placed at random in a periodic box of the density you set. 100–300 atoms run live; more is slower.</div>
-      <div class="mgrid">${mols.map((k) => `<div class="mstep"><span><b>${esc(show(k))}</b> <small>${esc(NAME[k] || "")}</small></span><button data-dn="${k}" aria-label="Fewer ${esc(k)}">−</button><input data-cn="${k}" inputmode="numeric" value="${B.counts[k] || 0}" aria-label="Number of ${esc(k)}"><button data-up="${k}" aria-label="More ${esc(k)}">+</button></div>`).join("")}</div>
-      <div class="mrow"><label class="mf">Density (g/cm³)<input id="bD" inputmode="decimal" value="${B.density}"></label><label class="mf">Temperature (K)<input id="bT" inputmode="numeric" value="${B.T}"></label><label class="mf">Time step (fs)<input id="bdt" inputmode="decimal" value="${B.dt}"></label></div>
-      <div class="msub" id="bInfo"></div>
-      <div class="mrow end"><button class="mb" id="bBack">Back</button><button class="mb pri" id="bGo">Start ▶</button></div>`, (r) => {
-      const info = () => { const n = atoms(); r.querySelector("#bInfo").innerHTML = `${n} atoms${n > 300 ? " — <b>slow</b>: fewer than 300 keeps it live" : ""}. Gases at room conditions are ~0.001 g/cm³; 0.1–0.3 makes collisions frequent; liquids ~1.`; };
-      const setC = (k, v) => { B.counts[k] = Math.max(0, Math.min(400, Math.round(+v || 0))); r.querySelector(`[data-cn="${k}"]`).value = B.counts[k]; info(); };
-      r.querySelectorAll("[data-dn]").forEach((b) => b.onclick = () => setC(b.dataset.dn, (B.counts[b.dataset.dn] || 0) - 1));
-      r.querySelectorAll("[data-up]").forEach((b) => b.onclick = () => setC(b.dataset.up, (B.counts[b.dataset.up] || 0) + 1));
-      r.querySelectorAll("[data-cn]").forEach((b) => b.onchange = () => setC(b.dataset.cn, b.value));
-      info();
-      r.querySelector("#bBack").onclick = setupSheet;
-      r.querySelector("#bGo").onclick = () => {
-        B.density = +r.querySelector("#bD").value; B.T = +r.querySelector("#bT").value; B.dt = +r.querySelector("#bdt").value;
-        const mix = mols.filter((k) => B.counts[k] > 0).map((k) => [k, B.counts[k]]);
-        if (!mix.length) return toast("Add at least one molecule", true);
-        if (!(B.density > 0 && B.density < 3)) return toast("Density between 0 and 3 g/cm³", true);
-        if (!(B.T >= 1 && B.T <= 10000)) return toast("Temperature between 1 and 10 000 K", true);
-        if (!(B.dt >= 0.05 && B.dt <= 1)) return toast("Time step between 0.05 and 1 fs (0.25 fs is typical for ReaxFF; use 0.1 fs above 3000 K)", true);
-        try { const b = FS.reaxffBuild(ffe.ff, mix, { density: B.density, seed: (Date.now() % 100000) + 1 });
-          closeSheet(); startSpec({ name: mix.map(([m, c]) => c + " " + show(m)).join(" + "), about: "", ffKey: M.ffKey, el: b.el, x: b.x, box: b.box, T: B.T, dt: B.dt, thermostat: "berendsen", density: b.density, mix });
+  const ALL_EL = () => [...new Set(ffList().flatMap((f) => { try { return ffGet(f.key).ff.elements; } catch (e) { return []; } }))].filter((e) => e !== "X");
+  /* ------------------------------------------------------------------ molecules to pick: the built-in set and the ChEMBL library */
+  const LIB = { rows: null, loading: null };
+  function loadLibrary(cb) {
+    if (LIB.rows) return cb(LIB.rows);
+    if (!FS.CHEMBL && !LIB.loading) { LIB.loading = new Promise((res, rej) => { const sc = document.createElement("script"); sc.src = "js/chembldata.js"; sc.onload = res; sc.onerror = () => rej(new Error("library file missing")); document.head.appendChild(sc); }); }
+    (FS.CHEMBL ? Promise.resolve() : LIB.loading).then(() => {
+      LIB.rows = FS.CHEMBL.rows.map((r) => ({ key: r[0], id: r[0], name: r[1], formula: r[2], mw: r[3], phase: r[4], year: r[5], atc: r[6], area: r[7], cls: r[8], moa: r[9], logp: r[10], smiles: r[11], els: r[12].match(/[A-Z][a-z]?/g), xs: r[13], syn: r[14] || "", lib: 1 }));
+      cb(LIB.rows);
+    }, (e) => { toast("The molecule library could not be loaded: " + e.message, true); cb([]); });
+  }
+  function common() {
+    return Object.keys(FS.REAX_MOLECULES).filter((k) => !/^CHEMBL/.test(k)).map((k) => { const m = FS.REAX_MOLECULES[k], c = {}; m.el.forEach((e) => (c[e] = (c[e] || 0) + 1));
+      const nm = NAME[k] || k; return { key: k, name: nm[0].toUpperCase() + nm.slice(1), formula: FS.reaxffHill(c), els: [...new Set(m.el)], common: 1 }; });
+  }
+  function template(m) {   // make a library molecule usable by the box builder, and name it in the molecule list
+    if (!FS.REAX_MOLECULES[m.key]) { const v = m.xs.split(",").map((q) => +q / 100);
+      FS.REAX_MOLECULES[m.key] = { el: m.els, x: m.els.map((_, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]]) }; }
+    const c = {}; FS.REAX_MOLECULES[m.key].el.forEach((e) => (c[e] = (c[e] || 0) + 1)); const h = FS.reaxffHill(c);
+    if (!NAME[h]) NAME[h] = m.name.toLowerCase(); if (!NAME[m.key]) NAME[m.key] = m.name;
+    return FS.REAX_MOLECULES[m.key];
+  }
+  const elsOf = (m) => m.common ? m.els : [...new Set(m.els)];
+  const phaseText = (m) => m.phase === 4 ? `approved drug${m.year ? " (" + m.year + ")" : ""}` : m.phase >= 1 ? `clinical trials, phase ${m.phase}` : "";
+
+  /* ------------------------------------------------------------------ setup: ready-made / pick molecules / open a file */
+  function setupSheet(tab) {
+    tab = tab || M.setupTab || "ready"; M.setupTab = tab;
+    const tabs = [["ready", "Ready-made"], ["pick", "Pick molecules"], ["file", "Open a file"]];
+    const head = `<h2>Molecular lab</h2><div class="msub">Watch atoms react. A few hundred atoms move by Newton's laws in a box a few nanometres wide; the ReaxFF force field lets bonds stretch, break and form, so reactions happen by themselves.</div>
+      <div class="mtabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-mtab="${k}">${l}</button>`).join("")}</div>`;
+    const foot = `<div class="mrow end"><button class="mb" id="mHelp2">How to use</button><button class="mb" id="mClose">Close</button></div>`;
+    if (tab === "ready") {
+      sheet(head + `<div class="mlist">${FS.REAX_PRESETS.map((p) => `<button data-mp="${p.id}"><b>${esc(p.name)}</b><span>${esc(p.about)}</span><i>${p.mix.map(([m, c]) => c + " " + show(m)).join(" + ")} · ${p.T} K · about ${p.ps} ps to see it happen</i></button>`).join("")}</div>` + foot, bindSetup);
+    } else if (tab === "pick") pickSheet(head, foot);
+    else sheet(head + `<div class="msub">An <b>XYZ file</b> lists atoms and their positions (Å): the number of atoms, a comment line, then one line per atom, <code>C 0.00 1.40 0.00</code>. Avogadro, VMD, OVITO and most chemistry programs save it. An extended-XYZ line <code>Lattice="Lx 0 0 0 Ly 0 0 0 Lz"</code> makes the box periodic; without it the atoms are isolated.</div>
+      <div class="mrow"><button class="mb pri" id="mXyz">Choose an XYZ file…</button></div>
+      <h3>Force field</h3><div class="msub">Chosen automatically from the elements in the file. To use your own ReaxFF parameter file, open <b>Force field</b> below.</div><div class="mrow"><button class="mb" id="mFF">Force field: ${esc(M.ffPick && M.ffPick !== "auto" ? ffGet(M.ffPick).info.name : "automatic")}…</button></div>` + foot, bindSetup);
+  }
+  function bindSetup(r) {
+    r.querySelectorAll("[data-mtab]").forEach((b) => b.onclick = () => setupSheet(b.dataset.mtab));
+    r.querySelectorAll("[data-mp]").forEach((b) => b.onclick = () => { closeSheet(); startPreset(b.dataset.mp); });
+    const q = (id) => r.querySelector(id);
+    if (q("#mXyz")) q("#mXyz").onclick = xyzOpen; if (q("#mFF")) q("#mFF").onclick = () => ffSheet();
+    q("#mClose").onclick = closeSheet; q("#mHelp2").onclick = () => helpSheet();
+  }
+  /* Pick molecules: search the built-in set and the ChEMBL library, add to the mixture, set density and temperature, start */
+  function pickSheet(head, foot) {
+    const B = M.build = Object.assign({ items: [], density: 0.3, T: 2500, filter: "common", q: "" }, M.build || {});
+    if (B.counts) { B.items = Object.entries(B.counts).filter(([, c]) => c > 0).map(([k, c]) => ({ m: common().find((x) => x.key === k), n: c })).filter((x) => x.m); delete B.counts; }
+    const have = new Set(ALL_EL());
+    sheet(head + `<h3>Your mixture</h3><div id="bMix"></div>
+      <div class="mrow wrap"><span class="mlabel">Density</span>${[["0.1", "gas"], ["0.3", "dense gas"], ["1.0", "liquid"]].map(([v, l]) => `<button class="mchip" data-bd="${v}">${l} · ${v} g/cm³</button>`).join("")}<label class="mf sm"><input id="bD" inputmode="decimal" value="${B.density}" aria-label="Density in g/cm³"> g/cm³</label></div>
+      <div class="mrow wrap"><span class="mlabel">Temperature</span>${[["300", "room"], ["1500", "hot"], ["3000", "reacting"]].map(([v, l]) => `<button class="mchip" data-bt="${v}">${l} · ${v} K</button>`).join("")}<label class="mf sm"><input id="bT" inputmode="numeric" value="${B.T}" aria-label="Temperature in K"> K</label></div>
+      <div class="msub" id="bInfo" aria-live="polite"></div>
+      <div class="mrow end"><button class="mb" id="bOne" title="One molecule on its own, no box">Heat one molecule</button><button class="mb pri" id="bGo">Start ▶</button></div>
+      <h3>Add molecules</h3>
+      <input id="bQ" class="msearch" type="search" placeholder="Search by name, formula or ChEMBL ID (aspirin, C2H6O, CHEMBL25)" value="${esc(B.q)}" aria-label="Search molecules">
+      <div class="mrow wrap" role="radiogroup" aria-label="Which molecules">${[["common", "Common gases and liquids"], ["drugs", "Approved drugs (ChEMBL)"], ["all", "All ChEMBL"]].map(([k, l]) => `<button class="mchip${B.filter === k ? " on" : ""}" role="radio" aria-checked="${B.filter === k}" data-bf="${k}">${l}</button>`).join("")}</div>
+      <div class="mlist mpick" id="bList"></div>` + foot, (r) => {
+      bindSetup(r);
+      const q = (id) => r.querySelector(id);
+      const mixEls = () => [...new Set(B.items.flatMap((it) => elsOf(it.m)))];
+      const atoms = () => B.items.reduce((a, it) => a + it.n * (it.m.common ? FS.REAX_MOLECULES[it.m.key].el.length : it.m.els.length), 0);
+      const drawMix = () => {
+        q("#bMix").innerHTML = B.items.length ? `<div class="mgrid">${B.items.map((it, k) => `<div class="mstep"><span><b>${esc(sub(it.m.formula))}</b> <small>${esc(it.m.name)}</small></span><button data-dn="${k}" aria-label="Fewer ${esc(it.m.name)}">−</button><input data-cn="${k}" inputmode="numeric" value="${it.n}" aria-label="Number of ${esc(it.m.name)}"><button data-up="${k}" aria-label="More ${esc(it.m.name)}">+</button><button data-rm="${k}" class="mx2" aria-label="Remove ${esc(it.m.name)}">✕</button></div>`).join("")}</div>`
+          : `<div class="msub">Nothing yet: tap <b>+</b> next to a molecule below.</div>`;
+        const set = (k, v) => { const it = B.items[k]; if (!it) return; const n = Math.max(0, Math.min(400, Math.round(+v || 0))); if (n === it.n && n) return;
+          it.n = n; if (!n) B.items.splice(k, 1); setTimeout(drawMix, 0); };   // redraw after the event (a blur can fire while the old row is removed)
+        q("#bMix").querySelectorAll("[data-dn]").forEach((b) => b.onclick = () => set(+b.dataset.dn, B.items[+b.dataset.dn].n - 1));
+        q("#bMix").querySelectorAll("[data-up]").forEach((b) => b.onclick = () => set(+b.dataset.up, B.items[+b.dataset.up].n + 1));
+        q("#bMix").querySelectorAll("[data-cn]").forEach((b) => b.onchange = () => set(+b.dataset.cn, b.value));
+        q("#bMix").querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => set(+b.dataset.rm, 0));
+        const n = atoms(), els = mixEls(), fk = els.length ? autoFF(els) : null;
+        q("#bInfo").innerHTML = !B.items.length ? "Gases at room conditions are ~0.001 g/cm³; 0.1–0.3 makes collisions frequent, so reactions show within picoseconds; liquids are ~1."
+          : `<b>${n} atoms</b>${n > 300 ? " — slow: under 300 keeps it live" : n < 20 ? " — tip: add more copies for collisions" : ""}. Force field: ${fk ? `<b>${esc(ffGet(fk).info.name)}</b>` : `<b style="color:#e57373">none has ${esc(els.filter((e) => !have.has(e)).join(", "))}</b> — load one in Force field`}. ${B.T >= 2000 ? "Hot runs react in a few picoseconds." : "Below ~2000 K most molecules just move and vibrate."}`;
+        q("#bOne").disabled = !(B.items.length === 1); q("#bGo").disabled = !B.items.length || !fk;
+      };
+      const drawList = (rows) => {
+        const qq = B.q.trim().toLowerCase(), qf = qq.replace(/[\s₀-₉]/g, (c) => SUBS.includes(c) ? String(SUBS.indexOf(c)) : "");
+        let L = B.filter === "common" ? common() : rows.filter((m) => B.filter === "all" || m.phase === 4);
+        if (qq) {   // exact name or other name first, then names that start with it, then the rest
+          const score = (m) => { const n = m.name.toLowerCase(), sy = (m.syn || "").toLowerCase().split("|");
+            if (n === qq || sy.includes(qq) || (m.id && m.id.toLowerCase() === qq) || m.formula.toLowerCase() === qf) return 0;
+            if (n.startsWith(qq) || sy.some((x) => x.startsWith(qq))) return 1;
+            if (n.includes(qq) || sy.some((x) => x.includes(qq))) return 2;
+            if (m.cls && m.cls.toLowerCase().includes(qq)) return 3; return 9; };
+          L = common().concat(rows).map((m) => [score(m), m]).filter(([k]) => k < 9).sort((a, b) => a[0] - b[0] || (b[1].common || 0) - (a[1].common || 0) || (a[1].phase === 4 ? 0 : 1) - (b[1].phase === 4 ? 0 : 1)).map(([, m]) => m);
+        }
+        const shown = L.slice(0, B.more ? 400 : 60);
+        q("#bList").innerHTML = (shown.length ? shown.map((m) => { const miss = elsOf(m).filter((e) => !have.has(e)), on = B.open === m.key;
+          return `<div class="mprow${miss.length ? " off" : ""}"><button class="mpm" data-info="${esc(m.key)}" aria-expanded="${on}"><b>${esc(m.name)}</b> <span class="mform">${esc(sub(m.formula))}</span>${m.syn && qq && !m.name.toLowerCase().includes(qq) ? ` <small>(${esc(m.syn.split("|").find((x) => x.toLowerCase().includes(qq)) || "")})</small>` : ""}
+            <i>${m.common ? "built-in" : `${esc(m.id)} · ${m.mw} g/mol${phaseText(m) ? " · " + phaseText(m) : ""}${m.cls ? " · " + esc(m.cls) : ""}`}${miss.length ? ` · <b>needs ${esc(miss.join(", "))}</b>: no force field here has it` : ""}</i></button>
+            <button class="mpadd" data-add="${esc(m.key)}" ${miss.length ? "disabled" : ""} aria-label="Add ${esc(m.name)}">+</button>
+            ${on && !m.common ? `<div class="mpinfo">${m.moa ? `<div><b>How it works:</b> ${esc(m.moa.toLowerCase())}</div>` : ""}${m.area ? `<div><b>Drug class (ATC ${esc(m.atc)}):</b> ${esc(m.area)}${m.cls ? " → " + esc(m.cls) : ""}</div>` : ""}<div><b>Atoms:</b> ${m.els.length} (${esc([...new Set(m.els)].join(", "))})${m.logp != null ? ` · <b>logP</b> ${m.logp}` : ""}</div><div class="mono">${esc(m.smiles)}</div><a href="https://www.ebi.ac.uk/chembl/compound_report_card/${esc(m.id)}/" target="_blank" rel="noopener">View ${esc(m.id)} on ChEMBL ↗</a></div>` : ""}</div>`; }).join("")
+          : `<div class="msub">No molecule matches “${esc(B.q)}”.${B.filter !== "all" ? " Try All ChEMBL." : ""}</div>`)
+          + (L.length > shown.length ? `<button class="mb" id="bMore">Show ${Math.min(400, L.length) - shown.length} more of ${L.length}</button>` : "")
+          + (B.filter !== "common" && FS.CHEMBL ? `<div class="msub">Molecules from ChEMBL (${esc(FS.CHEMBL.release)}), EMBL-EBI, ${esc(FS.CHEMBL.license)}; 3D shapes by RDKit.</div>` : "");
+        q("#bList").querySelectorAll("[data-add]").forEach((b) => b.onclick = () => {
+          const m = L.find((x) => x.key === b.dataset.add); if (!m) return; if (!m.common) template(m);
+          const it = B.items.find((x) => x.m.key === m.key); if (it) it.n++; else B.items.push({ m, n: m.common ? 10 : Math.max(1, Math.min(10, Math.round(150 / m.els.length))) });
+          drawMix(); toast(`${m.name} added`);
+        });
+        q("#bList").querySelectorAll("[data-info]").forEach((b) => b.onclick = () => { B.open = B.open === b.dataset.info ? null : b.dataset.info; redraw(); });
+        if (q("#bMore")) q("#bMore").onclick = () => { B.more = 1; redraw(); };
+      };
+      const redraw = () => { if (B.filter === "common" && !B.q.trim()) drawList([]); else { q("#bList").innerHTML = `<div class="msub">Loading the molecule library…</div>`; loadLibrary(drawList); } };
+      r.querySelectorAll("[data-bf]").forEach((b) => b.onclick = () => { B.filter = b.dataset.bf; B.more = 0; r.querySelectorAll("[data-bf]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); }); redraw(); });
+      let tmr = 0; q("#bQ").oninput = () => { B.q = q("#bQ").value; B.more = 0; clearTimeout(tmr); tmr = setTimeout(redraw, 160); };
+      r.querySelectorAll("[data-bd]").forEach((b) => b.onclick = () => { q("#bD").value = b.dataset.bd; B.density = +b.dataset.bd; drawMix(); });
+      r.querySelectorAll("[data-bt]").forEach((b) => b.onclick = () => { q("#bT").value = b.dataset.bt; B.T = +b.dataset.bt; drawMix(); });
+      q("#bD").onchange = () => { B.density = +q("#bD").value; drawMix(); }; q("#bT").onchange = () => { B.T = +q("#bT").value; drawMix(); };
+      const read = () => { B.density = +q("#bD").value; B.T = +q("#bT").value;
+        if (!(B.density > 0 && B.density < 3)) { toast("Density between 0 and 3 g/cm³", true); return false; }
+        if (!(B.T >= 1 && B.T <= 10000)) { toast("Temperature between 1 and 10 000 K", true); return false; } return true; };
+      const dtFor = (T) => T > 3000 ? 0.15 : T > 2000 ? 0.2 : 0.25;
+      q("#bGo").onclick = () => {
+        if (!B.items.length || !read()) return; const els = mixEls(), fk = autoFF(els); if (!fk) return toast("No force field covers " + els.join(", "), true);
+        const mix = B.items.map((it) => { if (!it.m.common) template(it.m); return [it.m.key, it.n]; });
+        try { const b = FS.reaxffBuild(ffGet(fk).ff, mix, { density: B.density, seed: (Date.now() % 100000) + 1 });
+          closeSheet(); startSpec({ name: B.items.map((it) => it.n + " " + (it.m.common ? show(it.m.key) : it.m.name)).join(" + "), about: "", ffKey: fk, el: b.el, x: b.x, box: b.box, T: B.T, dt: dtFor(B.T), thermostat: "berendsen", density: b.density, mix });
         } catch (e) { toast(e.message, true); }
       };
+      q("#bOne").onclick = () => {
+        if (B.items.length !== 1 || !read()) return; const m = B.items[0].m, t = m.common ? FS.REAX_MOLECULES[m.key] : template(m), fk = autoFF(elsOf(m)); if (!fk) return toast("No force field covers it", true);
+        closeSheet(); startSpec({ name: "One " + (m.common ? show(m.key) : m.name), about: `A single ${m.name.toLowerCase()} molecule on its own (no box). At room temperature it only vibrates; raise the temperature to 3000–5000 K to see which bond breaks first.`,
+          ffKey: fk, el: t.el.slice(), x: t.x.flat(), box: null, T: B.T, dt: dtFor(B.T), thermostat: "berendsen" });
+      };
+      drawMix(); redraw();
     });
   }
   function ffSheet() {
     const L = ffList();
-    sheet(`<h2>Force field</h2><div class="msub">ReaxFF parameter files in the standard format (as used by LAMMPS, ADF and PuReMD, usually named <i>ffield</i> or <i>ffield.reax.*</i>). Each covers the elements it was fitted for; results are only as good as the file.</div>
-      <div class="mlist">${L.map((f) => `<button data-ff="${f.key}" class="${M.ffKey === f.key ? "on" : ""}"><b>${esc(f.name)}</b><span>${esc(f.cite)}</span><i>elements: ${esc((() => { try { return ffGet(f.key).ff.elements.join(", "); } catch (e) { return "cannot be read: " + e.message; } })())}</i></button>`).join("")}</div>
+    sheet(`<h2>Force field</h2><div class="msub">A ReaxFF force field is a parameter file fitted for certain elements. <b>Automatic</b> picks the built-in field that covers every element in your molecules. You can also load any ReaxFF file in the standard format (as used by LAMMPS, ADF and PuReMD, usually named <i>ffield</i> or <i>ffield.reax.*</i>); results are only as good as the file.</div>
+      <div class="mlist"><button data-ff="auto" class="${!M.ffPick || M.ffPick === "auto" ? "on" : ""}"><b>Automatic (recommended)</b><span>C/H/O molecules use the combustion field, C/H/O/N the energetic-materials field, S, F or Cl the broad organic field.</span></button>
+      ${L.map((f) => `<button data-ff="${f.key}" class="${M.ffPick === f.key ? "on" : ""}"><b>${esc(f.name)}</b><span>${esc(f.cite)}${FS.REAXFF_FILES[f.key] && FS.REAXFF_FILES[f.key].note ? " — " + esc(FS.REAXFF_FILES[f.key].note) : ""}</span><i>elements: ${esc((() => { try { return ffGet(f.key).ff.elements.filter((e) => e !== "X").join(", "); } catch (e) { return "cannot be read: " + e.message; } })())}</i></button>`).join("")}</div>
       <div class="mrow"><label class="mb" for="ffIn">Load a file…</label><input type="file" id="ffIn" class="vh"></div><div class="msub" id="ffMsg"></div>
+      <div class="msub">Elements no file here covers (P, Br, I, metals other than Zn, Pt, Ni): load a published ReaxFF file that has them.</div>
       <div class="mrow end"><button class="mb" id="ffBack">Back</button></div>`, (r) => {
-      r.querySelectorAll("[data-ff]").forEach((b) => b.onclick = () => { M.ffKey = b.dataset.ff; M.build = null; ffSheet(); });
-      r.querySelector("#ffBack").onclick = setupSheet;
+      r.querySelectorAll("[data-ff]").forEach((b) => b.onclick = () => { M.ffPick = b.dataset.ff; if (b.dataset.ff !== "auto") M.ffKey = b.dataset.ff; ffSheet(); });
+      r.querySelector("#ffBack").onclick = () => setupSheet();
       r.querySelector("#ffIn").onchange = (e) => {
         const f = e.target.files && e.target.files[0]; if (!f) return;
         const rd = new FileReader(); rd.onload = () => {
           try { const ff = FS.reaxffParse(String(rd.result)); localStorage.setItem(LSK + ".ff", JSON.stringify({ name: f.name, header: ff.header.slice(0, 200), text: String(rd.result), file: f.name }));
-            delete ffCache.user; M.ffKey = "user"; M.build = null; toast(`${f.name}: elements ${ff.elements.join(", ")}`); ffSheet(); }
+            delete ffCache.user; M.ffKey = M.ffPick = "user"; toast(`${f.name}: elements ${ff.elements.join(", ")}`); ffSheet(); }
           catch (err) { r.querySelector("#ffMsg").innerHTML = `<b style="color:#e57373">Not loaded:</b> ${esc(err.message)}`; }
         }; rd.readAsText(f);
       };
     });
   }
+  function helpSheet() {
+    sheet(`<h2>How to use the molecular lab</h2>
+      <ol class="msub mhelp"><li><b>Choose what to simulate</b> in Setup: a ready-made reaction, molecules you pick (including ~2 400 drugs and chemicals from ChEMBL), or an XYZ file.</li>
+      <li><b>Run</b> ▶ and watch. Drag to turn the box, pinch or scroll to zoom, two fingers to move it. Tap an atom to see its element, charge and bonds.</li>
+      <li><b>Molecules now</b> lists what is in the box; tap one to highlight every copy. New names appear as bonds break and form.</li>
+      <li><b>Temperature</b>: hotter means faster reactions. Hold temperature keeps it steady (a thermostat); Isolated lets energy, not temperature, stay constant.</li>
+      <li><b>Graphs</b> show molecules, temperature and energy against time; tap a graph to set its axes. More → save the history (CSV) or the atoms (XYZ).</li></ol>
+      <div class="msub"><b>Scale:</b> the box is about 2–5 nm across and a run lasts picoseconds (10⁻¹² s). Reactions that take seconds in a flask take picoseconds here because the runs are thousands of kelvin hot and dense.</div>
+      <div class="mrow end"><button class="mb pri" id="hOk">Got it</button></div>`, (r) => { r.querySelector("#hOk").onclick = closeSheet; });
+  }
   // XYZ: N, a comment line (extended XYZ Lattice="Lx 0 0 0 Ly 0 0 0 Lz" sets a periodic box), then "El x y z"
   function xyzOpen() {
     const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".xyz,text/plain";
     inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => {
-      try { const t = UI.parseXYZ(String(rd.result)), ffe = ffGet(M.ffKey); t.el.forEach((e) => ffe.ff.typeOf(e));
-        closeSheet(); startSpec({ name: f.name, about: "", ffKey: M.ffKey, el: t.el, x: t.x, box: t.box, T: 300, dt: 0.25, thermostat: "berendsen" });
+      try { const t = UI.parseXYZ(String(rd.result)), els = [...new Set(t.el)], fk = autoFF(els);
+        if (!fk) throw new Error(`no force field here covers ${els.join(", ")}: load one in Force field`);
+        closeSheet(); startSpec({ name: f.name, about: "", ffKey: fk, el: t.el, x: t.x, box: t.box, T: 300, dt: 0.25, thermostat: "berendsen" });
         if (!t.box) toast("No box in the file: the atoms are isolated (no periodic box)");
       } catch (e) { toast(e.message, true); } }; rd.readAsText(f); };
     inp.click();

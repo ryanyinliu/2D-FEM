@@ -3416,27 +3416,51 @@
   /* Fully define: how many degrees of freedom are left, and fix everything in place if wanted */
   // examples open fully dimensioned (driving dimensions measured from the geometry, so nothing moves)
   /* Chemistry Lab: the opening screen's button. The same guided steps as every simulation, with chemistry menus */
-  function chemStartSheet() {
-    const L = FS.CHEMISTRY || [];
+  function chemStartSheet(mode) {
+    const L = FS.CHEMISTRY || [], hasMol = !!FS.MolUI;
+    mode = hasMol ? (mode || st.chemMode || "field") : "field"; st.chemMode = mode;
+    const first = (t) => { const m = /^(.{20,170}?[.!?])(\s|$)/.exec(t || ""); return m ? m[1] : (t || "").slice(0, 160); };
+    const card = (k, icon, title, line, scale) => `<button class="chmode${mode === k ? " on" : ""}" data-chm="${k}" role="tab" aria-selected="${mode === k}"><span class="chi" aria-hidden="true">${icon}</span><b>${title}</b><span>${line}</span><small>${scale}</small></button>`;
     openSheet(`<h2>Chemistry Lab</h2>
-      <div class="sub">Species diffuse and react in 2D: ∂C/∂t = ∇·(D∇C) + R(C, T). Real diffusion coefficients (CRC Handbook, Massman) and rate constants (Pinsent, Eigen, JPL) with their sources. Work through the steps at the top as for any simulation:</div>
-      <ol class="sub" style="margin:6px 0 4px 18px;padding:0">
+      <div class="sub">Two labs. Pick the scale you want to see.</div>
+      <div class="chmodes" role="tablist">${card("field", "⧉", "Concentrations in a space", "How chemicals spread and react through a vessel, channel or slice of air: concentration and pH maps.", "mm to m · seconds to hours · finite elements")}
+        ${hasMol ? card("mol", "⚛", "Atoms and molecules", "Watch individual bonds break and form in a box of a few hundred atoms; pick from ~2 400 real molecules.", "nanometres · picoseconds · ReaxFF") : ""}</div>
+      ${mode === "field" ? `<h3>Start from an example</h3><div class="list chex">${L.map((x, i) => `<button data-chx="${i}"><span><b>${x.name}</b><small>${first(x.about)}</small></span><span class="meta">open ›</span></button>`).join("")}</div>
+        <details class="chhow"><summary>How the continuum lab works</summary>
+        <div class="sub">Species diffuse and react: ∂C/∂t = ∇·(D∇C) + R(C, T), with diffusion coefficients (CRC Handbook, Massman) and rate constants (Pinsent, Eigen, JPL) from their sources. The steps along the top are the same as for any simulation:</div>
+        <ol class="sub" style="margin:6px 0 4px 18px;padding:0">
         <li><b>Sketch</b> the vessel, channel or slice of air (or start from an example).</li>
         <li><b>Setup</b>: tap an area for its liquid or gas and its starting concentrations or a source; tap an edge for a fixed concentration, a flux or mass transfer (edges are walls otherwise).</li>
         <li><b>Mesh</b>, then <b>Solve → Physics</b>: species, reactions (from the library or typed, checked for balance), temperature, run time and time step, units (M, mM, mol/m³, ppm).</li>
-        <li><b>Results</b>: concentration and pH maps, probe, line and edge plots, amounts against time, the mass balance, CSV, and a live brush to add chemicals.</li></ol>
-      <h3>Start from</h3><div class="list">${L.map((x, i) => `<button data-chx="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>
-      ${FS.MolUI ? `<h3>Molecular mode (ReaxFF)</h3><div class="sub">Zoom in to the atoms: a few hundred atoms in a box nanometres wide, moving under the ReaxFF reactive force field, so bonds break and form and you watch reactions happen molecule by molecule. Live 3D view, temperature control, graphs of molecules, temperature and energy; load any ReaxFF force-field file.</div>
-      <div class="list">${FS.REAX_PRESETS.map((p) => `<button data-mlp="${p.id}">${p.name}<span class="meta">molecules</span></button>`).join("")}<button data-mlp="">Molecular lab: build your own…<span class="meta">open</span></button></div>` : ""}
+        <li><b>Results</b>: concentration and pH maps, probe, line and edge plots, amounts against time, the mass balance, CSV, and a live brush to add chemicals.</li></ol></details>`
+      : `<h3>Ready-made reactions</h3><div class="list chex">${FS.REAX_PRESETS.map((p) => `<button data-mlp="${p.id}"><span><b>${p.name}</b><small>${first(p.about)}</small></span><span class="meta">${p.T} K ›</span></button>`).join("")}</div>
+        <h3>Your own</h3><div class="list chex"><button data-mlp="" data-tab="pick"><span><b>Pick molecules…</b><small>Common gases and liquids, or ~2 400 drugs and chemicals from the ChEMBL database, in any mixture, density and temperature.</small></span><span class="meta">open ›</span></button>
+        <button data-mlp="" data-tab="file"><span><b>Open an XYZ file…</b><small>Atoms saved by Avogadro, VMD, OVITO or any chemistry program.</small></span><span class="meta">open ›</span></button></div>`}
       <div class="btnrow"><button class="btn" id="bLater">Close</button></div>`, (root) => {
+      root.querySelectorAll("[data-chm]").forEach((b) => b.onclick = () => chemStartSheet(b.dataset.chm));
       root.querySelectorAll("[data-chx]").forEach((b) => b.onclick = () => openChemExample(+b.dataset.chx));
-      root.querySelectorAll("[data-mlp]").forEach((b) => b.onclick = () => { closeSheet(); molOpen(b.dataset.mlp || null); });
+      root.querySelectorAll("[data-mlp]").forEach((b) => b.onclick = () => { closeSheet(); molOpen(b.dataset.mlp || null, b.dataset.tab); });
       root.querySelector("#bLater").onclick = closeSheet;
     });
   }
-  function molOpen(preset) { FS.MolUI.open({ chart, toast }, preset); }
+  function molOpen(preset, tab) { FS.MolUI.open({ chart, toast }, preset, tab); }
   function openChemExample(i) {
-    const X = FS.CHEMISTRY[i]; if (!X) return; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 7000);
+    const X = FS.CHEMISTRY[i]; if (!X) return; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve");
+    exInfo(X.name, X.about, "Next: tap <b>Solve ▶</b>. Then open <b>Results</b> for the concentration and pH maps, amounts against time and the mass balance.");
+  }
+  /* "About this example": a one-line pill over the top of the canvas that opens to the full description; it never hides the model for long */
+  function exInfo(title, text, next) {
+    const el = $("exInfo"); if (!el) return;
+    if (!title) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+    const first = (/^(.{20,140}?[.!?])(\s|$)/.exec(text || "") || [0, (text || "").slice(0, 120)])[1];
+    const draw = (open) => {
+      el.className = "exinfo" + (open ? " open" : "");
+      el.innerHTML = `<button class="exhead" aria-expanded="${open}"><span class="exi" aria-hidden="true">ⓘ</span><span class="ext"><b>${title}</b>${open ? "" : `<small>${first}</small>`}</span><span class="exc" aria-hidden="true">${open ? "▴" : "▾"}</span></button>
+        <button class="exx" aria-label="Close the description">✕</button>${open ? `<div class="exbody">${text}${next ? `<div class="exnext">${next}</div>` : ""}</div>` : ""}`;
+      el.querySelector(".exhead").onclick = () => draw(!open);
+      el.querySelector(".exx").onclick = () => exInfo(null);
+    };
+    draw(false);
   }
   function exDims(sk) { try { FS.autoDimension(sk.sk || sk); } catch (e) { /* the example still opens */ } return sk; }
   function fullyDefineSheet() {
@@ -3473,6 +3497,7 @@
       <p><b>Limitation of liability.</b> To the extent permitted by law, FluidSim2D is not liable for any indirect, incidental or consequential loss or damage arising from the use of the app, and its total liability is limited to the price you paid for it. Nothing here limits rights you have under consumer law.</p>
       <p><b>Privacy.</b> The app runs entirely on your device, needs no account, shows no ads and collects no personal data. The optional online material search sends only the word you type to Wikidata.</p>
       <p class="sub"><b>Third-party software.</b> Includes Delaunator (ISC License, © Mapbox) and robust-predicates (Unlicense); their notices are in ☰ Menu → About and remain under their own licenses.</p>
+      <p class="sub"><b>Third-party data.</b> The molecule library of the Chemistry Lab is a subset of ChEMBL (EMBL-EBI, https://www.ebi.ac.uk/chembl, release chembl_37), licensed under Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0); that subset, with 3D shapes added, remains under CC BY-SA 3.0. The ReaxFF force fields are those distributed with LAMMPS; cite their papers when you publish results.</p>
       <div class="btnrow"><button class="btn primary" id="lgOk">Close</button></div>`, (root) => { root.querySelector("#lgOk").onclick = closeSheet; });
   }
   /* Settings (gear in the top bar): everything that changes how the app looks and behaves */
@@ -3522,6 +3547,7 @@
       <h3>About</h3>
       <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
+      <p class="sub"><b>Molecule data.</b> ChEMBL data is from http://www.ebi.ac.uk/chembl - the version of ChEMBL is chembl_37. Licensed CC BY-SA 3.0 (creativecommons.org/licenses/by-sa/3.0). Mendez D et al., ChEMBL: towards direct deposition of bioassay data, Nucleic Acids Res. 47, D930–D940 (2019). The app's subset keeps the ChEMBL IDs; its 3D shapes are made with RDKit (BSD licence).</p>
       <p class="sub"><b>Open-source notice.</b> Includes Delaunator (github.com/mapbox/delaunator), which bundles robust-predicates (Unlicense).<br><br>ISC License<br><br>Copyright (c) 2026, Mapbox<br><br>Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.<br><br>THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>`, (root) => {
       root.querySelectorAll("[data-mot]").forEach((b) => b.onclick = () => { const X = FS.MOTORS[+b.dataset.mot]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-chx]").forEach((b) => b.onclick = () => openChemExample(+b.dataset.chx));
@@ -4263,7 +4289,7 @@
   /* open a sketch as the current document: name = its saved name, or none for an example / new / import */
   function loadSketch(sk, name) {
     st.sk = sk; st.sel = []; st.relSel = []; st.pts = []; st.chainStart = null; st.mesh = null; st.solver = null; st.raster = null; st.lines = null; st.line = null; st.probe = null; st.edgeSel = null; st.edgePick = false;
-    st.docName = name || null;
+    st.docName = name || null; exInfo(null);
     autosave(); markClean(); fit(); buildToolbar(); render(); lampSoon();
   }
   /* Save: into the named sketches (fsm.saved). Returns false (with a message) if storage is full. */
