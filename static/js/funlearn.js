@@ -10,9 +10,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const M = (t) => FS.mathHTML(t), X = (t, d) => FS.texHTML(t, d);
-  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic", mech: "Mechanics & dynamics", statics: "Statics & trusses", thermo: "Thermodynamics" };
+  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic", mech: "Mechanics & dynamics", statics: "Statics & trusses", thermo: "Thermodynamics", chem: "Chemistry" };
   const LEVN = { hs: "High school", uni: "University" };
-  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", mech: "◉", statics: "△", thermo: "♨" };
+  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", mech: "◉", statics: "△", thermo: "♨", chem: "⚗" };
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   /* answers: accepts 1.5e3, 1,5 (comma decimal), 1.5×10^3, 1.5x10^-3, 1.5*10^3, spaces and thousands spaces */
@@ -203,7 +203,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <div class="fl-fb" id="flFb"></div>
         <div class="fun-row fl-acts"><button class="fun-chip" id="flHint">Hint</button><button class="fun-chip" id="flShow">Show full solution</button>
           ${pv ? `<button class="fun-chip" id="flLive">Live view ▶</button>` : ""}
-          ${!opts.embedded && p.id && lessonFor(p.id) ? `<button class="fun-chip" id="flLes">Lesson</button>` : ""}</div>
+          ${!opts.embedded && p.id && lessonFor(p.id) ? `<button class="fun-chip" id="flLes">Lesson</button>` : ""}
+          ${p.lab && ctx.chemLab ? `<button class="fun-chip" id="flLab">${p.lab.mol ? "Open in the molecular lab" : "Open in Chemistry Lab"}</button>` : ""}</div>
         <div class="fl-live hidden" id="flLiveBox"></div><div class="fl-hints" id="flHints"></div><div class="fl-sol hidden" id="flSol">${sol}</div></div>`;
       const q = (id) => host.querySelector("#" + id);
       runAnim(q("flPAnim"), p.anim); runAnim(q("flSAnim"), p.solAnim);
@@ -220,6 +221,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (open && !live) { live = { type: pvId, params: Object.assign(FS.animDefaults(pvId), p.vizParams || {}), sliders: pv.params.map((x) => ({ k: x.k })) };
           box.innerHTML = `<h4>Live view</h4><p class="fl-dim">Every given is a slider. ${solved()[p.id] ? "" : "The answer shows once you have solved the problem."}</p>` + animHTML(live, "flLiveAnim", "live"); live.h = runAnim(q("flLiveAnim"), live, { quiz: !(p.id && solved()[p.id]) }); }
         if (open) requestAnimationFrame(() => box.scrollIntoView({ behavior: "smooth", block: "start" })); };
+      if (q("flLab")) q("flLab").onclick = () => { if (live && live.h && live.h.stop) live.h.stop(); ctx.chemLab(p.lab, p.title, () => {}); };
       if (q("flLes")) q("flLes").onclick = () => playLesson(lessonFor(p.id), 0);
     }
     function openProblem(p) { if (!p) return; const b = page(p.title, { label: "Problems", fn: ctx.openHub }); worksheet(b, p); }
@@ -593,6 +595,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         t2: "At a pin joint the forces must close into a triangle: that fixes the force in every member.",
         f: "\\sum F = 0, \\qquad \\sum M = 0", vars: [["F", "forces", "\\mathrm{N}"], ["M", "moments (force times lever arm)", "\\mathrm{N\\,m}"]],
         q: "A 2 N toy hangs 30 cm from the pivot of a mobile. How far on the other side must a 3 N toy hang, in cm?", ans: 20, unit: "cm" },
+      chem: { title: "Reaction rates", summary: "How concentration and temperature set the speed of a reaction", a1: "decay", a2: "barrier",
+        t1: "In a first-order reaction the same fraction of what is left reacts every second, so the amount falls by halves.",
+        t2: "Only collisions with enough energy get over the activation barrier. Heat the mixture and many more of them do.",
+        f: "[A] = [A]_0\\,e^{-k t}", vars: [["[A]", "concentration", "\\mathrm{mol/L}"], ["k", "rate constant", "\\mathrm{s^{-1}}"], ["t", "time", "\\mathrm{s}"]],
+        q: "A dye fades with k = 0.01 per second. What fraction is left after 100 s?", ans: 0.3679, unit: "" },
       thermo: { title: "Gas pressure and temperature", summary: "Molecules, pressure and the ideal gas law", a1: "molecules", a2: "engine",
         t1: "A gas is a crowd of molecules flying about. Their hits on the walls make the pressure; hotter means faster molecules and harder hits.",
         t2: "A heat engine takes heat from something hot, turns part of it into work and must reject the rest to something cold.",

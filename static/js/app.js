@@ -3874,6 +3874,12 @@
     }
     return o;
   }
+  /* a run whose answer is physically impossible (not a number, or below absolute zero) diverged: report it, never plot it */
+  function sweepImpossible(s) {
+    const U = s.U; for (let i = 0; i < U.length; i++) if (!isFinite(U[i])) return "the solver diverged (not a number)";
+    if (s.heat) { let lo = Infinity; for (let i = 0; i < s.m.n2; i++) lo = Math.min(lo, U[s.oT + i]); if (lo < 0) return "the solver diverged (temperature below absolute zero)"; }
+    return null;
+  }
   const SWEEP_OUT = [["Tmax", "Peak temperature", "temperature"], ["vmax", "Maximum speed", "velocity"], ["Q", "Flow rate (per unit depth)", "flowline"], ["dp", "Pressure difference (max − min)", "pressure"]];
   function sweepSheet() {
     const P = sweepParams(), studies = (st.sk.studies || []).filter((x) => P.some((p) => p.id === x.id));
@@ -3902,13 +3908,16 @@
       const cp = root.querySelector("#swCsv"); if (cp) cp.onclick = () => copyText(S.res.csv);
       root.querySelectorAll("[data-swrun]").forEach((b) => b.onclick = () => { const v = S.res.rows[+b.dataset.swrun].v; snapshot(); par.set(v); if (par.geo) { FS.regionsFollow(st.sk, () => FS.solveRelations(st.sk)); changed(); } else changed(false); closeSheet(); toast(`${par.label} = ${fU(v, par.q, 4)}: solving`); doSolve(true); });
       const c = root.querySelector("#swPlot"); if (c && S.res) plotSweep(c, S.res, S.out || "Tmax");
+      const gb = root.querySelector("#swGraph"); if (gb) gb.onclick = () => { const h = c && c._gp && c._gp.slice().sort((a, b) => b.t - a.t)[0];
+        if (h) FS.GP.open(h.key, h.info); else toast("Run the study first: the graph has no data yet", true); };
       root.querySelectorAll("[data-swo]").forEach((b) => b.onclick = () => { S.out = b.dataset.swo; sweepSheet(); });
     });
   }
   function sweepTable(res) {
     const cols = SWEEP_OUT.filter(([k]) => res.rows.some((r) => r.o[k] != null && isFinite(r.o[k])));
     const S = st.sweep; if (!cols.some(([k]) => k === S.out)) S.out = cols[0] && cols[0][0];
-    return `<h3>Results</h3>${chipRow("swo", cols.map(([k, l]) => [k, l]), S.out)}<canvas id="swPlot" style="width:100%;height:170px;border:1px solid var(--line);border-radius:10px"></canvas>
+    return `<h3>Results</h3>${chipRow("swo", cols.map(([k, l]) => [k, l]), S.out)}<canvas id="swPlot" aria-label="Design study graph" style="width:100%;height:210px;border:1px solid var(--line);border-radius:10px"></canvas>
+      <div class="btnrow"><button class="btn" id="swGraph">Graph settings…</button></div><p class="sub">Titles, axis limits and steps: tap the graph or use Graph settings. Auto follows the data.</p>
       <table class="kv"><tr><td><b>${res.label}</b></td>${cols.map(([, l]) => `<td><b>${l}</b></td>`).join("")}<td></td></tr>
       ${res.rows.map((r, i) => `<tr><td>${fU(r.v, res.q, 4)}</td>${cols.map(([k, , q]) => `<td>${r.err ? "–" : fU(r.o[k], q, 4)}</td>`).join("")}<td><button class="chip" data-swrun="${i}">Show</button></td></tr>`).join("")}</table>
       <div class="btnrow"><button class="btn" id="swCsv">Copy CSV</button></div>`;
@@ -3942,7 +3951,8 @@
           $("busyTitle").textContent = `Study: run ${i + 1} of ${vals.length} · ${fU(vals[i], par.q, 3)} · ${mesh.nt.toLocaleString()} elements`;
         }
         const s = new FS.Solver(mesh, st.sk, blog); current = s; s.onProgress = onSolveProgress;
-        try { await s.solve(); rows.push({ v: vals[i], o: sweepOutputs(s) }); }
+        try { await s.solve(); const bad = sweepImpossible(s);
+          rows.push(bad ? { v: vals[i], o: {}, err: bad } : { v: vals[i], o: sweepOutputs(s) }); }
         catch (e) { if (e.message === "cancelled") { cancelled = true; break; } rows.push({ v: vals[i], o: {}, err: e.message }); }
       }
     } finally {

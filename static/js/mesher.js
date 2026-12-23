@@ -393,7 +393,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (let t = 0; t < T.length; t += 3) {
       const a = P[T[t]], b = P[T[t + 1]], c = P[T[t + 2]];
       const ar = 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
-      if (Math.abs(ar) < 1e-12 * hmin * hmin) continue;
+      // flat (collinear) triangles: corners on one straight line, e.g. across the gap between fin tips at one height.
+      // Judged against the triangle's own longest edge, so it works in any units (in metres rounding leaves ~1e-18 m²)
+      const l2 = Math.max((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2, (c[0] - b[0]) ** 2 + (c[1] - b[1]) ** 2, (a[0] - c[0]) ** 2 + (a[1] - c[1]) ** 2);
+      if (Math.abs(ar) < 1e-12 * hmin * hmin || Math.abs(ar) < 1e-9 * l2) continue;
       const gx = (a[0] + b[0] + c[0]) / 3, gy = (a[1] + b[1] + c[1]) / 3;
       const af = T[t] < bp.length && T[t + 1] < bp.length && T[t + 2] < bp.length ? arcFace(T[t], T[t + 1], T[t + 2]) : null;
       const f = af != null ? af : insideF(gx, gy);
