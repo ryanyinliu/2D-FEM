@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* supersonic.js - compressible-flow examples: projectiles and re-entry bodies, aircraft parts, and the classic
    validation cases (shock tube, oblique shock, expansion fan, Mach 3 step, shock diffraction). All in air as an
    ideal gas; geometry in metres. Axisymmetric models are drawn in the upper half plane with the axis on y = 0. */

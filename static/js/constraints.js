@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* constraints.js - persistent sketch relations and dimensions (SolidWorks style)
    Unknowns: the entity parameters (line x0 y0 x1 y1; circle cx cy r; arc cx cy r a0 sweep).
    Points:   line p0 p1 · arc c s(start) t(end) · circle c.

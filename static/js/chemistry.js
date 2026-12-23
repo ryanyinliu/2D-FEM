@@ -1,4 +1,6 @@
-/* chemistry.js - 2-D reaction-diffusion of several chemical species (FluidSim 2D Chemistry Lab).
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* chemistry.js - 2-D reaction-diffusion of several chemical species (Multiphysics Studio Student Chemistry Lab).
 
    For every species i, in the liquid and gas areas of the sketch:
        dC_i/dt = div(D_i grad C_i) + R_i(C_1..C_n, T) + S_i(x, y)

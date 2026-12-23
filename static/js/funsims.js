@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* funsims.js - real-time visual simulations for fun mode (no mesh, no solve):
    FunStruct  - an elastic body on a lattice (position-based dynamics): push or pull it with a finger, it bends,
                 and glows with strain (a von Mises-like measure); can crack when over-stretched.

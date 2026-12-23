@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* sketchtools.js - SolidWorks-style sketch operations on FS.Sketch
    trim (power trim at a tap), cut (shape subtraction), clean-up of pieces that bound nothing,
    fillet, chamfer, mirror, linear and circular patterns, offset, polygon and slot primitives.

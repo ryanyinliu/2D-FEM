@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* probviz-statics.js - the statics & trusses problems' figures and live views (see probviz.js). The trusses are
    solved joint by joint with a small pin-jointed truss solver (FS.trussSolve, direct stiffness), so every member
    is coloured by its own tension or compression; the hand answer is checked against it. */

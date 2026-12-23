@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* mechanisms.js - twenty engineering mechanisms as ready-to-run models (SI units, laminar regime).
    Each builder returns a sketch; FS.MECHANISMS lists them with a short explanation for the Examples menu.
    Geometry is in metres; every model states its Reynolds number so the user knows the flow is laminar. */

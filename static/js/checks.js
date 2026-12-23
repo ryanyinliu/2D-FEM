@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* checks.js - pre-solve checks: problems that would make a run fail or give nonsense, found before it starts.
    FS.preflight(sk, mesh?) returns [{ level: "error" | "warn" | "info", msg, ents?: [ids] }]. Errors block the
    run (the solve would fail or the answer is undefined); warnings let you run anyway. */

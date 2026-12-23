@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* lessons.js - step-through animated lessons for fun mode, built-in and user-made.
    FS.mathHTML(text)     text with $inline$ and $$display$$ LaTeX (KaTeX), **bold**, blank line = new paragraph
    FS.texHTML(tex, disp) one LaTeX snippet

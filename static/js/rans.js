@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* rans.js - Spalart-Allmaras one-equation turbulence model (RANS) on the finite-element flow solver.
    The working variable nu~ (P1, on the mesh vertices) obeys (Spalart & Allmaras 1992, with the 2012 limiter on
    the modified vorticity and the "negative" branch for robustness, Allmaras, Johnson & Spalart, ICCFD7):

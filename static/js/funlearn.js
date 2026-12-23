@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* funlearn.js - the learning side of fun mode: step-through lessons (player), guided problem worksheets,
    pre-solved FEM checks and a lesson editor for teachers and students. Lessons made in the editor use the
    same format, animations and player as the built-in ones (lessons.js), so they look the same.
@@ -780,7 +782,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         .result { margin: 8px 0; padding: 6px 12px; border: 1px solid #3a9d6a; background: #effaf3; border-radius: 8px; } footer { margin-top: 18px; font: 11px system-ui, sans-serif; color: #8a93a0; text-align: center; }
         @media print { body { padding: 0; max-width: none; } }</style></head><body>
         <header><h1>${esc(l.title || "Lesson")}</h1><p class="meta">${esc(CATN[l.cat] || "")} · ${esc(LEVN[l.level] || "")}${l.summary ? " · " + esc(l.summary) : ""}</p><div class="name">Name <span></span> Date <span></span></div></header>
-        ${body}${prob}${key}<footer>Made with FluidSim 2D</footer></body></html>`;
+        ${body}${prob}${key}<footer>Made with Multiphysics Studio Student</footer></body></html>`;
     };
     async function handoutPage(l, back) {
       const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());

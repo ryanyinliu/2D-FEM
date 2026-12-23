@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* reaxworker.js - runs ReaxFF molecular dynamics off the page thread for the molecular lab (molui.js).
    Messages in:  {type:"init", spec}  {type:"run", on}  {type:"set", o}  {type:"frames"}
    Messages out: {type:"frame", s, hist}  {type:"frames", frames, el, box}  {type:"error", message} */

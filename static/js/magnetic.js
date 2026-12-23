@@ -1,4 +1,6 @@
-/* magnetic.js - 2D magnetostatics for electric-machine design (FluidSim 2D motor module).
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* magnetic.js - 2D magnetostatics for electric-machine design (Multiphysics Studio Student motor module).
    Unknown: the magnetic vector potential A_z on the P2 mesh;  B = curl A = (dA/dy, -dA/dx).
        div( nu(|B|) grad A ) = -J  - curl(nu_m B_r)        (nu = 1/mu)
    - nonlinear electrical steel: B(H) = mu0 H + Js (2/pi) atan(pi (mu_i - 1) mu0 H / (2 Js)) (Langevin-like

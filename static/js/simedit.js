@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* simedit.js - the teacher's simulation editor (Teachers > lesson builder > a step's animation > Simulation result).
    Pick a ready-made study (or bring one over from the Simulation screen), set its values, solve it on a coarse lesson
    mesh, review the coloured result, pin labels taken from it (a point, the maximum, the minimum, a named probe), drag

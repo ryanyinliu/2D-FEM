@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* Phone and tablet models -> mesh size limit.
    Each row: brand, model, chip, RAM (GB, base variant), relative speed s (Snapdragon 8 Gen 1 = 1, single-core JavaScript),
    and model codes for auto-detection (Android reports e.g. "SM-S928B" or "Pixel 8 Pro" in the WebView user agent).

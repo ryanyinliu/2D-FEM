@@ -1,4 +1,6 @@
-/* reaxff.js - ReaxFF reactive force field and molecular dynamics (FluidSim 2D Chemistry Lab, molecular mode).
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* reaxff.js - ReaxFF reactive force field and molecular dynamics (Multiphysics Studio Student Chemistry Lab, molecular mode).
 
    ReaxFF (van Duin, Dasgupta, Lorant & Goddard 2001; Chenoweth, van Duin & Goddard 2008) describes bonds by a
    continuous bond order computed from distance alone, so bonds form and break during the simulation:

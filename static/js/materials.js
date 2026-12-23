@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* materials.js - material property library (SI) and the optional online search (Wikidata).
    Each material: { id, name, cat, kind: "fluid" | "solid" | "void", rho [kg/m3], cp [J/(kg K)], k [W/(m K)],
                     mu [Pa s] (fluids), beta [1/K] (fluids, thermal expansion), src }.

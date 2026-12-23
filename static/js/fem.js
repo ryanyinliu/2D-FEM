@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* fem.js - Taylor-Hood P2-P1 Galerkin FEM: steady incompressible
    Navier-Stokes + energy (Boussinesq), isoparametric curved edges,
    Newton-Raphson with line search and convection continuation.

@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* probviz-mech.js - the mechanics & dynamics problems' figures and live views (see probviz.js). Each live view
    moves the problem's own set-up by its own equations of motion, starting from the given values. */
 (function (FS) {

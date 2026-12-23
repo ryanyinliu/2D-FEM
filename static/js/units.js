@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* units.js - physical quantities, unit systems and conversions.
    Everything is stored and solved in SI (m, kg, s, K, Pa, W). Values are converted only for display
    and input: v_SI = v_display * f + o. Every number shown in the app goes through FS.U.fmt(v, quantity)

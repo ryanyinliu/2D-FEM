@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* probviz.js - every bank problem's own figure and live view.
    Each problem (problems.js) gets
      fig(g, W, H, P)        a still, textbook-style diagram: the setup, supports, loads, flow, dimensions, with the

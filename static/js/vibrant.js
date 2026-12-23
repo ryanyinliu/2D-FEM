@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* vibrant.js - real-time interactive flow for "super vibrant mode".
    A fast grid solver (stable fluids: semi-Lagrangian advection, pressure projection by Jacobi iterations,
    Boussinesq buoyancy, vorticity confinement) on the model's own geometry: fluid areas flow, solid areas

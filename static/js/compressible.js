@@ -1,4 +1,6 @@
-/* compressible.js - compressible Navier-Stokes / Euler solver (ideal gas) for FluidSim 2D.
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* compressible.js - compressible Navier-Stokes / Euler solver (ideal gas) for Multiphysics Studio Student.
    Cell-centred finite volumes on the fluid triangles of the app's mesh:
    - inviscid flux: HLLC (Toro) with Einfeldt wave speeds; MUSCL reconstruction of (rho, u, v, p) from
      Green-Gauss gradients with the Venkatakrishnan limiter (second order, shock capturing)

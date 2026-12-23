@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* simdraw.js - the quick sketcher inside the teacher's simulation editor: draw a part (rectangle, circle or
    polygon), cut holes in it, tap each edge to fix it, load it, heat or cool it, or let fluid in and out.
    The drawing is P.m of the "custom" lesson study (lessonsim.js), solved on the lesson mesh like any study.

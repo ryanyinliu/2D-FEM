@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* problems.js - guided physics worksheets for fun mode (students).
    Every problem lists ALL the data needed to solve it in a table (geometry, conditions, material properties,
    constants), the formulas used with a description of every variable, and a step-by-step worked solution.

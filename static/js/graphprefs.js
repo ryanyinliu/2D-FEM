@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* Graph settings: every graph in the app can be given its own title, axis titles, axis limits and tick step.
    Tap (or click) a graph to open them. Anything left empty is Auto: the axis follows the data, as before.
 

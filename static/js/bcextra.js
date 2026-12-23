@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* bcextra.js - expressions for profile boundary conditions, and heat-transfer correlations.
    Expressions: numbers, + - * / ^, parentheses, variables x y (position, SI m), s (0..1 along the edge),
    r (distance from the origin, m), functions sin cos tan asin acos atan sinh cosh tanh exp log ln sqrt abs

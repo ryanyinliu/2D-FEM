@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* labels.js - explanation labels on a result plot: automatic labels (hottest / coldest point, fastest flow,
    each heated or solid part, inlets and outlets) and the user's own labels, drawn as bubbles with a leader
    arrow to the labelled point. Two layouts: "near" (bubbles around their targets, no overlaps, clear of

@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* airfoil.js - 2D airfoil analysis on the finite-element flow solver.
    A NACA 4-digit section (closed trailing edge, cosine spacing) in a far field 10 chords upstream, above and
    below and 20 chords downstream. The angle of attack turns the free stream (the far-field velocity), not the

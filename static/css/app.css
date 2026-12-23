@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 :root {
   --bar: #123047; --bar2: #1c4566; --acc: #1e88e5; --acc2: #e8f1fc; --ink: #1a2330; --mut: #5d6b7a;
   --line: #d9e0e7; --bg: #f4f6f8; --warn: #d84315; --ok: #2e7d32;
@@ -670,7 +672,7 @@ body.hl-on #scrim { background: transparent; }
 #mol .msearch { width: 100%; height: 44px; border-radius: 22px; border: 1px solid #3a4a5a; background: #17212b; color: #e6edf3; padding: 0 16px; font: 15px system-ui; box-sizing: border-box; }
 #mol .mpick { grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
 #mol .mprow { display: grid; grid-template-columns: 1fr 48px; gap: 6px; background: #17212b; border: 1px solid #2c3a48; border-radius: 12px; padding: 2px; }
-#mol .mprow.off { opacity: .55; }
+#mol .mprow.off > .mpm, #mol .mprow.off > .mpadd { opacity: .55; }
 #mol .mprow .mpm { border: 0; background: transparent; padding: 8px 10px; }
 #mol .mprow .mform { color: #e6edf3; font-size: 13.5px; }
 #mol .mprow .mpadd { width: 44px; height: 44px; align-self: center; border-radius: 22px; border: 1px solid #1e88e5; background: #1e88e5; color: #fff; font: 700 22px system-ui; justify-content: center; align-items: center; padding: 0; }
@@ -714,3 +716,8 @@ body.theme-dark .chverdict.ok { background: #1b3a24; color: #a5d6a7; } body.them
 .chready .chri { display: grid; grid-template-columns: 22px 1fr; text-align: left; border: 0; background: none; color: var(--ink); font: inherit; padding: 4px 0; min-height: 32px; cursor: pointer; }
 .chready .chri span { color: var(--mut); font-weight: 700; } .chready .chri.ok span { color: var(--ok); }
 .chready .chri small { grid-column: 2; color: var(--warn); font-size: 12.5px; } .chready .chri:disabled { cursor: default; opacity: 1; }
+
+#mol .mprev { width: 100%; height: 170px; display: block; border-radius: 10px; background: radial-gradient(circle at 50% 45%, #1b2a3a, #0e1824); margin: 2px 0 6px; }
+#mol .mpmiss { color: #ffcc80; } #mol .mlink { background: none; border: 0; padding: 0; color: #64b5f6; font: inherit; text-decoration: underline; cursor: pointer; }
+.notice { border-bottom: 1px solid var(--line, #d8dee6); } .notice summary { display: flex; justify-content: space-between; gap: 10px; padding: 10px 2px; cursor: pointer; min-height: 44px; align-items: center; }
+.notice .meta { opacity: .7; font-size: 12.5px; white-space: nowrap; } .lictext { white-space: pre-wrap; font: 11.5px/1.45 ui-monospace, monospace; max-height: 50vh; overflow: auto; background: rgba(127,127,127,.08); padding: 10px; border-radius: 8px; }

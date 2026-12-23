@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* Lesson simulations: the light simulation package for the education side.
    A teacher picks a ready-made study (or sends one over from the Simulation screen), sets its values, solves it on a
    coarse "lesson" mesh with the app's own solvers (a second or two), reviews the result and drops it into a lesson

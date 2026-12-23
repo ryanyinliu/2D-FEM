@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* sparse.js - sparse direct LU with partial pivoting (left-looking,
    Gilbert-Peierls as in CSparse cs_lu) + geometric nested-dissection
    fill-reducing column ordering. */

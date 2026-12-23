@@ -1,4 +1,6 @@
-/* chemui.js - the Chemistry Lab screens (FluidSim 2D): the same guided steps as every simulation
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* chemui.js - the Chemistry Lab screens (Multiphysics Studio Student): the same guided steps as every simulation
    (Sketch → Setup → Mesh → Solve → Results), with chemistry in the menus:
      Solve → Physics        species (library or your own), reactions (library or typed, checked for balance,
                             units of k shown), temperature, run time and time step, scheme, concentration units

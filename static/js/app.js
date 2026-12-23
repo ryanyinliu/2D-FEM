@@ -1,4 +1,6 @@
-/* app.js - mobile UI for FluidSim 2D */
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* app.js - mobile UI for Multiphysics Studio Student */
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -2051,7 +2053,7 @@
       const name = { speed: "Speed |u|", u: "Velocity u", v: "Velocity v", p: "Pressure p", vort: "Vorticity ω", diss: "Viscous dissipation Φ (energy loss)", T: "Temperature T", mach: "Mach number M", rho: "Density ρ", schlieren: "Numerical schlieren", pt: "Total pressure p₀", vm: "von Mises stress", disp: "Displacement |u|", ux: "Displacement uₓ", uy: "Displacement u_y", sxx: "Stress σₓ", syy: "Stress σ_y", sxy: "Shear stress τ_xy", s1: "Max. principal stress σ₁", s2: "Min. principal stress σ₂", stt: "Hoop stress σ_θ", sf: "Safety factor", bmag: "Flux density |B|", bx: "Flux density Bₓ", by: "Flux density B_y", az: "Vector potential A_z (flux lines)", jz: "Current density J_z" }[st.field];
       g.fillText(`${name} ${U.label(FIELD_Q[st.field])}${s.nframes > 1 ? `  ·  t = ${fU(s.t, "time")}` : ""}`, fs, top / 2);
       g.font = `400 ${Math.round(fs * 0.75)}px system-ui, sans-serif`; g.textAlign = "right"; g.globalAlpha = 0.7;
-      g.fillText("FluidSim 2D", W - fs, top / 2); g.globalAlpha = 1; g.textAlign = "left";
+      g.fillText("Multiphysics Studio Student", W - fs, top / 2); g.globalAlpha = 1; g.textAlign = "left";
     }
     if (D.picBar) {
       // bar across the bottom; min / field name / max underneath (never clipped)
@@ -2082,12 +2084,12 @@
     return c;
   }
   async function exportPicture(c) {
-    const name = `FluidSim2D_${st.field}_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`;
+    const name = `MultiphysicsStudio_${st.field}_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`;
     const P = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins;
     if (P && P.Filesystem && P.Share) {                       // Android: write to cache, then the share sheet (Save to device / Photos / Drive …)
       const b64 = c.toDataURL("image/png").split(",")[1];
       const w = await P.Filesystem.writeFile({ path: name, data: b64, directory: "CACHE" });
-      await P.Share.share({ title: "FluidSim 2D picture", files: [w.uri], dialogTitle: "Save or share the picture" });
+      await P.Share.share({ title: "Multiphysics Studio Student picture", files: [w.uri], dialogTitle: "Save or share the picture" });
       return "shared";
     }
     const blob = await new Promise((r) => c.toBlob(r, "image/png"));
@@ -3179,6 +3181,7 @@
         snapshot(); setAreaMaterial(fi, m); toast(`Area ${fi + 1}: ${m.name}`); regionSheet(fi);
       };
       const lib = root.querySelector("#bLib"); if (lib) lib.onclick = () => { st.customKind = null; customMatSheet(fi, base, note); };
+      root.querySelector("#bLegal").onclick = legalSheet; root.querySelector("#bNotices").onclick = () => noticesSheet(menuSheet);
       root.querySelector("#bSave").onclick = () => {
         const m = readM();
         if (!valid(m)) return toast(`Enter ρ, c_p, k${kind === "fluid" ? " and μ" : ""} (all > 0)`, true);
@@ -3471,7 +3474,7 @@
     openSheet(`<h2>Fully define sketch</h2>
       <div class="sub">${dof === 0 ? "The sketch is fully defined: every point is fixed by relations and dimensions." : dof != null ? `<b>${dof}</b> degree(s) of freedom left: the geometry can still move without breaking a relation.` : "The sketch is too large to count degrees of freedom."}
       ${free.length ? ` ${free.length} edge(s) carry no relation at all (highlighted).` : ""}</div>
-      <div class="sub">To define it the SolidWorks way, add dimensions and relations (Define → Smart dimension / Add relations). Or fix everything where it is now:</div>
+      <div class="sub">To define it the usual CAD way, add dimensions and relations (Define → Smart dimension / Add relations). Or fix everything where it is now:</div>
       <div class="btnrow"><button class="btn" id="fClose">Close</button><button class="btn" id="fFix" ${dof === 0 ? "disabled" : ""}>Fix all edges in place</button><button class="btn primary" id="fDim" ${dof === 0 ? "disabled" : ""}>Add dimensions</button></div>`, (root) => {
       root.querySelector("#fClose").onclick = closeSheet;
       root.querySelector("#fDim").onclick = () => {          // every size and position, measured as drawn; never over-defines
@@ -3486,19 +3489,35 @@
     });
   }
 
-  /* Legal notice (Settings → Legal): the end-user licence for store buyers; the third-party notice stays as its license requires */
+  /* Legal (Settings → Legal, Menu → About): the end-user licence agreement and the third-party licences (full texts in notices.js) */
   function legalSheet() {
     const y = new Date().getFullYear();
     openSheet(`<h2>License agreement</h2>
-      <p class="sub">FluidSim 2D, including its software, examples, documentation and images, is © ${y} FluidSim2D. All rights reserved. By installing or using the app you agree to these terms.</p>
-      <p><b>License.</b> FluidSim2D grants you a personal, non-exclusive, non-transferable license to install and use the app on devices you own or control, for personal, educational or commercial work, under the terms of the store you obtained it from (for Google Play, its Terms of Service). Results, pictures and data you create with the app are yours.</p>
-      <p><b>Restrictions.</b> Do not copy, resell, rent, sublicense or redistribute the app or its installation files, and do not modify, decompile or reverse-engineer it, except where the law allows this regardless of this agreement.</p>
-      <p><b>No warranty.</b> The app is provided “as is”, without warranty of any kind. Simulation results are approximations of physical behavior: check them independently (by hand calculation, testing or certified software) before relying on them for design, safety or financial decisions.</p>
-      <p><b>Limitation of liability.</b> To the extent permitted by law, FluidSim2D is not liable for any indirect, incidental or consequential loss or damage arising from the use of the app, and its total liability is limited to the price you paid for it. Nothing here limits rights you have under consumer law.</p>
-      <p><b>Privacy.</b> The app runs entirely on your device, needs no account, shows no ads and collects no personal data. The optional online material search sends only the word you type to Wikidata.</p>
-      <p class="sub"><b>Third-party software.</b> Includes Delaunator (ISC License, © Mapbox) and robust-predicates (Unlicense); their notices are in ☰ Menu → About and remain under their own licenses.</p>
-      <p class="sub"><b>Third-party data.</b> The molecule library of the Chemistry Lab is a subset of ChEMBL (EMBL-EBI, https://www.ebi.ac.uk/chembl, release chembl_37), licensed under Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0); that subset, with 3D shapes added, remains under CC BY-SA 3.0. The ReaxFF force fields are those distributed with LAMMPS; cite their papers when you publish results.</p>
-      <div class="btnrow"><button class="btn primary" id="lgOk">Close</button></div>`, (root) => { root.querySelector("#lgOk").onclick = closeSheet; });
+      <p class="sub">Multiphysics Studio Student, including its software, examples, lessons, problems, documentation and images, is © ${y} Ryan Liu. All rights reserved, except for the third-party components and data listed under <i>Third-party licences</i>, which stay under their own licences. By installing or using the app you agree to these terms.</p>
+      <p><b>1. Licence.</b> You get a personal, non-exclusive, non-transferable licence to install and use the app on devices you own or control, for study, teaching, personal or professional work, under the terms of the store you obtained it from (for Google Play, its Terms of Service, including Family Library where offered). Results, pictures, sketches, lessons and data you create with the app are yours.</p>
+      <p><b>2. Ownership.</b> The app is licensed, not sold. Ryan Liu owns the app and all copyright and other rights in it: its source code, its solvers, its examples, lessons, problems, figures, texts, designs and screens. The app is protected by copyright law and international treaties (the Berne Convention and the WIPO Copyright Treaty). Buying it gives you only the licence in section 1.</p>
+      <p><b>3. No copying or resale.</b> Unless Ryan Liu agrees in writing, you may not: (a) copy the app, its installation files or any part of its code or content, except the automatic copies your device and the store make to install and back it up; (b) sell, resell, rent, lend, sublicense, share, publish or distribute the app or a copy of it, in whole or in part, for money or for free, including on other app stores, websites and file-sharing services; (c) modify, translate, decompile, disassemble or reverse-engineer it, or extract its code, solvers, examples, lessons, problems or images to use in another product; (d) publish a modified, renamed or re-signed version; (e) remove or change any copyright notice; or (f) get around any licence check or other technical protection. These limits apply except where the law expressly allows an act regardless of an agreement (for example, decompiling to make an independent program work with this one, where the law permits it). They do not apply to the open-source components and the open data in the app: you keep every right their licences give you (for example to copy, adapt and share the ChEMBL molecule data under CC BY-SA 3.0). Teachers may share lessons, problems and handouts they made themselves, and printed handouts from the app, with their own students.</p>
+      <p><b>4. Enforcement.</b> Copying or reselling the app without permission is copyright infringement. Ryan Liu may report infringing copies to Google Play, other stores and hosting services for removal, and may claim damages and other remedies the law provides. Any use outside this licence ends it at once (section 11).</p>
+      <p><b>5. Education and estimates only.</b> The app is a learning and estimating tool. Simulation results are approximations: check them independently (hand calculation, testing, certified software or a qualified engineer) before relying on them for design, safety, legal or financial decisions. It is not certified for any regulated use. The molecule library describes drugs and chemicals for education only: it is <b>not medical advice</b>; never use it to choose, dose or take a medicine. Reactions shown are simulated at extreme conditions and are not instructions for handling chemicals.</p>
+      <p><b>6. No warranty.</b> To the extent permitted by law, the app is provided “as is”, without warranty of any kind, express or implied, including merchantability, fitness for a particular purpose and non-infringement.</p>
+      <p><b>7. Limitation of liability.</b> To the extent permitted by law, Ryan Liu is not liable for indirect, incidental, special or consequential loss (including lost data, profit or business) arising from the use of the app, and total liability is limited to the price you paid for it. Nothing in this agreement excludes or limits liability for death or personal injury caused by negligence, for fraud, or any other liability that cannot be limited by law, and nothing affects your statutory rights as a consumer (for example, in the EU and UK, the right to a product that conforms to its description).</p>
+      <p><b>8. Refunds and updates.</b> Purchases and refunds are handled by the store under its refund policy. Updates may change or add features; this agreement applies to them.</p>
+      <p><b>9. Privacy.</b> The app runs on your device, needs no account, shows no ads and collects no personal data. Two optional features use the internet: the material search sends only the word you type to Wikidata, and the molecular lab downloads its force-field files from GitHub (LAMMPS) the first time you use it. See the privacy policy on the store page.</p>
+      <p><b>10. Trademarks.</b> “Multiphysics Studio Student” and its logo identify Ryan Liu's app; do not use them for other products. Names of other products, companies and drugs mentioned in the app belong to their owners and are used only to identify them; no endorsement is implied.</p>
+      <p><b>11. Ending.</b> This licence ends at once if you break these terms; you must then stop using the app and delete every copy. Sections 2 to 7, 10 and 12 continue.</p>
+      <p><b>12. Governing law.</b> This agreement is governed by the laws of the United States and of the U.S. state where Ryan Liu lives, without regard to conflict-of-law rules. If you are a consumer, you also keep the protection of the mandatory laws of the country where you live, and you may bring a claim there.</p>
+      <p><b>13. Contact and permission requests.</b> To ask for permission (for example, a site licence for a school), or to report a copy sold or shared without permission: Ryan Liu, ryanyinliu@gmail.com.</p>
+      <div class="btnrow"><button class="btn" id="lgTp">Third-party licences</button><button class="btn primary" id="lgOk">Close</button></div>`, (root) => { root.querySelector("#lgOk").onclick = closeSheet; root.querySelector("#lgTp").onclick = () => noticesSheet(legalSheet); });
+  }
+  /* every third-party component and dataset, with its full licence text (notices.js) */
+  function noticesSheet(back) {
+    const N = FS.NOTICES || { software: [], data: [] }, e = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const item = (x, i, k) => `<details class="notice"><summary><b>${e(x.name)}</b><span class="meta">${e(x.license)}</span></summary><pre class="lictext" id="lic${k}${i}">${e(x.text)}</pre></details>`;
+    openSheet(`<h2>Third-party licences</h2>
+      <p class="sub">Multiphysics Studio Student is built with the open-source software and open data below. Each stays under its own licence; tap one to read it in full.</p>
+      <h3>Software</h3>${N.software.map((x, i) => item(x, i, "s")).join("")}
+      <h3>Data</h3>${N.data.map((x, i) => item(x, i, "d")).join("")}
+      <div class="btnrow"><button class="btn primary" id="ntBack">Back</button></div>`, (root) => { root.querySelector("#ntBack").onclick = () => (back ? back() : closeSheet()); });
   }
   /* Settings (gear in the top bar): everything that changes how the app looks and behaves */
   function settingsSheet() {
@@ -3545,10 +3564,10 @@
       <h3>Sketch</h3><div class="btnrow"><button class="btn" id="bNew">New blank</button><button class="btn" id="bJson">Import / export</button>${LS.get("fsm.current.bak", null) ? '<button class="btn" id="bRecover">Recover last sketch</button>' : ""}</div>
       <h3>Settings</h3>${chipRow("mode", [["simple", "Simple mode (shapes)"], ["advanced", "Advanced mode (sketch tools)"]], MODE)}<div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bLook">Appearance</button><button class="btn" id="bKeys2">Keys</button><button class="btn" id="bBg">Background solving</button></div>
       <h3>About</h3>
-      <p class="sub">FluidSim 2D v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
+      <p class="sub">Multiphysics Studio Student v${FS.VERSION} · P2–P1 Taylor–Hood Galerkin finite elements · steady incompressible Navier–Stokes + conjugate heat transfer (fluids and solids, Boussinesq), Newton–Raphson with continuation. Runs entirely on your device: works offline, no account, no ads, collects no data. The optional online material search sends only your search word to Wikidata.</p>
       <p class="sub">Validated against Ghia et al. (1982), de Vahl Davis (1983) and Schäfer &amp; Turek (1996) benchmarks; every run reports its own mass and energy balance.</p>
-      <p class="sub"><b>Molecule data.</b> ChEMBL data is from http://www.ebi.ac.uk/chembl - the version of ChEMBL is chembl_37. Licensed CC BY-SA 3.0 (creativecommons.org/licenses/by-sa/3.0). Mendez D et al., ChEMBL: towards direct deposition of bioassay data, Nucleic Acids Res. 47, D930–D940 (2019). The app's subset keeps the ChEMBL IDs; its 3D shapes are made with RDKit (BSD licence).</p>
-      <p class="sub"><b>Open-source notice.</b> Includes Delaunator (github.com/mapbox/delaunator), which bundles robust-predicates (Unlicense).<br><br>ISC License<br><br>Copyright (c) 2026, Mapbox<br><br>Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.<br><br>THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>`, (root) => {
+      <p class="sub">© ${new Date().getFullYear()} Ryan Liu. <b>Molecule data:</b> ChEMBL data is from http://www.ebi.ac.uk/chembl - the version of ChEMBL is chembl_37 (CC BY-SA 3.0; Mendez et al., Nucleic Acids Res. 47, D930–D940, 2019). Education only, not medical advice.</p>
+      <div class="btnrow"><button class="btn" id="bLegal">License agreement</button><button class="btn" id="bNotices">Third-party licences</button></div>`, (root) => {
       root.querySelectorAll("[data-mot]").forEach((b) => b.onclick = () => { const X = FS.MOTORS[+b.dataset.mot]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-chx]").forEach((b) => b.onclick = () => openChemExample(+b.dataset.chx));
       root.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { const X = FS.STRUCTURAL[+b.dataset.st]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
@@ -3598,7 +3617,7 @@
   }
 
   function helpSheet() {
-    openSheet(`<div class="help"><h2>How to use FluidSim</h2><ol>
+    openSheet(`<div class="help"><h2>How to use Multiphysics Studio Student</h2><ol>
       <li><b>Sketch</b>: pick Line, Rectangle, Circle or an arc tool and tap. Press and drag to aim with the magnifier; points snap to corners, mid/centre points and the grid. Lines chain: tap the first point (or <i>Close shape</i>) to close. <b>Type XY</b> enters exact points: x, y · polar r, θ · length & angle · Δx, Δy · between two points. Red rings mark open ends.</li>
       <li><b>Setup</b>: every closed area is detected automatically and filled with a material (outer areas air, enclosed areas aluminium). Tap inside an area to pick its material from the library (solids, liquids, gases) or make it empty (a hole). Tap an edge for its flow BC (wall, moving wall, inlet, outlet, slip) and heat BC (insulated, temperature, flux, convection). A line across an area splits it into two areas.</li>
       <li><b>Solve</b>: set gravity, reference temperature and mesh size in <i>Physics</i>; refine the mesh in <i>Refine</i>; then tap <i>Solve</i>. Solids conduct heat, fluids flow (conjugate heat transfer).</li>
@@ -3740,7 +3759,7 @@
     st.progress = null; lastNative = 0;
     const N = solveNative(); if (!N) return;
     try {
-      const r = await N.start({ title: "FluidSim 2D is solving", overlay: overlayOn() });
+      const r = await N.start({ title: "Multiphysics Studio Student is solving", overlay: overlayOn() });
       if (overlayOn() && r && !r.overlayPermission && !LS.get("fsm.overlayHint", false)) { LS.set("fsm.overlayHint", true); toast("Tip: ☰ → Background solving → allow the floating progress bubble over other apps", false, 6000); }
     } catch (e) { /* solving works without the service; it just may pause in the background */ }
   }
@@ -4371,7 +4390,7 @@
   const FUN = FS.FunMode ? FS.FunMode({ LS, toast, vibrant: (sk, S, cb) => vibEnter(sk, S, cb),
     engineering: () => { render(); if (helpDue) { helpDue = false; LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); } },
     chemistry: () => { render(); chemStartSheet(); },
-    toSim: (cb, skj) => teachBridge(cb, skj) }) : null;
+    toSim: (cb, skj) => teachBridge(cb, skj), chemLab: (lab, title, done) => chemLabBridge(lab, title, done) }) : null;
   if (FUN) FUN.boot(); else if (firstRun) { LS.set("fsm.seenHelp", true); setTimeout(helpSheet, 300); }
   window.__fun = FUN;
 
@@ -4395,6 +4414,22 @@
     $("tbCancel").onclick = () => end(null);
     window.__teachBridge = { cancel: () => end(null) };
     render();
+  }
+  /* Learning: a chemistry problem's own model in the Chemistry Lab (field) or the molecular lab (mol); a bar leads back */
+  function chemLabBridge(lab, title, done) {
+    if (lab && lab.mol) { FS.MolUI.openLab({ chart, toast, onClose: done }, lab.mol, title); return; }
+    const make = lab && FS.CHEM_PROBLEM_LABS && FS.CHEM_PROBLEM_LABS[lab.field]; if (!make) { done(); return; }
+    let bar = $("teachBar"); if (bar) bar.remove();
+    const prev = { j: st.sk.toJSON(), name: st.docName }, X = make();
+    snapshot(); loadSketch(exDims(X.sk), null); setTab("solve");
+    exInfo(X.name, X.about, X.next || "Tap <b>Solve ▶</b>, then <b>Results</b>: the amounts against time answer the problem.");
+    bar = document.createElement("div"); bar.id = "teachBar"; bar.className = "chembar"; document.body.appendChild(bar);
+    bar.innerHTML = `<span class="tb-t"><b>Problem: ${String(title || "").replace(/</g, "&lt;")}</b><i>Solve the model, then compare with your answer.</i></span><button id="tbCancel" class="tb-go">Back to the problem</button>`;
+    const upd = () => { const t = $("tabs"), r = t && t.getBoundingClientRect(); if (r && r.height) bar.style.top = Math.round(r.bottom + 8) + "px"; };
+    upd(); const iv = setInterval(() => { if (!document.body.contains(bar)) { clearInterval(iv); return; } upd(); }, 400);
+    const end = () => { clearInterval(iv); bar.remove(); window.__teachBridge = null;
+      setTimeout(() => { try { loadSketch(FS.Sketch.fromJSON(prev.j), prev.name); } catch (e) { /* keep the lab model */ } }, 0); done(); };
+    $("tbCancel").onclick = end; window.__teachBridge = { cancel: end }; render();
   }
   function onBack() {
     if (VIB.on) { vibExit(); return; }                       // Back always leaves vibrant mode

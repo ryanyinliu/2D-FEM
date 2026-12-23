@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* animedit.js - the teacher's editor for their own animations (customanim.js).
    FS.animEditor(env, spec, done): env = { page(title, back, extra) -> body, note(msg) }; done(spec | null).
    The stage shows the animation at the time on the timeline. Tap an object to select it and drag it; dragging a drawn

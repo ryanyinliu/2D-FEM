@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* geometry.js - sketch entities, closed loops, even-odd domain, JSON */
 var FS = (typeof FS !== "undefined") ? FS : {};
 (function (FS) {

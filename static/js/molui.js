@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* molui.js - Chemistry Lab, molecular mode: live ReaxFF molecular dynamics of a few hundred atoms.
    Full screen: a rotatable 3D view (atoms, bonds that form and break), run controls, temperature, live graphs
    (molecules, temperature, energy), the molecules present now, export (CSV, XYZ) and force-field import.
@@ -13,8 +15,8 @@
   const NAME = Object.assign({}, FS.REAX_MOL_NAMES || {}, { HO: "hydroxyl radical", HO2: "hydroperoxyl", H: "hydrogen atom", O: "oxygen atom", N: "nitrogen atom", C: "carbon atom", CH3: "methyl radical",
     CHO: "formyl radical", CH2O: "formaldehyde", CH4O: "methanol", CH2O2: "formic acid", O3: "ozone", H3N: "ammonia", CH3NO2: "nitromethane", HNO3: "nitric acid", HNO2: "nitrous acid", N2O: "nitrous oxide", CHN: "hydrogen cyanide", C2H5: "ethyl radical" });
   const show = (f) => SHOW[f] || sub(f);
-  const COL = { H: "#f4f6f8", C: "#5b6169", O: "#e53935", N: "#3d6ee8", B: "#f6a17a", S: "#f2c744", F: "#7fd34e", Cl: "#2fbf4a", Zn: "#8d92c9", Si: "#d9b26b", Al: "#bfa6a6", Fe: "#e06633", Li: "#b77cf0", Na: "#ab5cf2", P: "#ff8000" };
-  const RAD = { H: 1.10, C: 1.70, N: 1.55, O: 1.52, B: 1.92, S: 1.80, F: 1.47, Cl: 1.75, Zn: 1.39, Si: 2.10, Al: 1.84, Fe: 1.94, Li: 1.82, Na: 2.27, P: 1.80 };
+  const COL = { P: "#ff8000", Br: "#a62929", I: "#940094", H: "#f4f6f8", C: "#5b6169", O: "#e53935", N: "#3d6ee8", B: "#f6a17a", S: "#f2c744", F: "#7fd34e", Cl: "#2fbf4a", Zn: "#8d92c9", Si: "#d9b26b", Al: "#bfa6a6", Fe: "#e06633", Li: "#b77cf0", Na: "#ab5cf2", P: "#ff8000" };
+  const RAD = { Br: 1.85, I: 1.98, H: 1.10, C: 1.70, N: 1.55, O: 1.52, B: 1.92, S: 1.80, F: 1.47, Cl: 1.75, Zn: 1.39, Si: 2.10, Al: 1.84, Fe: 1.94, Li: 1.82, Na: 2.27, P: 1.80 };
   const colOf = (e) => COL[e] || "#d24bd2", radOf = (e) => RAD[e] || 1.7;
   const PAL = ["#1e88e5", "#e53935", "#43a047", "#fb8c00", "#8e24aa", "#00897b", "#6d4c41", "#3949ab", "#c0ca33", "#d81b60"];
   const LSK = "fsm.mol";
@@ -27,14 +29,45 @@
 
   /* ------------------------------------------------------------------ force fields */
   function userFF() { try { return JSON.parse(localStorage.getItem(LSK + ".ff") || "null"); } catch (e) { return null; } }
+  // the built-in fields are downloaded once from the LAMMPS repository (reaxffdata.js) and kept on the device
+  const fieldText = (k) => { const v = FS.REAXFF_FILES && FS.REAXFF_FILES[k]; if (!v) return null; if (v.text) return v.text; try { return localStorage.getItem(LSK + ".ffd." + k); } catch (e) { return null; } };
+  const ffMissing = (keys) => keys.filter((k) => FS.REAXFF_FILES && FS.REAXFF_FILES[k] && !fieldText(k));
+  async function sha256(t) { if (!(window.crypto && crypto.subtle)) return null; const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join(""); }
+  async function downloadFF(keys) {
+    for (const k of keys) {
+      const v = FS.REAXFF_FILES[k], r = await fetch(FS.REAXFF_SOURCE.base + v.file, { cache: "no-store" }); if (!r.ok) throw new Error(`${v.file}: HTTP ${r.status}`);
+      const t = await r.text(), h = await sha256(t);
+      if (h ? h !== v.sha256 : t.length !== v.bytes) throw new Error(`${v.file} is not the expected file (checksum differs)`);
+      FS.reaxffParse(t); try { localStorage.setItem(LSK + ".ffd." + k, t); } catch (e) { v.text = t; }   // storage full: keep it for this session
+    }
+  }
+  // run then() once the fields it needs are on the device; otherwise offer to download them (one tap, about 50 kB)
+  function ensureFF(keys, then) {
+    const miss = ffMissing([...new Set(keys.filter(Boolean))]); if (!miss.length) return then();
+    const S = FS.REAXFF_SOURCE, kb = Math.round(miss.reduce((a, k) => a + FS.REAXFF_FILES[k].bytes, 0) / 1024);
+    sheet(`<h2>Download the force field</h2><div class="msub">The molecular lab needs a ReaxFF force field: a table of published parameters for how atoms bond. These files are research data distributed by the <b>LAMMPS</b> project (sandia.gov), not part of Multiphysics Studio Student, under the LAMMPS licence (GNU GPL v2). They are downloaded once (${kb} kB) from the LAMMPS repository on GitHub, checked and kept on this device.</div>
+      <div class="mlist">${miss.map((k) => { const v = FS.REAXFF_FILES[k]; return `<div class="mpinfo"><b>${esc(v.name)}</b> · ${esc(v.file)}<br><span>${esc(v.cite)}</span></div>`; }).join("")}</div>
+      <div class="msub">Source: ${esc(S.page)}. Only the file request goes to GitHub (it sees your IP address, as for any web page); nothing about you or your work is sent.</div><div class="msub" id="dlMsg" aria-live="polite"></div>
+      <div class="mrow end"><button class="mb" id="dlNo">Not now</button><label class="mb" for="dlOwn">Use my own file…</label><input type="file" id="dlOwn" class="vh"><button class="mb pri" id="dlGo">Download</button></div>`, (r) => {
+      r.querySelector("#dlNo").onclick = closeSheet;
+      r.querySelector("#dlOwn").onchange = (e) => { const f = e.target.files && e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => {
+        try { const ff = FS.reaxffParse(String(rd.result)); localStorage.setItem(LSK + ".ff", JSON.stringify({ name: f.name, header: ff.header.slice(0, 200), text: String(rd.result), file: f.name })); delete ffCache.user; M.ffKey = M.ffPick = "user"; closeSheet(); toast(`${f.name}: elements ${ff.elements.join(", ")}. Start again with it.`); }
+        catch (err) { r.querySelector("#dlMsg").innerHTML = `<b style="color:#e57373">Not loaded:</b> ${esc(err.message)}`; } }; rd.readAsText(f); };
+      r.querySelector("#dlGo").onclick = async () => { const b = r.querySelector("#dlGo"), m = r.querySelector("#dlMsg"); b.disabled = true; m.textContent = "Downloading…";
+        try { await downloadFF(miss); closeSheet(); toast("Force field downloaded and checked"); then(); }
+        catch (e) { b.disabled = false; m.innerHTML = `<b style="color:#e57373">Could not download:</b> ${esc(e.message)}. Check the internet connection and try again, or use your own file.`; } };
+    });
+  }
+  UI.ensureFF = ensureFF; UI.ffMissing = ffMissing;
   function ffList() {
-    const L = Object.entries(FS.REAXFF_FILES || {}).map(([k, v]) => ({ key: k, name: v.name, cite: v.cite, text: v.text, file: v.file }));
+    const L = Object.entries(FS.REAXFF_FILES || {}).map(([k, v]) => ({ key: k, name: v.name, cite: v.cite, text: fieldText(k), file: v.file }));
     const u = userFF(); if (u) L.push({ key: "user", name: u.name || "Your force field", cite: u.header || "", text: u.text, file: u.file });
     return L;
   }
   const ffCache = {};
   function ffGet(key) {
     const e = ffList().find((f) => f.key === key) || ffList()[0];
+    if (!e.text) throw new Error(`${e.name}: not downloaded yet`);
     if (!ffCache[e.key] || ffCache[e.key].text !== e.text) ffCache[e.key] = { text: e.text, ff: FS.reaxffParse(e.text), info: e };
     return ffCache[e.key];
   }
@@ -75,8 +108,26 @@
     if (!M.on) return;
     setRun(false); M.on = false; cancelAnimationFrame(M.raf);
     $("mol").classList.add("hidden"); closeSheet();
+    if (H.onClose) { const f = H.onClose; H.onClose = null; setTimeout(f, 0); }
     if (M.hist0 && !fromPop) { M.ignorePop = true; try { history.back(); } catch (e) { } }
     M.hist0 = false;
+  };
+  /* a problem's lab: {preset, T} runs a ready-made set-up (optionally at another temperature); {one: key} heats one
+     molecule (a built-in key such as "H2O" or a ChEMBL ID such as "CHEMBL25") on its own. hooks.onClose runs on exit. */
+  UI.openLab = function (hooks, lab, title) {
+    UI.open(Object.assign({}, H, hooks)); lab = lab || {};
+    const T = lab.T || 300, go = () => {
+      if (lab.preset) { const P = FS.REAX_PRESETS.find((p) => p.id === lab.preset); if (!P) return setupSheet();
+        if (ffMissing([P.ff]).length) return ensureFF([P.ff], go);
+        const b = FS.reaxffBuild(ffGet(P.ff).ff, P.mix, { density: P.density, seed: 1 });
+        return startSpec({ name: P.name + (lab.T ? ` at ${lab.T} K` : ""), about: (title ? `For the problem “${title}”. ` : "") + P.about, ffKey: P.ff, el: b.el, x: b.x, box: b.box, T: lab.T || P.T, dt: lab.T && lab.T > 3000 ? 0.2 : P.dt || 0.25, thermostat: "berendsen", density: b.density, preset: P.id, mix: P.mix }); }
+      const one = (m, t) => { const fk = autoFF([...new Set(t.el)]); if (!fk) return toast("No force field covers it", true);
+        if (ffMissing([fk]).length) return ensureFF([fk], () => one(m, t));
+        startSpec({ name: "One " + m, about: (title ? `For the problem “${title}”. ` : "") + `A single ${m.toLowerCase()} molecule on its own (no box). Watch its bonds vibrate; open Setup to heat it until a bond breaks.`, ffKey: fk, el: t.el.slice(), x: t.x.flat(), box: null, T, dt: T > 3000 ? 0.15 : T > 2000 ? 0.2 : 0.25, thermostat: "berendsen" }); };
+      if (FS.REAX_MOLECULES[lab.one]) return one(show(lab.one), FS.REAX_MOLECULES[lab.one]);
+      loadLibrary((rows) => { const m = rows.find((r) => r.id === lab.one || r.key === lab.one); if (!m) return setupSheet(); one(m.name, template(m)); });
+    };
+    try { go(); } catch (e) { toast(e.message, true); }
   };
   UI.back = function () { if (!M.on) return false; if (!$("mSheet").classList.contains("hidden")) closeSheet(); else UI.close(); return true; };
   UI.isOpen = () => M.on;
@@ -120,6 +171,7 @@
   function setParam(o) { if (M.worker) M.worker.postMessage({ type: "set", o }); if (M.local) M.local.set(o); Object.assign(M.spec, o); }
   function startPreset(id) {
     const P = FS.REAX_PRESETS.find((p) => p.id === id); if (!P) return;
+    if (ffMissing([P.ff]).length) return ensureFF([P.ff], () => startPreset(id));
     try { const ffe = ffGet(P.ff), b = FS.reaxffBuild(ffe.ff, P.mix, { density: P.density, seed: 1 });
       startSpec({ name: P.name, about: P.about, ffKey: P.ff, el: b.el, x: b.x, box: b.box, T: P.T, dt: P.dt || 0.25, thermostat: "berendsen", density: b.density, preset: id, mix: P.mix });
     } catch (e) { toast(e.message, true); }
@@ -328,13 +380,15 @@
 
   /* ------------------------------------------------------------------ force field: chosen from the elements, or the user's pick */
   const ORDER = ["cho", "rdx", "fc"];
-  function ffCovers(key, els) { try { const f = ffGet(key).ff; return els.every((e) => f.elements.includes(e)); } catch (e) { return false; } }
+  const ffEls = (key) => { const v = FS.REAXFF_FILES && FS.REAXFF_FILES[key]; if (v && v.els) return v.els; try { return ffGet(key).ff.elements; } catch (e) { return []; } };
+  const ffName = (key) => { const v = FS.REAXFF_FILES && FS.REAXFF_FILES[key]; if (v) return v.name; const u = userFF(); return u ? u.name || "Your force field" : key; };
+  function ffCovers(key, els) { const f = ffEls(key); return els.every((e) => f.includes(e)); }
   function autoFF(els) {
     if (M.ffPick && M.ffPick !== "auto" && ffCovers(M.ffPick, els)) return M.ffPick;
     const keys = ORDER.filter((k) => FS.REAXFF_FILES && FS.REAXFF_FILES[k]).concat(userFF() ? ["user"] : []);
     return keys.find((k) => ffCovers(k, els)) || null;
   }
-  const ALL_EL = () => [...new Set(ffList().flatMap((f) => { try { return ffGet(f.key).ff.elements; } catch (e) { return []; } }))].filter((e) => e !== "X");
+  const ALL_EL = () => [...new Set(ffList().flatMap((f) => ffEls(f.key)))].filter((e) => e !== "X");
   /* ------------------------------------------------------------------ molecules to pick: the built-in set and the ChEMBL library */
   const LIB = { rows: null, loading: null };
   function loadLibrary(cb) {
@@ -357,6 +411,23 @@
     return FS.REAX_MOLECULES[m.key];
   }
   const elsOf = (m) => m.common ? m.els : [...new Set(m.els)];
+  // a turning ball-and-stick picture of one library molecule (no force field needed: works for every molecule, greyed ones too)
+  function preview(cv, m) {
+    const t = template(m), n = t.el.length, ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 260, Hh = cv.clientHeight || 170;
+    cv.width = W * dpr; cv.height = Hh * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const c = [0, 1, 2].map((k) => t.x.reduce((a, p) => a + p[k], 0) / n), X = t.x.map((p) => p.map((v, k) => v - c[k]));
+    const ext = Math.max(1.5, ...X.map((p) => Math.hypot(p[0], p[1], p[2]))), sc = Math.min(W, Hh) / 2 / (ext + 1.6), bonds = [];
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const d = Math.hypot(X[i][0] - X[j][0], X[i][1] - X[j][1], X[i][2] - X[j][2]); if (d < 0.6 * ((RAD[t.el[i]] || 1.7) + (RAD[t.el[j]] || 1.7))) bonds.push([i, j]); }
+    let a = 0.6; const draw = () => {
+      if (!cv.isConnected) return; a += 0.012; const ca = Math.cos(a), sa = Math.sin(a), P = X.map((p) => [p[0] * ca + p[2] * sa, p[1], -p[0] * sa + p[2] * ca]);
+      ctx.clearRect(0, 0, W, Hh); const px = (p) => [W / 2 + p[0] * sc, Hh / 2 - p[1] * sc];
+      ctx.strokeStyle = "#8fa4b8"; ctx.lineWidth = 2; for (const [i, j] of bonds) { const u = px(P[i]), v = px(P[j]); ctx.beginPath(); ctx.moveTo(u[0], u[1]); ctx.lineTo(v[0], v[1]); ctx.stroke(); }
+      [...P.keys()].sort((i, j) => P[i][2] - P[j][2]).forEach((i) => { const u = px(P[i]), r = Math.max(2.5, (RAD[t.el[i]] || 1.7) * sc * 0.32);
+        ctx.fillStyle = COL[t.el[i]] || "#c8a2f0"; ctx.beginPath(); ctx.arc(u[0], u[1], r, 0, 7); ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 1; ctx.stroke();
+        if (!/^[CH]$/.test(t.el[i]) && r > 5) { ctx.fillStyle = "#0b1622"; ctx.font = "600 10px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(t.el[i], u[0], u[1]); } });
+      requestAnimationFrame(draw); };
+    draw();
+  }
   const phaseText = (m) => m.phase === 4 ? `approved drug${m.year ? " (" + m.year + ")" : ""}` : m.phase >= 1 ? `clinical trials, phase ${m.phase}` : "";
 
   /* ------------------------------------------------------------------ setup: ready-made / pick molecules / open a file */
@@ -409,7 +480,7 @@
         q("#bMix").querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => set(+b.dataset.rm, 0));
         const n = atoms(), els = mixEls(), fk = els.length ? autoFF(els) : null;
         q("#bInfo").innerHTML = !B.items.length ? "Gases at room conditions are ~0.001 g/cm³; 0.1–0.3 makes collisions frequent, so reactions show within picoseconds; liquids are ~1."
-          : `<b>${n} atoms</b>${n > 300 ? " — slow: under 300 keeps it live" : n < 20 ? " — tip: add more copies for collisions" : ""}. Force field: ${fk ? `<b>${esc(ffGet(fk).info.name)}</b>` : `<b style="color:#e57373">none has ${esc(els.filter((e) => !have.has(e)).join(", "))}</b> — load one in Force field`}. ${B.T >= 2000 ? "Hot runs react in a few picoseconds." : "Below ~2000 K most molecules just move and vibrate."}`;
+          : `<b>${n} atoms</b>${n > 300 ? " — slow: under 300 keeps it live" : n < 20 ? " — tip: add more copies for collisions" : ""}. Force field: ${fk ? `<b>${esc(ffName(fk))}</b>` : `<b style="color:#e57373">none has ${esc(els.filter((e) => !have.has(e)).join(", "))}</b> — load one in Force field`}. ${B.T >= 2000 ? "Hot runs react in a few picoseconds." : "Below ~2000 K most molecules just move and vibrate."}`;
         q("#bOne").disabled = !(B.items.length === 1); q("#bGo").disabled = !B.items.length || !fk;
       };
       const drawList = (rows) => {
@@ -426,9 +497,9 @@
         const shown = L.slice(0, B.more ? 400 : 60);
         q("#bList").innerHTML = (shown.length ? shown.map((m) => { const miss = elsOf(m).filter((e) => !have.has(e)), on = B.open === m.key;
           return `<div class="mprow${miss.length ? " off" : ""}"><button class="mpm" data-info="${esc(m.key)}" aria-expanded="${on}"><b>${esc(m.name)}</b> <span class="mform">${esc(sub(m.formula))}</span>${m.syn && qq && !m.name.toLowerCase().includes(qq) ? ` <small>(${esc(m.syn.split("|").find((x) => x.toLowerCase().includes(qq)) || "")})</small>` : ""}
-            <i>${m.common ? "built-in" : `${esc(m.id)} · ${m.mw} g/mol${phaseText(m) ? " · " + phaseText(m) : ""}${m.cls ? " · " + esc(m.cls) : ""}`}${miss.length ? ` · <b>needs ${esc(miss.join(", "))}</b>: no force field here has it` : ""}</i></button>
+            <i>${m.common ? "built-in" : `${esc(m.id)} · ${m.mw} g/mol${phaseText(m) ? " · " + phaseText(m) : ""}${m.cls ? " · " + esc(m.cls) : ""}`}${miss.length ? ` · <b>needs ${esc(miss.join(", "))}</b>: view only` : ""}</i></button>
             <button class="mpadd" data-add="${esc(m.key)}" ${miss.length ? "disabled" : ""} aria-label="Add ${esc(m.name)}">+</button>
-            ${on && !m.common ? `<div class="mpinfo">${m.moa ? `<div><b>How it works:</b> ${esc(m.moa.toLowerCase())}</div>` : ""}${m.area ? `<div><b>Drug class (ATC ${esc(m.atc)}):</b> ${esc(m.area)}${m.cls ? " → " + esc(m.cls) : ""}</div>` : ""}<div><b>Atoms:</b> ${m.els.length} (${esc([...new Set(m.els)].join(", "))})${m.logp != null ? ` · <b>logP</b> ${m.logp}` : ""}</div><div class="mono">${esc(m.smiles)}</div><a href="https://www.ebi.ac.uk/chembl/compound_report_card/${esc(m.id)}/" target="_blank" rel="noopener">View ${esc(m.id)} on ChEMBL ↗</a></div>` : ""}</div>`; }).join("")
+            ${on && !m.common ? `<div class="mpinfo"><canvas class="mprev" data-prev="${esc(m.key)}" aria-label="3D model of ${esc(m.name)}"></canvas>${miss.length ? `<div class="mpmiss">No downloadable force field covers ${esc(miss.join(", "))}, so this molecule can be looked at but not simulated yet. To simulate it, load a published ReaxFF file that includes ${esc(miss.join(" and "))} <button class="mlink" data-ffload="1">in Force field</button>.</div>` : ""}${m.moa ? `<div><b>How it works:</b> ${esc(m.moa.toLowerCase())}</div>` : ""}${m.area ? `<div><b>Drug class (ATC ${esc(m.atc)}):</b> ${esc(m.area)}${m.cls ? " → " + esc(m.cls) : ""}</div>` : ""}<div><b>Atoms:</b> ${m.els.length} (${esc([...new Set(m.els)].join(", "))})${m.logp != null ? ` · <b>logP</b> ${m.logp}` : ""}</div><div class="mono">${esc(m.smiles)}</div><a href="https://www.ebi.ac.uk/chembl/compound_report_card/${esc(m.id)}/" target="_blank" rel="noopener">View ${esc(m.id)} on ChEMBL ↗</a></div>` : ""}</div>`; }).join("")
           : `<div class="msub">No molecule matches “${esc(B.q)}”.${B.filter !== "all" ? " Try All ChEMBL." : ""}</div>`)
           + (L.length > shown.length ? `<button class="mb" id="bMore">Show ${Math.min(400, L.length) - shown.length} more of ${L.length}</button>` : "")
           + (B.filter !== "common" && FS.CHEMBL ? `<div class="msub">Molecules from ChEMBL (${esc(FS.CHEMBL.release)}), EMBL-EBI, ${esc(FS.CHEMBL.license)}; 3D shapes by RDKit.</div>` : "");
@@ -437,6 +508,8 @@
           const it = B.items.find((x) => x.m.key === m.key); if (it) it.n++; else B.items.push({ m, n: m.common ? 10 : Math.max(1, Math.min(10, Math.round(150 / m.els.length))) });
           drawMix(); toast(`${m.name} added`);
         });
+        q("#bList").querySelectorAll("[data-prev]").forEach((cv) => { const m = L.find((x) => x.key === cv.dataset.prev); if (m) preview(cv, m); });
+        q("#bList").querySelectorAll("[data-ffload]").forEach((b) => b.onclick = () => ffSheet());
         q("#bList").querySelectorAll("[data-info]").forEach((b) => b.onclick = () => { B.open = B.open === b.dataset.info ? null : b.dataset.info; redraw(); });
         if (q("#bMore")) q("#bMore").onclick = () => { B.more = 1; redraw(); };
       };
@@ -452,6 +525,7 @@
       const dtFor = (T) => T > 3000 ? 0.15 : T > 2000 ? 0.2 : 0.25;
       q("#bGo").onclick = () => {
         if (!B.items.length || !read()) return; const els = mixEls(), fk = autoFF(els); if (!fk) return toast("No force field covers " + els.join(", "), true);
+        if (ffMissing([fk]).length) return ensureFF([fk], () => q("#bGo").onclick());
         const mix = B.items.map((it) => { if (!it.m.common) template(it.m); return [it.m.key, it.n]; });
         try { const b = FS.reaxffBuild(ffGet(fk).ff, mix, { density: B.density, seed: (Date.now() % 100000) + 1 });
           closeSheet(); startSpec({ name: B.items.map((it) => it.n + " " + (it.m.common ? show(it.m.key) : it.m.name)).join(" + "), about: "", ffKey: fk, el: b.el, x: b.x, box: b.box, T: B.T, dt: dtFor(B.T), thermostat: "berendsen", density: b.density, mix });
@@ -459,6 +533,7 @@
       };
       q("#bOne").onclick = () => {
         if (B.items.length !== 1 || !read()) return; const m = B.items[0].m, t = m.common ? FS.REAX_MOLECULES[m.key] : template(m), fk = autoFF(elsOf(m)); if (!fk) return toast("No force field covers it", true);
+        if (ffMissing([fk]).length) return ensureFF([fk], () => q("#bOne").onclick());
         closeSheet(); startSpec({ name: "One " + (m.common ? show(m.key) : m.name), about: `A single ${m.name.toLowerCase()} molecule on its own (no box). At room temperature it only vibrates; raise the temperature to 3000–5000 K to see which bond breaks first.`,
           ffKey: fk, el: t.el.slice(), x: t.x.flat(), box: null, T: B.T, dt: dtFor(B.T), thermostat: "berendsen" });
       };
@@ -469,8 +544,9 @@
     const L = ffList();
     sheet(`<h2>Force field</h2><div class="msub">A ReaxFF force field is a parameter file fitted for certain elements. <b>Automatic</b> picks the built-in field that covers every element in your molecules. You can also load any ReaxFF file in the standard format (as used by LAMMPS, ADF and PuReMD, usually named <i>ffield</i> or <i>ffield.reax.*</i>); results are only as good as the file.</div>
       <div class="mlist"><button data-ff="auto" class="${!M.ffPick || M.ffPick === "auto" ? "on" : ""}"><b>Automatic (recommended)</b><span>C/H/O molecules use the combustion field, C/H/O/N the energetic-materials field, S, F or Cl the broad organic field.</span></button>
-      ${L.map((f) => `<button data-ff="${f.key}" class="${M.ffPick === f.key ? "on" : ""}"><b>${esc(f.name)}</b><span>${esc(f.cite)}${FS.REAXFF_FILES[f.key] && FS.REAXFF_FILES[f.key].note ? " — " + esc(FS.REAXFF_FILES[f.key].note) : ""}</span><i>elements: ${esc((() => { try { return ffGet(f.key).ff.elements.filter((e) => e !== "X").join(", "); } catch (e) { return "cannot be read: " + e.message; } })())}</i></button>`).join("")}</div>
+      ${L.map((f) => `<button data-ff="${f.key}" class="${M.ffPick === f.key ? "on" : ""}"><b>${esc(f.name)}</b><span>${esc(f.cite)}${FS.REAXFF_FILES[f.key] && FS.REAXFF_FILES[f.key].note ? " — " + esc(FS.REAXFF_FILES[f.key].note) : ""}</span><i>elements: ${esc((() => { try { return ffEls(f.key).filter((e) => e !== "X").join(", ") + (f.key !== "user" && !f.text ? " · downloaded when first used" : ""); } catch (e) { return "cannot be read: " + e.message; } })())}</i></button>`).join("")}</div>
       <div class="mrow"><label class="mb" for="ffIn">Load a file…</label><input type="file" id="ffIn" class="vh"></div><div class="msub" id="ffMsg"></div>
+      <div class="msub">The built-in fields are research data from the LAMMPS project (GNU GPL v2), downloaded from its GitHub repository when first used; they are not part of Multiphysics Studio Student.</div>
       <div class="msub">Elements no file here covers (P, Br, I, metals other than Zn, Pt, Ni): load a published ReaxFF file that has them.</div>
       <div class="mrow end"><button class="mb" id="ffBack">Back</button></div>`, (r) => {
       r.querySelectorAll("[data-ff]").forEach((b) => b.onclick = () => { M.ffPick = b.dataset.ff; if (b.dataset.ff !== "auto") M.ffKey = b.dataset.ff; ffSheet(); });
@@ -501,7 +577,8 @@
     inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => {
       try { const t = UI.parseXYZ(String(rd.result)), els = [...new Set(t.el)], fk = autoFF(els);
         if (!fk) throw new Error(`no force field here covers ${els.join(", ")}: load one in Force field`);
-        closeSheet(); startSpec({ name: f.name, about: "", ffKey: fk, el: t.el, x: t.x, box: t.box, T: 300, dt: 0.25, thermostat: "berendsen" });
+        const go = () => startSpec({ name: f.name, about: "", ffKey: fk, el: t.el, x: t.x, box: t.box, T: 300, dt: 0.25, thermostat: "berendsen" });
+        closeSheet(); ensureFF([fk], go);
         if (!t.box) toast("No box in the file: the atoms are isolated (no periodic box)");
       } catch (e) { toast(e.message, true); } }; rd.readAsText(f); };
     inp.click();
@@ -536,10 +613,10 @@
       <h3>About the model</h3><div class="msub">ReaxFF (van Duin, Dasgupta, Lorant and Goddard, J. Phys. Chem. A 105, 9396, 2001) gives every pair of atoms a bond order from their distance alone, corrected for over-coordination; the energy is a sum of bond, angle, torsion, lone-pair, over/under-coordination, hydrogen-bond, van der Waals and Coulomb terms, with charges from charge equilibration at every step. Atoms move by velocity Verlet. A molecule here is a group of atoms joined by bond orders of 0.3 or more. The engine reproduces LAMMPS (pair_style reaxff, fix qeq/reaxff) term by term: see docs/verification/reaxff.pdf.</div>
       <div class="mrow end"><button class="mb pri" id="xOk">Close</button></div>`, (r) => {
       const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-      r.querySelector("#xCsv").onclick = () => saveText(`FluidSim2D_ReaxFF_${stamp}.csv`, UI.historyCSV(M.hist), "text/csv");
+      r.querySelector("#xCsv").onclick = () => saveText(`MultiphysicsStudio_ReaxFF_${stamp}.csv`, UI.historyCSV(M.hist), "text/csv");
       r.querySelector("#xCopy").onclick = () => copy(UI.historyCSV(M.hist));
-      r.querySelector("#xXyz").onclick = () => saveText(`FluidSim2D_ReaxFF_${stamp}.xyz`, UI.toXYZ(M.spec.el, M.frame.x, M.spec.box, `t=${(M.frame.t / 1000).toFixed(4)}ps T=${M.frame.T.toFixed(1)}K`), "chemical/x-xyz");
-      r.querySelector("#xTraj").onclick = () => getFrames((fr) => saveText(`FluidSim2D_ReaxFF_traj_${stamp}.xyz`, fr.frames.map((f) => UI.toXYZ(M.spec.el, f.x, M.spec.box, `t=${(f.t / 1000).toFixed(4)}ps`)).join(""), "chemical/x-xyz"));
+      r.querySelector("#xXyz").onclick = () => saveText(`MultiphysicsStudio_ReaxFF_${stamp}.xyz`, UI.toXYZ(M.spec.el, M.frame.x, M.spec.box, `t=${(M.frame.t / 1000).toFixed(4)}ps T=${M.frame.T.toFixed(1)}K`), "chemical/x-xyz");
+      r.querySelector("#xTraj").onclick = () => getFrames((fr) => saveText(`MultiphysicsStudio_ReaxFF_traj_${stamp}.xyz`, fr.frames.map((f) => UI.toXYZ(M.spec.el, f.x, M.spec.box, `t=${(f.t / 1000).toFixed(4)}ps`)).join(""), "chemical/x-xyz"));
       r.querySelector("#xOk").onclick = closeSheet;
     });
   }

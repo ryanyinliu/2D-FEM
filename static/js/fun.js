@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* fun.js - "fun mode": simple multiphysics scenes for making visuals, not for validating designs.
    No mesh and no solve: flow & heat scenes run in super vibrant mode (vibrant.js); structures, magnets and
    supersonic flow run live (funsims.js). A start screen asks every launch: Engineering studies or Fun mode. */
@@ -120,6 +122,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       stopPlay: () => stopPlay(),
       // teachers: build a study in the Simulation screen, then come back with the solved model
       toSim: H.toSim ? (cb, skj) => { root.classList.add("hidden"); F.on = false; H.toSim((r) => { F.on = true; root.classList.remove("hidden"); cb(r); }, skj); } : null,
+      // chemistry problems: open the problem's model in the Chemistry Lab or the molecular lab, then come back
+      chemLab: H.chemLab ? (lab, title, cb) => { root.classList.add("hidden"); F.on = false; H.chemLab(lab, title, () => { F.on = true; root.classList.remove("hidden"); if (cb) cb(); }); } : null,
       playScene: (cat, id, back) => { const sc = (SCENES[cat] || []).find((x) => x.id === id); if (!sc) return; F.ret = back; playScene(cat, sc); } }) : null;
     F.learn = learn;
     function note(msg) { let h = $("funHint"); if (!h) { h = el("div", "fun-hint gone"); h.id = "funHint"; root.appendChild(h); } h.textContent = msg; h.classList.remove("gone"); clearTimeout(F.noteT); F.noteT = setTimeout(() => h.classList.add("gone"), 2600); }
@@ -136,7 +140,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const item = (id, cls, ic, t, d) => `<button class="fs-btn ${cls}" id="${id}"><span class="fs-ic">${IC[ic]}</span><span class="fs-tx"><b>${t}</b><i>${d}</i></span><span class="fs-go">${IC.go}</span></button>`;
       start.innerHTML = `<div class="fs-wrap">
         <div class="fs-brand"><div class="fs-emblem"><canvas id="fsLogo"></canvas></div>
-          <h1 class="fs-word">FluidSim<span>2D</span></h1>
+          <h1 class="fs-word">Multiphysics Studio<span>Student</span></h1>
           <div class="fs-tag">Multiphysics finite-element simulation</div>
           <div class="fs-phys">Flow · Heat · Structures · Electromagnetics · Supersonic · Chemistry</div></div>
         <nav class="fs-menu">

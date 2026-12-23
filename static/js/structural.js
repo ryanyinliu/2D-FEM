@@ -1,4 +1,6 @@
-/* structural.js - linear-elastic structural analysis (static) for FluidSim 2D.
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* structural.js - linear-elastic structural analysis (static) for Multiphysics Studio Student.
    Quadratic (P2) triangles on the app's mesh, isoparametric (curved edges exact), 7-point quadrature:
    - plane stress (thin plates, with a thickness), plane strain (long parts, dams, tunnels) or axisymmetric
      about the x axis (y = r: shafts, pressure vessels, discs)
