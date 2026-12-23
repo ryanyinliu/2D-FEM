@@ -1647,8 +1647,8 @@
     if (bc.heat === "temperature") heatIn = chipRow("tmode", [["val", "Value"], ["expr", "Expression"]], bc.texpr ? "expr" : "val") + (bc.texpr != null ? `<div class="field" style="margin-top:8px"><label for="tx">T(x, y, s) in K (SI: x, y in m; s = 0…1 along the edge)</label><input id="tx" type="text" value="${(bc.texpr || "").replace(/"/g, "&quot;")}" placeholder="e.g. 300 + 50*s" spellcheck="false" autocapitalize="off"></div>` : sliderU("hv0", "Temperature T", bc.heatVal[0], "temperature", U.nd() ? 0 : 250, U.nd() ? 1 : 450));
     if (bc.heat === "flux") heatIn = sliderU("hv0", "Heat flux into the domain q″", bc.heatVal[0], "heatflux", U.nd() ? -10 : -1e5, U.nd() ? 10 : 1e5);
     if (bc.heat === "convection" && bc.hcorr) heatIn = `<div class="sub"><b>Natural convection between vertical fins</b> (Bar-Cohen &amp; Rohsenow): h follows the gap S = <code>${escA(bc.hcorr.S)}</code>${bc.hcorr.Sv ? " = " + fU(bc.hcorr.Sv, "length", 3) : ""}, the fin length L = <code>${escA(bc.hcorr.L)}</code>${bc.hcorr.Lv ? " = " + fU(bc.hcorr.Lv, "length", 3) : ""} and the surface temperature, and is updated during the solve${bc.hcorr.h ? `; last solve: h = <b>${fU(bc.hcorr.h, "htc", 3)}</b>` : ""}.${bc.hcorr.err ? ` <b style="color:var(--bad)">${escA(bc.hcorr.err)}</b>` : ""}</div>
-      <div class="row">${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div><button class="btn block" id="bFixH" style="margin-top:6px">Use a fixed h instead</button>`;
-    else if (bc.heat === "convection") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div>${bc.corr ? `<div class="sub">From ${bc.corr.name}: Nu = ${fU(bc.corr.Nu, "ratio", 4)}</div>` : ""}<button class="btn block" id="bCorr" style="margin-top:6px">h from a correlation…</button>`;
+      <div class="row">${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div><button class="btn block" id="bFixH" style="margin-top:8px">Use a fixed h instead</button>`;
+    else if (bc.heat === "convection") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞", bc.heatVal[1], "temperature")}</div>${bc.corr ? `<div class="sub">From ${bc.corr.name}: Nu = ${fU(bc.corr.Nu, "ratio", 4)}</div>` : ""}<button class="btn block" id="bCorr" style="margin-top:8px">h from a correlation…</button>`;
     if (bc.heat === "radiation") heatIn = `<div class="row">${inpU("hv0", "Emissivity ε", bc.heatVal[0], "ratio", "0…1, grey surface")}${inpU("hv1", "Surroundings T_sur", bc.heatVal[1], "temperature")}</div><div class="sub">q″ = εσ(T⁴ − T_sur⁴) leaves the surface (absolute temperatures).</div>`;
     if (bc.heat === "convrad") heatIn = `<div class="row">${inpU("hv0", "h", bc.heatVal[0], "htc")}${inpU("hv1", "T∞ = T_sur", bc.heatVal[1], "temperature")}${inpU("hv2", "Emissivity ε", bc.heatVal[2] == null ? 0.9 : bc.heatVal[2], "ratio")}</div>`;
     const pq = (i) => /°$/.test(e.paramNames()[i]) ? "angle" : "length";
@@ -1669,7 +1669,7 @@
     const stc = !!(st.sk.physics.struct && st.sk.physics.struct.on), sb = bc.sbc || "free", sv = bc.sval || [0, 0], axiS = stc && st.sk.physics.struct.model === "axisym";
     const SN = { free: "Free", fixed: "Fixed", roller: "Roller (slides)", disp: "Displacement", pressure: "Pressure", traction: "Traction", force: "Force" };
     const SD = { free: "No support and no load.", fixed: "Held completely: no movement in x or y (a weld, a clamp, a bolted face).", roller: "Slides freely along the edge but cannot move through it: symmetry lines, rollers, smooth contact.", disp: "Moves by a given displacement (x, y).", pressure: "A pressure acting on the surface (positive pushes on it, like a fluid; negative pulls).", traction: "A force per area in x and y (shear or tension on the surface).", force: `A total force (x, y) spread evenly over the edge${axiS ? ", summed round the axis" : st.sk.physics.struct && st.sk.physics.struct.model === "strain" ? ", per metre of length" : ""}.` };
-    const structHtml = !stc ? "" : `<h3>Support or load</h3>${chips(["free", "fixed", "roller", "disp", "pressure", "traction", "force"], sb, "sbc", SN)}<div class="sub" style="margin-top:6px">${SD[sb]}</div>
+    const structHtml = !stc ? "" : `<h3>Support or load</h3>${chips(["free", "fixed", "roller", "disp", "pressure", "traction", "force"], sb, "sbc", SN)}<div class="sub" style="margin-top:8px">${SD[sb]}</div>
       ${sb === "disp" ? `<div class="row">${inpU("sv0", "u<sub>x</sub>", sv[0], "length")}${inpU("sv1", "u<sub>y</sub>", sv[1], "length")}</div>` : ""}
       ${sb === "pressure" ? `<div class="row">${inpU("sv0", "Pressure p", sv[0], "stress")}</div>` : ""}
       ${sb === "traction" ? `<div class="row">${inpU("sv0", "t<sub>x</sub>", sv[0], "stress")}${inpU("sv1", "t<sub>y</sub>", sv[1], "stress")}</div>` : ""}
@@ -1680,7 +1680,7 @@
       ${ifaceHtml}
       ${stc ? structHtml : ""}
       ${isChem() && !onlyInternal ? FS.ChemUI.edgeHtml(chemCtx(), es) : ""}
-      ${stc || onlyInternal || isChem() ? "" : `<h3>Flow boundary condition</h3>${chips(FS.FLOW_TYPES, bc.flow, "flow", FN)}<div class="sub" style="margin-top:6px">${fdesc}</div>${flowIn}
+      ${stc || onlyInternal || isChem() ? "" : `<h3>Flow boundary condition</h3>${chips(FS.FLOW_TYPES, bc.flow, "flow", FN)}<div class="sub" style="margin-top:8px">${fdesc}</div>${flowIn}
       <h3>Heat boundary condition</h3>${chips(FS.HEAT_TYPES, bc.heat, "heat", HN)}${heatIn}`}
       <h3>Mesh</h3><div class="row">${inpU("eh", "Edge element size (blank = global)", e.h == null ? "" : e.h, "length")}</div>
       ${geom}
@@ -1786,7 +1786,7 @@
       interp: `<div class="sub">Point P = A + t·(B − A); t = 0.5 gives the midpoint</div><div class="row">${inpU("ix0", "A x", last ? last[0] : "", "length")}${inpU("iy0", "A y", last ? last[1] : "", "length")}</div><div class="row">${inpU("ix1", "B x", "", "length")}${inpU("iy1", "B y", "", "length")}</div><div class="row">${inpU("it", "Fraction t", 0.5, "ratio", "0 = A, 1 = B")}</div>`,
     }[m];
     openSheet(`<h2>Type a point</h2><div class="sub">Tool: ${TOOL_NAMES[st.tool]} · step ${st.pts.length + 1}</div>
-      <h3>Enter as</h3>${chipRow("xm", modes, m)}${body}<button class="btn primary block" id="bPlace" style="margin-top:10px">Place point</button>
+      <h3>Enter as</h3>${chipRow("xm", modes, m)}${body}<button class="btn primary block" id="bPlace" style="margin-top:8px">Place point</button>
       ${circR ? `<h3>Circle radius</h3><div class="row">${inpU("rr", "r", "", "length")}</div><button class="btn primary block" id="bRad">Create circle</button>` : ""}`, (root) => {
       root.querySelectorAll("[data-xm]").forEach((b) => b.onclick = () => { st.xyMode = b.dataset.xm; xySheet(); });
       const QX = { pt: "angle", ra: "angle", it: "ratio" };
@@ -1891,7 +1891,7 @@
       table = `<h3>Interpolated at ${pt2(res.p)}</h3><table class="kv">${mat ? `<tr><td>Material</td><td style="font-family:inherit">${mat}</td></tr>` : ""}${probeFieldList(s).filter(([f]) => f in r && isFinite(r[f])).map(([f, l]) => `<tr><td>${l}</td><td>${fF(r[f], f)}</td></tr>`).join("")}${vel}</table>`;
     }
     openSheet(`<h2>Probe XY</h2><div class="sub">Values are interpolated with the element shape functions.</div>
-      <h3>Point</h3>${chipRow("pm", modes, mode)}${body}<button class="btn primary block" id="bProbe" style="margin-top:10px">Interpolate</button>${table}
+      <h3>Point</h3>${chipRow("pm", modes, mode)}${body}<button class="btn primary block" id="bProbe" style="margin-top:8px">Interpolate</button>${table}
       <div class="btnrow"><button class="btn" id="bClose">Close</button></div>`, (root) => {
       root.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => { st.probeMode = b.dataset.pm; probeSheet(res); });
       const g = (id) => { const e = root.querySelector("#" + id); return e ? numU(e.value, id === "qt" || id === "qa" ? "angle" : "length") : null; };
@@ -1930,7 +1930,7 @@
       ${L.mode === "vec" ? `<div class="row">${inpU("ll", "Length", dl, "length")}${inpU("lt", "Direction θ", da, "angle", "from +x, counter-clockwise")}</div>` : `<div class="row">${inpU("lb0", "B x", L.b[0], "length")}${inpU("lb1", "B y", L.b[1], "length")}</div>`}
       <div class="row">${inp("ln", "Number of points", L.n)}</div>
       <h3>Field</h3>${chipRow("lf", fields, L.f)}
-      <button class="btn primary block" id="bLine" style="margin-top:12px">Sample line</button>${out}
+      <button class="btn primary block" id="bLine" style="margin-top:16px">Sample line</button>${out}
       <div class="btnrow"><button class="btn" id="bClr">Clear line</button><button class="btn" id="bClose">Close</button></div>`, (root) => {
       const g = (id) => { const e = root.querySelector("#" + id); return e ? (id === "ln" ? num(e.value) : numU(e.value, id === "lt" ? "angle" : "length")) : null; };
       const keep = () => {
@@ -2235,7 +2235,7 @@
     openSheet(`<h2>Refine by radius</h2><div class="sub">Arcs and circles get an edge size proportional to their radius, h = r × factor, so small radii (fillets, holes, wires) are resolved. The mesh grows away from them at the growth rate.</div>
       <h3>Factor</h3>${chipRow("rf", [["0.25", "r/4"], ["0.125", "r/8"], ["0.0625", "r/16"], ["0.03125", "r/32"]], String(fac))}
       <div class="row">${inpU("rl", "Only radii up to (blank = all)", isFinite(lim) ? lim : "", "length")}</div>
-      <div class="list">${curved.map((e) => `<div data-hl="${e.id}" style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>#${e.id} ${e.kind} r = ${fU(e.r, "length")}</span><span class="meta">${e.h ? "h = " + fU(e.h, "length") : "global"}</span></div>`).join("") || '<p class="sub">No arcs or circles in this sketch.</p>'}</div>
+      <div class="list">${curved.map((e) => `<div data-hl="${e.id}" style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)"><span>#${e.id} ${e.kind} r = ${fU(e.r, "length")}</span><span class="meta">${e.h ? "h = " + fU(e.h, "length") : "global"}</span></div>`).join("") || '<p class="sub">No arcs or circles in this sketch.</p>'}</div>
       <div class="btnrow"><button class="btn" id="bClr">Clear radius sizes</button><button class="btn primary" id="bApply">Apply to ${curved.length} curve(s)</button></div>`, (root) => {
       root.querySelectorAll("[data-rf]").forEach((b) => b.onclick = () => { st.radFac = +b.dataset.rf; radiiSheet(); });
       root.querySelector("#rl").onchange = (e) => { const v = numU(e.target.value, "length"); st.radLim = v > 0 ? v : null; };
@@ -2331,7 +2331,7 @@
       <div class="list">${rows || '<p class="sub">None yet.</p>'}</div>
       <h3>Near walls (boundary layers)</h3>${chipRow("mwr", [["0", "Off"], ["0.5", "h/2"], ["0.25", "h/4"], ["0.125", "h/8"]], String(mc.wallRefine || 0))}
       <div class="sub">Smaller elements along every no-slip wall, growing back to the global size: resolves velocity and thermal boundary layers (wall shear, heat flux).</div>
-      <h3>Edge sizes</h3><div class="sub">${edges.length ? '<div class="list">' + edges.map((e) => `<div data-hl="${e.id}" style="padding:6px 0;border-bottom:1px solid var(--line)">#${e.id} ${e.kind}: h = ${fU(e.h, "length")}</div>`).join("") + "</div>" : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
+      <h3>Edge sizes</h3><div class="sub">${edges.length ? '<div class="list">' + edges.map((e) => `<div data-hl="${e.id}" style="padding:8px 0;border-bottom:1px solid var(--line)">#${e.id} ${e.kind}: h = ${fU(e.h, "length")}</div>`).join("") + "</div>" : "None. Set an edge size in the Setup tab (tap an edge → Mesh)."}</div>
       ${devSection(true)}
       <h3>Mesh</h3><div class="sub">${st.mesh ? `Current mesh: ${st.mesh.nt} elements · min angle ${fU(st.mesh.minAngle, "angle", 3)} · ${cellText()}` : "Not meshed yet."} With these sizes expect ≈ ${est.toLocaleString()} elements (≈ ${(est * 6.5).toLocaleString()} unknowns for flow + heat)${est > 60000 ? ". <b>Very fine:</b> meshing works up to about 2.5 million elements; solving more than about 50 000 elements is slow on a phone." : "."}</div>
       <div class="btnrow"><button class="btn" id="bClose">Close</button><button class="btn primary" id="bMesh">Mesh now</button></div>`, (root) => {
@@ -2818,19 +2818,19 @@
     const again = () => varsSheet(back), V0 = st.varNew = Object.assign({ q: "length" }, st.varNew || {});
     st.nextHL = { a: [] };
     openSheet(`<h2>Variables</h2><div class="sub">Named values that drive dimensions and patterns. In a dimension, type a variable's name or an expression such as <code>2*gap + 1</code>; change the variable here and everything that uses it follows. Values are in the display units; counts are whole numbers.</div>
-      ${vs.length ? vs.map((v, i) => { const n = FS.varUseCount(st.sk, v.name); return `<div class="row" style="align-items:flex-end">
+      ${vs.length ? vs.map((v, i) => { const n = FS.varUseCount(st.sk, v.name); return `<div class="vcard"><div class="row">
           <div class="field"><label for="vn${i}">Name</label><input id="vn${i}" data-vn="${i}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escA(v.name)}"></div>
-          ${v.q === "count" ? inp("vv" + i, "Count", Math.round(v.v), n ? `drives ${n} item${n > 1 ? "s" : ""}` : "not used yet") : inpU("vv" + i, v.q === "angle" ? "Angle" : "Length", v.v, v.q, n ? `drives ${n} item${n > 1 ? "s" : ""}` : "not used yet")}
-          <button class="btn" data-vhl="${i}" style="flex:0 0 auto">Show</button><button class="btn danger" data-vdel="${i}" style="flex:0 0 auto" aria-label="Delete ${escA(v.name)}">Delete</button></div>`; }).join("")
+          ${v.q === "count" ? inp("vv" + i, "Count", Math.round(v.v)) : inpU("vv" + i, v.q === "angle" ? "Angle" : "Length", v.v, v.q)}</div>
+          <div class="vfoot"><span class="sub">${n ? `Drives ${n} item${n > 1 ? "s" : ""}` : "Not used yet"}</span><button class="btn" data-vhl="${i}">Show</button><button class="btn danger" data-vdel="${i}" aria-label="Delete ${escA(v.name)}">Delete</button></div></div>`; }).join("")
         : '<p class="sub">No variables yet. Tap a dimension on the sketch and choose <b>Make variable</b>, or add one here.</p>'}
       <h3>Add a variable</h3>
       ${chipRow("vq", [["length", "Length"], ["angle", "Angle"], ["count", "Count (whole number)"]], V0.q)}
       <div class="row" style="align-items:flex-end"><div class="field"><label for="vNew">Name</label><input id="vNew" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${suggestVarName(V0.q)}"></div>
         ${V0.q === "count" ? inp("vNewV", "Value", "") : inpU("vNewV", "Value", "", V0.q)}<button class="btn" id="vAdd" style="flex:0 0 auto">Add</button></div>
-      ${pats.length ? `<h3>Pattern features</h3><div class="sub">Live linear patterns: the copies are rebuilt from the source edges. Count and spacing take a number, a variable or an expression such as <code>(W - t)/(n - 1)</code>.</div>` + pats.map((P, i) => `<div class="row" style="align-items:flex-end">
+      ${pats.length ? `<h3>Pattern features</h3><div class="sub">Live linear patterns: the copies are rebuilt from the source edges. Count and spacing take a number, a variable or an expression such as <code>(W - t)/(n - 1)</code>.</div>` + pats.map((P, i) => `<div class="vcard"><div class="row">
           <div class="field"><label for="pn${i}">Count</label><input id="pn${i}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escA(P.nExpr || P.n)}"><small>${P.nExpr ? "= " + P.n : P.src.length + " edge(s) repeated"}</small></div>
           <div class="field"><label for="pd${i}">Spacing ${U.label("length")}</label><input id="pd${i}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escA(P.dExpr || fmtIn(U.toDisp(P.d, "length")))}"><small>${P.err ? `<b style="color:var(--bad)">${escA(P.err)}</b>` : P.dExpr ? "= " + fU(P.d, "length", 4) : ""}</small></div>
-          <button class="btn" data-pset="${i}" style="flex:0 0 auto">Set</button><button class="btn" data-pdis="${i}" style="flex:0 0 auto">Make plain edges</button><button class="btn danger" data-pdel="${i}" style="flex:0 0 auto">Delete copies</button></div>`).join("") : ""}
+          </div><div class="vfoot"><button class="btn primary" data-pset="${i}">Set</button><button class="btn" data-pdis="${i}">Make plain edges</button><button class="btn danger" data-pdel="${i}">Delete copies</button></div></div>`).join("") : ""}
       <div class="btnrow">${back ? '<button class="btn" id="vBack">Back</button>' : ""}<button class="btn" id="vStudy">Design study…</button><button class="btn primary" id="vOk">Done</button></div>`, (root) => {
       root.querySelectorAll("[data-vq]").forEach((b) => b.onclick = () => { V0.q = b.dataset.vq; again(); });
       root.querySelectorAll("[data-vn]").forEach((el) => el.onchange = () => {
@@ -3090,7 +3090,7 @@
     const m = f.mat, src = FS.MAT_SOURCES[m.src] || m.src || "";
     const fluidish = m.kind === "fluid";
     openSheet(`<h2>Area ${fi + 1}: ${m.name}</h2><div class="sub">Highlighted in lime green · ${m.kind === "void" ? "Empty: cut out of the model" : (fluidish ? (isChem() ? "Fluid: species diffuse and react" : "Fluid: flow + heat") : (isChem() ? "Solid: a wall for chemistry" : "Solid: heat conduction only"))} · ${fU(Math.abs(f.area), "area")}${(m.fn || m.gas) && !(st.sk.units.system === "nd") ? ` · properties at ${fU(st.sk.physics.Tref, "temperature")}${m.gas || m.fn === "air" ? `, ${fU(st.sk.physics.pref || 101325, "pressure")}` : ""}` : ""}</div>
-      <table class="kv">${matPropsRows(m)}</table>${src ? `<div class="sub" style="margin-top:6px">Source: ${src}</div>` : ""}
+      <table class="kv">${matPropsRows(m)}</table>${src ? `<div class="sub" style="margin-top:8px">Source: ${src}</div>` : ""}
       ${m.kind === "void" ? "" : `<h3>Heat generated in this area</h3>${sliderU("aq", "Volumetric heat source q‴", f.q || 0, "volheat", 0, st.sk.units.system === "nd" ? 10 : 1e7, "0 = none; e.g. a chip or a resistor")}`}
       ${fluidish ? (() => { const por = f.assigned >= 0 && st.sk.regions[f.assigned] ? st.sk.regions[f.assigned].porous : null; return `<h3>Porous zone (Darcy–Forchheimer)</h3><label class="switch">Packed bed, foam, filter or fin array as a porous medium<input type="checkbox" id="apo" ${por ? "checked" : ""}></label>${por ? `<div class="row">${inpU("aK", "Permeability K", por.K, "area")}${inpU("aC", "Forchheimer C_F", por.CF || 0, "ratio", "≈ 0.55 for packed beds")}</div><div class="sub">Momentum sink −(μ/K)u − (C_F ρ/√K)|u|u.</div>` : ""}`; })() : ""}
       ${isChem() ? FS.ChemUI.areaHtml(chemCtx(), fi, f) : ""}
@@ -3162,7 +3162,7 @@
       <div class="row">${inpU("cr", "Density ρ", b.rho, "density")}${inpU("cc", "Specific heat c_p", b.cp, "cp")}</div>
       <div class="row">${inpU("ckk", "Conductivity k", b.k, "conductivity")}</div>
       ${kind === "fluid" ? `<div class="row">${inpU("cm", "Viscosity μ", b.mu, "dynvisc")}${inpU("cb", "Expansion β", b.beta, "expansion", "0 = no buoyancy")}</div>` : ""}
-      ${kind === "solid" ? (() => { const mp = base && base.kind !== "void" ? FS.mechProps(base) : null; return `<div class="sub" style="margin-top:6px">Elastic properties (for structural analysis)</div><div class="row">${inp("cE", "Young's modulus E [GPa]", mp ? +(mp.E / 1e9).toPrecision(4) : "")}${inp("cnu", "Poisson's ratio ν", mp ? mp.nu : "")}${inp("csy", "Yield strength [MPa]", mp && isFinite(mp.sy) ? +(mp.sy / 1e6).toPrecision(4) : "")}</div>`; })() : ""}
+      ${kind === "solid" ? (() => { const mp = base && base.kind !== "void" ? FS.mechProps(base) : null; return `<div class="sub" style="margin-top:8px">Elastic properties (for structural analysis)</div><div class="row">${inp("cE", "Young's modulus E [GPa]", mp ? +(mp.E / 1e9).toPrecision(4) : "")}${inp("cnu", "Poisson's ratio ν", mp ? mp.nu : "")}${inp("csy", "Yield strength [MPa]", mp && isFinite(mp.sy) ? +(mp.sy / 1e6).toPrecision(4) : "")}</div>`; })() : ""}
       <div class="btnrow grid2"><button class="btn" id="bBack">Back</button><button class="btn" id="bApply">Apply to area</button><button class="btn primary" id="bSave">Save to My materials</button>${base && base.kind !== "void" ? '<button class="btn" id="bLib">Reset values</button>' : ""}</div>`, (root) => {
       root.querySelectorAll("[data-ck]").forEach((x) => x.onclick = () => { st.customKind = x.dataset.ck; customMatSheet(fi, readM() || base, note); });
       const g = (id, q) => { const el = root.querySelector("#" + id); return el ? numU(el.value, q) : null; };
@@ -3431,7 +3431,7 @@
       ${mode === "field" ? `<h3>Start from an example</h3><div class="list chex">${L.map((x, i) => `<button data-chx="${i}"><span><b>${x.name}</b><small>${first(x.about)}</small></span><span class="meta">open ›</span></button>`).join("")}</div>
         <details class="chhow"><summary>How the continuum lab works</summary>
         <div class="sub">Species diffuse and react: ∂C/∂t = ∇·(D∇C) + R(C, T), with diffusion coefficients (CRC Handbook, Massman) and rate constants (Pinsent, Eigen, JPL) from their sources. The steps along the top are the same as for any simulation:</div>
-        <ol class="sub" style="margin:6px 0 4px 18px;padding:0">
+        <ol class="sub" style="margin:8px 0 4px 16px;padding:0">
         <li><b>Sketch</b> the vessel, channel or slice of air (or start from an example).</li>
         <li><b>Setup</b>: tap an area for its liquid or gas and its starting concentrations or a source; tap an edge for a fixed concentration, a flux or mass transfer (edges are walls otherwise).</li>
         <li><b>Mesh</b>, then <b>Solve → Physics</b>: species, reactions (from the library or typed, checked for balance), temperature, run time and time step, units (M, mM, mol/m³, ppm).</li>
@@ -3550,6 +3550,7 @@
     const saved = savedAll();
     const names = Object.keys(saved).sort();
     openSheet(`<h2>Menu</h2>
+      <button class="btn block" id="bHelpM">? Help: how to use the app</button>
       <h3>Your sketches</h3>
       <div class="row"><div class="field"><label for="sname">Save current sketch as</label><input id="sname" type="text" maxlength="80" placeholder="name" value="${(st.docName || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"></div></div>
       <button class="btn primary block" id="bSave">Save</button>
@@ -3576,6 +3577,7 @@
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(exDims(FS.EXAMPLES[+b.dataset.ex].make())); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
       root.querySelector("#bSave").onclick = () => { if (saveDoc(root.querySelector("#sname").value)) menuSheet(); };
       const bf = root.querySelector("#bFun"); if (bf) bf.onclick = () => { closeSheet(); window.__fun.showStart(); };
+      root.querySelector("#bHelpM").onclick = () => helpSheet();
       root.querySelectorAll("[data-open]").forEach((b) => b.onclick = (ev) => {
         const n = decodeURIComponent(b.dataset.open);
         if (ev.target.dataset.del) {      // two taps: the first asks, the second deletes

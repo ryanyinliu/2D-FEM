@@ -86,16 +86,16 @@
   function css() {
     if (document.getElementById("gpCss")) return;
     const s = document.createElement("style"); s.id = "gpCss";
-    s.textContent = `.gp-back{position:fixed;inset:0;z-index:100000;background:rgba(6,10,18,.55);display:flex;align-items:center;justify-content:center;padding:12px}
-.gp-card{background:#fff;color:#1c2733;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.35);width:min(520px,100%);max-height:calc(100% - 24px);overflow:auto;padding:16px 18px;font:15px system-ui}
-.gp-card h3{margin:0 0 4px;font-size:18px}.gp-card .gp-sub{color:#5d6b7a;font-size:13px;margin:0 0 10px}
-.gp-card label{display:block;font-size:13px;color:#46525e;margin:8px 0 3px}
-.gp-card input{width:100%;box-sizing:border-box;font:16px system-ui;padding:9px 10px;border:1px solid #c5cfd9;border-radius:9px;min-height:44px;background:#fff;color:#1c2733}
+    s.textContent = `.gp-back{position:fixed;inset:0;z-index:100000;background:rgba(6,10,18,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.gp-card{background:#fff;color:#1c2733;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.35);width:min(520px,100%);max-height:calc(100% - 24px);overflow:auto;padding:16px 16px;font:15px system-ui}
+.gp-card h3{margin:0 0 4px;font-size:18px}.gp-card .gp-sub{color:#5d6b7a;font-size:13px;margin:0 0 8px}
+.gp-card label{display:block;font-size:13px;color:#46525e;margin:8px 0 4px}
+.gp-card input{width:100%;box-sizing:border-box;font:16px system-ui;padding:8px 8px;border:1px solid #c5cfd9;border-radius:9px;min-height:44px;background:#fff;color:#1c2733}
 .gp-card input:focus{outline:2px solid #1e88e5;border-color:#1e88e5}
-.gp-grid{display:grid;grid-template-columns:auto 1fr 1fr 1fr;gap:6px 8px;align-items:center;margin-top:10px}
+.gp-grid{display:grid;grid-template-columns:auto 1fr 1fr 1fr;gap:8px 8px;align-items:center;margin-top:8px}
 .gp-grid .gp-h{font-size:12px;color:#5d6b7a;font-weight:600}.gp-grid .gp-ax{font-weight:600;font-size:14px;padding-right:4px}
 .gp-err{color:#c62828;font-size:13px;min-height:18px;margin-top:8px}
-.gp-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.gp-btns button{flex:1 1 auto;min-height:46px;border-radius:10px;border:1px solid #c5cfd9;background:#f4f7fa;color:#1c2733;font:600 15px system-ui;padding:0 14px;cursor:pointer}
+.gp-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.gp-btns button{flex:1 1 auto;min-height:46px;border-radius:10px;border:1px solid #c5cfd9;background:#f4f7fa;color:#1c2733;font:600 15px system-ui;padding:0 16px;cursor:pointer}
 .gp-btns button.gp-pri{background:#1e88e5;border-color:#1e88e5;color:#fff}`;
     document.head.appendChild(s);
   }

@@ -769,24 +769,24 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           ${(P.steps || []).length ? `<ol>${P.steps.map((w) => `<li>${M(w)}</li>`).join("")}</ol>` : ""}<div class="result">${X(P.result || "", true)}</div>${simg ? `<figure class="wide"><img src="${simg}" alt=""></figure>` : ""}${P.explain ? `<div class="txt">${M(P.explain)}</div>` : ""}` : ""}</section>`;
       return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(l.title || "Lesson")}</title><style>${css}
         @page { size: A4; margin: 16mm 15mm; } * { box-sizing: border-box; }
-        body { margin: 0 auto; max-width: 780px; padding: 18px; font: 15px/1.55 Georgia, "Times New Roman", serif; color: #14181f; background: #fff; }
-        header { border-bottom: 2px solid #1b4f8a; padding-bottom: 8px; margin-bottom: 14px; } h1 { font: 700 26px system-ui, sans-serif; margin: 0; color: #0f2f57; }
-        .meta { font: 13px system-ui, sans-serif; color: #5a6575; margin: 4px 0 0; } .name { display: flex; gap: 24px; font: 13px system-ui, sans-serif; margin-top: 10px; } .name span { flex: 1; border-bottom: 1px solid #9aa3ad; }
-        .step { break-inside: avoid; page-break-inside: avoid; margin: 0 0 18px; } h2 { font: 700 17px system-ui, sans-serif; color: #0f2f57; margin: 16px 0 8px; display: flex; gap: 8px; align-items: center; }
+        body { margin: 0 auto; max-width: 780px; padding: 16px; font: 15px/1.55 Georgia, "Times New Roman", serif; color: #14181f; background: #fff; }
+        header { border-bottom: 2px solid #1b4f8a; padding-bottom: 8px; margin-bottom: 16px; } h1 { font: 700 26px system-ui, sans-serif; margin: 0; color: #0f2f57; }
+        .meta { font: 13px system-ui, sans-serif; color: #5a6575; margin: 4px 0 0; } .name { display: flex; gap: 24px; font: 13px system-ui, sans-serif; margin-top: 8px; } .name span { flex: 1; border-bottom: 1px solid #9aa3ad; }
+        .step { break-inside: avoid; page-break-inside: avoid; margin: 0 0 16px; } h2 { font: 700 17px system-ui, sans-serif; color: #0f2f57; margin: 16px 0 8px; display: flex; gap: 8px; align-items: center; }
         h2 span { display: inline-grid; place-items: center; min-width: 26px; height: 26px; border-radius: 13px; background: #1b4f8a; color: #fff; font-size: 13px; }
-        figure { float: right; width: 42%; margin: 2px 0 8px 16px; } figure img { width: 100%; display: block; border-radius: 6px; } figure.wide { float: none; width: 70%; margin: 10px auto; } .step::after { content: ""; display: block; clear: both; }
-        .step .check, .step .data { clear: both; } @media (max-width: 520px) { figure { float: none; width: 100%; margin: 6px 0 10px; } }
-        .txt p { margin: 0 0 6px; } .formula { margin: 10px 0; padding: 8px 12px; border-left: 3px solid #1b4f8a; background: #f2f6fb; border-radius: 0 8px 8px 0; overflow-x: auto; }
+        figure { float: right; width: 42%; margin: 4px 0 8px 16px; } figure img { width: 100%; display: block; border-radius: 6px; } figure.wide { float: none; width: 70%; margin: 8px auto; } .step::after { content: ""; display: block; clear: both; }
+        .step .check, .step .data { clear: both; } @media (max-width: 520px) { figure { float: none; width: 100%; margin: 8px 0 8px; } }
+        .txt p { margin: 0 0 8px; } .formula { margin: 8px 0; padding: 8px 16px; border-left: 3px solid #1b4f8a; background: #f2f6fb; border-radius: 0 8px 8px 0; overflow-x: auto; }
         .fn { font: 600 12px system-ui, sans-serif; color: #5a6575; text-transform: uppercase; letter-spacing: .04em; }
-        table { border-collapse: collapse; } .vars td { padding: 2px 10px 2px 0; font-size: 14px; vertical-align: baseline; } .vars .wh { font-style: italic; color: #5a6575; } .vars p, .data p { margin: 0; }
-        .data { width: 100%; margin: 8px 0; font-size: 14px; } .data th, .data td { border-bottom: 1px solid #d9dee5; padding: 5px 8px; text-align: left; } .data .r { text-align: right; white-space: nowrap; }
+        table { border-collapse: collapse; } .vars td { padding: 4px 8px 4px 0; font-size: 14px; vertical-align: baseline; } .vars .wh { font-style: italic; color: #5a6575; } .vars p, .data p { margin: 0; }
+        .data { width: 100%; margin: 8px 0; font-size: 14px; } .data th, .data td { border-bottom: 1px solid #d9dee5; padding: 4px 8px; text-align: left; } .data .r { text-align: right; white-space: nowrap; }
         .data .grp th { background: #f2f6fb; color: #1b4f8a; font: 600 11px system-ui, sans-serif; text-transform: uppercase; letter-spacing: .05em; }
-        .check { margin: 10px 0; padding: 10px 12px; border: 1px solid #c9d3df; border-radius: 8px; } .check p { display: inline; }
-        .line { margin-top: 12px; font: 14px system-ui, sans-serif; } .line span { display: inline-block; width: 150px; border-bottom: 1px solid #333; margin: 0 4px; }
-        .work { height: 180px; margin: 10px 0; border: 1px solid #c9d3df; border-radius: 8px; padding: 6px 10px; font: 12px system-ui, sans-serif; color: #8a93a0;
+        .check { margin: 8px 0; padding: 8px 16px; border: 1px solid #c9d3df; border-radius: 8px; } .check p { display: inline; }
+        .line { margin-top: 16px; font: 14px system-ui, sans-serif; } .line span { display: inline-block; width: 150px; border-bottom: 1px solid #333; margin: 0 4px; }
+        .work { height: 180px; margin: 8px 0; border: 1px solid #c9d3df; border-radius: 8px; padding: 8px 8px; font: 12px system-ui, sans-serif; color: #8a93a0;
           background-image: repeating-linear-gradient(#fff 0 27px, #e8edf3 27px 28px); }
-        .key { page-break-before: always; break-before: page; padding-top: 6px; } .key h1 { font-size: 22px; } .key ol li { margin: 4px 0; } .key li p { margin: 0; }
-        .result { margin: 8px 0; padding: 6px 12px; border: 1px solid #3a9d6a; background: #effaf3; border-radius: 8px; } footer { margin-top: 18px; font: 11px system-ui, sans-serif; color: #8a93a0; text-align: center; }
+        .key { page-break-before: always; break-before: page; padding-top: 8px; } .key h1 { font-size: 22px; } .key ol li { margin: 4px 0; } .key li p { margin: 0; }
+        .result { margin: 8px 0; padding: 8px 16px; border: 1px solid #3a9d6a; background: #effaf3; border-radius: 8px; } footer { margin-top: 16px; font: 11px system-ui, sans-serif; color: #8a93a0; text-align: center; }
         @media print { body { padding: 0; max-width: none; } }</style></head><body>
         <header><h1>${esc(l.title || "Lesson")}</h1><p class="meta">${esc(CATN[l.cat] || "")} · ${esc(LEVN[l.level] || "")}${l.summary ? " · " + esc(l.summary) : ""}</p><div class="name">Name <span></span> Date <span></span></div></header>
         ${body}${prob}${key}<footer>Made with Multiphysics Studio Student</footer></body></html>`;
