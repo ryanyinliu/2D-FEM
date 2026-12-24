@@ -201,18 +201,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         ${p.ask ? `<div class="fl-ask"><b>Find:</b> ${M(p.ask)}</div>` : ""}
         <div class="fl-answer"><input id="flAns" inputmode="decimal" autocomplete="off" placeholder="Your answer" aria-label="Your answer"><span class="fl-unit">${esc(p.unit || "")}</span><button class="fun-chip go" id="flCheck">Check</button></div>
         <div class="fl-fb" id="flFb"></div>
-        <div class="fun-row fl-acts"><button class="fun-chip" id="flHint">Hint</button><button class="fun-chip" id="flShow">Show full solution</button>
+        <div class="fun-row fl-acts">${opts.hideSol ? `<span class="fl-dim">Your teacher has hidden hints and worked solutions for this problem.</span>` : `<button class="fun-chip" id="flHint">Hint</button><button class="fun-chip" id="flShow">Show full solution</button>`}
           ${pv ? `<button class="fun-chip" id="flLive">Live view ▶</button>` : ""}
           ${!opts.embedded && p.id && lessonFor(p.id) ? `<button class="fun-chip" id="flLes">Lesson</button>` : ""}
           ${p.lab && ctx.chemLab ? `<button class="fun-chip" id="flLab">${p.lab.mol ? "Open in the molecular lab" : "Open in Chemistry Lab"}</button>` : ""}</div>
-        <div class="fl-live hidden" id="flLiveBox"></div><div class="fl-hints" id="flHints"></div><div class="fl-sol hidden" id="flSol">${sol}</div></div>`;
+        <div class="fl-live hidden" id="flLiveBox"></div><div class="fl-hints" id="flHints"></div><div class="fl-sol hidden" id="flSol">${opts.hideSol ? "" : sol}</div></div>`;
       const q = (id) => host.querySelector("#" + id);
       runAnim(q("flPAnim"), p.anim); runAnim(q("flSAnim"), p.solAnim);
       let hints = 0;
       const hintList = [].concat((p.formulas || []).map((f) => `Use ${f.name ? `the <b>${esc(f.name)}</b>` : "this formula"}: ${X(f.tex)}`), (p.steps || []).slice(0, -1).map((s) => M(s)));
-      q("flHint").onclick = () => { if (hints >= hintList.length) { ctx.note("No more hints: open the full solution"); return; } q("flHints").insertAdjacentHTML("beforeend", `<div class="fl-hint"><span class="fl-hl">Hint ${hints + 1}</span>${hintList[hints]}</div>`); hints++; };
-      q("flShow").onclick = () => { const s = q("flSol"); s.classList.toggle("hidden"); q("flShow").textContent = s.classList.contains("hidden") ? "Show full solution" : "Hide solution"; if (!s.classList.contains("hidden")) s.scrollIntoView({ behavior: "smooth", block: "start" }); };
-      const check = () => { const v = FS.parseAnswer(q("flAns").value), j = FS.judgeAnswer(v, ansOf(p, p), p.tol || 0.02); q("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); q("flFb").innerHTML = M(j.msg) + (j.ok ? ` ${X(p.result || "")}` : "");
+      const log = opts.log || (() => {});
+      if (q("flHint")) q("flHint").onclick = () => { if (hints >= hintList.length) { ctx.note("No more hints: open the full solution"); return; } q("flHints").insertAdjacentHTML("beforeend", `<div class="fl-hint"><span class="fl-hl">Hint ${hints + 1}</span>${hintList[hints]}</div>`); hints++; log("hint", null); };
+      if (q("flShow")) q("flShow").onclick = () => { const s = q("flSol"); if (s.classList.contains("hidden")) log("sol", null); s.classList.toggle("hidden"); q("flShow").textContent = s.classList.contains("hidden") ? "Show full solution" : "Hide solution"; if (!s.classList.contains("hidden")) s.scrollIntoView({ behavior: "smooth", block: "start" }); };
+      const check = () => { const v = FS.parseAnswer(q("flAns").value), j = FS.judgeAnswer(v, ansOf(p, p), p.tol || 0.02); if (isFinite(v)) log("try", v); q("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); q("flFb").innerHTML = M(j.msg) + (j.ok ? ` ${X(p.result || "")}` : "");
         if (j.ok) { if (p.id) markSolved(p.id); if (live && live.h) { live.h.P._quiz = false; live.h.ro(); } if (opts.onSolved) opts.onSolved(); } };
       q("flCheck").onclick = check; q("flAns").onkeydown = (e) => { if (e.key === "Enter") check(); };
       let live = null;
@@ -304,19 +305,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     };
 
     /* ======================================================= lesson player */
-    function playLesson(lesson, i, fromEditor) {
+    // po (class packs): { back, hideSol, log(kind, step, value) }
+    function playLesson(lesson, i, fromEditor, po) {
       if (!lesson) return;
-      const back = fromEditor ? { label: "Editor", fn: fromEditor } : { label: "Lessons", fn: ctx.openHub };
+      const back = po && po.back ? po.back : fromEditor ? { label: "Editor", fn: fromEditor } : { label: "Lessons", fn: ctx.openHub };
       const n = lesson.steps.length; i = Math.max(0, Math.min(n - 1, i));
       const s = lesson.steps[i];
       const dots = `<div class="fl-dots">${lesson.steps.map((x, k) => `<button data-k="${k}" class="${k === i ? "on" : k < i ? "done" : ""}" aria-label="Step ${k + 1}"></button>`).join("")}</div>`;
       const b = page(lesson.title, back, dots);
-      root.querySelectorAll(".fl-dots button").forEach((d) => d.onclick = () => playLesson(lesson, +d.dataset.k, fromEditor));
+      root.querySelectorAll(".fl-dots button").forEach((d) => d.onclick = () => playLesson(lesson, +d.dataset.k, fromEditor, po));
       const nav = `<div class="fl-nav"><button class="fun-chip" id="flPrev" ${i ? "" : "disabled"}>‹ Back</button><span>${i + 1} / ${n}</span>${i < n - 1 ? `<button class="fun-chip go" id="flNext">Next ›</button>` : `<button class="fun-chip go" id="flDone">Finish</button>`}</div>`;
       if (s.solution) {
         const p = s.solution.problem ? probById(s.solution.problem) : s.solution;
         b.innerHTML = `<div class="fl-lesson sol"><div class="fl-card2"><div class="fl-stepT">${esc(s.title || "Solution")}</div><div id="flWs"></div></div>${nav}</div>`;
-        if (p) worksheet($("flWs"), Object.assign({ cat: lesson.cat, level: lesson.level }, p), { embedded: true, back: { label: "Lesson", fn: () => playLesson(lesson, i, fromEditor) } }); else $("flWs").textContent = "The linked problem is missing.";
+        if (p) worksheet($("flWs"), Object.assign({ cat: lesson.cat, level: lesson.level }, p), { embedded: true, back: { label: "Lesson", fn: () => playLesson(lesson, i, fromEditor, po) },
+          hideSol: po && po.hideSol, log: po && po.log ? (k, v) => po.log(k, i, v) : null }); else $("flWs").textContent = "The linked problem is missing.";
       } else {
         const A = FS.animOf(s.anim), P = A ? FS.animParamsOf(s.anim) : null;
         const sls = slidersOf(s.anim, A);
@@ -342,16 +345,29 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             if (root.contains(cv)) L.raf = requestAnimationFrame(frame); };
           L.raf = requestAnimationFrame(frame);
         }
-        if (s.check && s.check.q) { const chk = () => { const j = FS.judgeAnswer(FS.parseAnswer($("flAns").value), ansOf(s, s.check), s.check.tol || 0.02); $("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); $("flFb").innerHTML = M(j.msg); if (j.ok && L.quizDone) L.quizDone(); };
+        if (s.check && s.check.q) { const chk = () => { const j = FS.judgeAnswer(FS.parseAnswer($("flAns").value), ansOf(s, s.check), s.check.tol || 0.02); $("flFb").className = "fl-fb " + (j.ok ? "ok" : "no"); $("flFb").innerHTML = M(j.msg); if (j.ok && L.quizDone) L.quizDone(); const v = FS.parseAnswer($("flAns").value); if (po && po.log && isFinite(v)) po.log("try", i, v); };
           $("flCheck").onclick = chk; $("flAns").onkeydown = (e) => { if (e.key === "Enter") chk(); }; }
       }
-      if ($("flPrev")) $("flPrev").onclick = () => playLesson(lesson, i - 1, fromEditor);
-      if ($("flNext")) $("flNext").onclick = () => playLesson(lesson, i + 1, fromEditor);
-      if ($("flDone")) $("flDone").onclick = back.fn;
+      if ($("flPrev")) $("flPrev").onclick = () => playLesson(lesson, i - 1, fromEditor, po);
+      if ($("flNext")) $("flNext").onclick = () => playLesson(lesson, i + 1, fromEditor, po);
+      if ($("flDone")) $("flDone").onclick = () => { if (po && po.log) po.log("done", null, null); back.fn(); };
     }
     L.playLesson = playLesson;
 
     /* ======================================================= sharing lessons as files */
+    const nativeP = () => window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins;
+    const fileName = (t, ext) => (t || "file").replace(/[^\w\- ]+/g, "").trim().replace(/ +/g, "_").slice(0, 48) + ext;
+    // share a text file (Android share sheet) or download it (web); L.lastShared lets the tests read it back
+    async function shareText(name, text, title, dlg) {
+      L.lastShared = { name, text };
+      const P = nativeP();
+      if (P && P.Filesystem && P.Share) { const w = await P.Filesystem.writeFile({ path: name, data: text, directory: "CACHE", encoding: "utf8" }); await P.Share.share({ title, files: [w.uri], dialogTitle: dlg }); return; }
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); ctx.note("Saved as " + name);
+    }
+    function pickFiles(multiple, cb) {
+      const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json,text/plain"; inp.multiple = !!multiple;
+      inp.onchange = async () => { const fl = [...(inp.files || [])]; if (fl.length) cb(await Promise.all(fl.map((f) => f.text()))); }; inp.click();
+    }
     async function exportLesson(l) {
       const name = (l.title || "lesson").replace(/[^\w\- ]+/g, "").trim().replace(/ +/g, "_").slice(0, 40) + ".fslesson.json", text = JSON.stringify(Object.assign({ format: "fluidsim2d-lesson", version: 1 }, l), null, 1);
       const P = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins;
@@ -363,7 +379,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     FS.validLesson = (o) => o && typeof o === "object" && typeof o.title === "string" && Array.isArray(o.steps) && o.steps.length > 0 && o.steps.every((s) => s && typeof s === "object");
     function importLesson() {
       const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json,text/plain";
-      inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; f.text().then((t) => { let o; try { o = JSON.parse(t); } catch (e) { ctx.note("That file is not a lesson"); return; }
+      inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; f.text().then((t) => { if (routeFile(t)) return; let o; try { o = JSON.parse(t); } catch (e) { ctx.note("That file is not a lesson"); return; }
         if (!FS.validLesson(o)) { ctx.note("That file is not a lesson"); return; }
         delete o.format; delete o.version; o.id = "my-" + Date.now().toString(36); o.mine = true; if (!CATN[o.cat]) o.cat = "struct"; if (!LEVN[o.level]) o.level = "hs";
         if (!o.steps[o.steps.length - 1].solution) o.steps.push({ title: "Solution", solution: FS.newLesson().steps[1].solution });
@@ -371,6 +387,240 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       inp.click();
     }
     FS.importLessonText = (t) => { const o = JSON.parse(t); if (!FS.validLesson(o)) throw new Error("not a lesson"); return o; };
+    // a pack or results file opened from a lesson import button goes to the right place
+    function routeFile(t) {
+      if (!CP) return false;
+      if (CP.isPackText(t)) { importPack(t); return true; }
+      if (CP.isResultsText(t)) { if (L.teach) importResults([t]); else ctx.note("This is a results file. Your teacher opens it on the Teachers page."); return true; }
+      return false;
+    }
+
+    /* ======================================================= class packs: teacher → students, results: students → teacher */
+    const CP = FS.ClassPack;
+    const myProbs = () => LS.get("fsm.myProblems", []);
+    const saveProbs = (a) => { if (!LS.set("fsm.myProblems", a)) ctx.note("Could not save: storage is full"); };
+    const myPacks = () => LS.get("fsm.myPacks", []);
+    const savePacks = (a) => { if (!LS.set("fsm.myPacks", a)) ctx.note("Could not save: storage is full"); };
+    const allRes = () => LS.get("fsm.classResults", {});
+    const packIn = () => LS.get("fsm.classPacks", []);
+    const savePackIn = (a) => { if (!LS.set("fsm.classPacks", a)) ctx.note("Could not save: storage is full"); };
+    const logsIn = () => LS.get("fsm.classLogs", {});
+    const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+    // ---------- teacher: standalone problems
+    function newProb(cat, level) { return Object.assign(clone(FS.newLesson().steps[1].solution), { id: "mp-" + Date.now().toString(36), cat: CATN[cat] ? cat : "struct", level: LEVN[level] ? level : "hs", title: "" }); }
+    function editProb(P, isNew) {
+      const wrap = { id: P.id, title: P.title, cat: P.cat, level: P.level, steps: [{ title: "Problem", solution: P }] };
+      editLesson(wrap, isNew, () => L.teacherHub(L.teachBack), { problemOnly: true, save: (w) => { const q = w.steps[0].solution; q.id = P.id; const a = myProbs(), k = a.findIndex((x) => x.id === q.id); if (k >= 0) a[k] = q; else a.push(q); saveProbs(a); } });
+    }
+    L.editProb = editProb;
+
+    // ---------- teacher: the pack's contents as sent (lessons carry their final problem with them)
+    const itemKey = (it) => ({ lesson: "L:", own: "P:", bank: "B:" }[it.t] || "?:") + it.id;
+    function packContent(pk) {
+      const out = [];
+      pk.items.forEach((it) => {
+        if (it.t === "lesson") { const l = mine().find((x) => x.id === it.id); if (!l) return; const c = clone(l), f = c.steps[c.steps.length - 1];
+          if (f && f.solution && f.solution.problem) { const p = probById(f.solution.problem); if (p) f.solution = Object.assign(clone(p), { fromBank: p.id }); }
+          c.steps.forEach((st) => { if (st.check) syncAuto(st, st.check); }); if (f && f.solution) syncAuto(f.solution, f.solution);
+          out.push({ t: "lesson", key: itemKey(it), lesson: c }); return; }
+        const p = it.t === "bank" ? probById(it.id) : myProbs().find((x) => x.id === it.id); if (!p) return;
+        const c = clone(p); syncAuto(c, c); out.push({ t: "prob", key: itemKey(it), bank: it.t === "bank", prob: c });
+      });
+      return out;
+    }
+    const itemTitle = (it) => it.t === "lesson" ? it.lesson.title : it.prob.title;
+    L.packContent = packContent;
+
+    function teachPacksHTML() {
+      const ps = myProbs(), pks = myPacks(), res = allRes();
+      return `<h3 class="fl-h">Your problems</h3>
+        <div class="fun-grid"><button class="fun-card draw" id="teNewP"><div class="fc-art">✎</div><b>New problem</b><i>A story, the given data, the answer and a worked solution</i></button></div>
+        ${ps.length ? `<div class="te-list">${ps.map((p) => `<div class="te-row" data-pid="${esc(p.id)}"><span class="fl-ico c-${p.cat}">${ICON[p.cat] || "✦"}</span><span class="fl-pt"><b>${esc(p.title || "Untitled")}</b><i>${CATN[p.cat] || ""} · ${LEVN[p.level] || ""}</i></span>
+          <span class="te-acts"><button data-pa="edit">Edit</button><button data-pa="play">Preview</button><button data-pa="del" aria-label="Delete">✕</button></span></div>`).join("")}</div>` : ""}
+        <h3 class="fl-h">Class packs</h3>
+        <div class="fun-grid"><button class="fun-card draw" id="teNewPk"><div class="fc-art">⧉</div><b>New class pack</b><i>Lessons and problems in one sealed file for your students</i></button>
+          <button class="fun-card draw" id="teResImp"><div class="fc-art">⤓</div><b>Import results</b><i>Results files your students send back</i></button></div>
+        ${pks.length ? `<div class="te-list">${pks.map((k) => `<div class="te-row" data-pk="${esc(k.id)}"><span class="fl-ico">⧉</span><span class="fl-pt"><b>${esc(k.title || "Untitled pack")}</b><i>${plural(k.items.length, "item")}${k.hideSol ? " · solutions hidden" : ""} · ${plural((res[k.id] || []).length, "result")}</i></span>
+          <span class="te-acts"><button data-ka="edit">Edit</button><button data-ka="share">Share</button><button data-ka="res">Results</button><button data-ka="del" aria-label="Delete">✕</button></span></div>`).join("")}</div>`
+          : `<div class="fl-dim te-empty">Put lessons and problems in a pack and share one file. Students import it in Learning › Class and send a sealed results file back.</div>`}`;
+    }
+    function bindTeachPacks(b, re, lv) {
+      $("teNewP").onclick = () => editProb(newProb("struct", lv), true);
+      $("teNewPk").onclick = () => packEdit(Object.assign(CP.newPack(), { teacher: LS.get("fsm.teachName", "") }), true);
+      $("teResImp").onclick = () => pickFiles(true, importResults);
+      b.querySelectorAll(".te-row[data-pid] [data-pa]").forEach((x) => x.onclick = () => {
+        const id = x.closest(".te-row").dataset.pid, p = myProbs().find((y) => y.id === id); if (!p) return;
+        if (x.dataset.pa === "edit") editProb(clone(p), false);
+        else if (x.dataset.pa === "play") { const b2 = page("Preview: " + (p.title || "Untitled"), { label: "Teachers", fn: re }); worksheet(b2, clone(p)); }
+        else if (confirm("Delete this problem? Packs that use it will leave it out.")) { saveProbs(myProbs().filter((y) => y.id !== id)); re(); } });
+      b.querySelectorAll(".te-row[data-pk] [data-ka]").forEach((x) => x.onclick = () => {
+        const id = x.closest(".te-row").dataset.pk, k = myPacks().find((y) => y.id === id); if (!k) return;
+        const a = x.dataset.ka;
+        if (a === "edit") packEdit(clone(k), false); else if (a === "share") sharePack(k); else if (a === "res") packResults(k);
+        else if (confirm("Delete this pack? Results from it can no longer be opened.")) { savePacks(myPacks().filter((y) => y.id !== id)); const r = allRes(); delete r[id]; LS.set("fsm.classResults", r); re(); } });
+    }
+
+    // ---------- teacher: build a pack
+    function packEdit(pk, isNew) {
+      let dirty = isNew;
+      const back = () => L.teacherHub(L.teachBack);
+      const keep = () => { const y = $("flBody").scrollTop; render(); $("flBody").scrollTop = y; };
+      const save = (quiet) => { if (pk.teacher) LS.set("fsm.teachName", pk.teacher); const a = myPacks(), k = a.findIndex((x) => x.id === pk.id); if (k >= 0) a[k] = pk; else a.push(pk); savePacks(a); dirty = false; if (!quiet) ctx.note("Pack saved"); };
+      const has = (t, id) => pk.items.some((x) => x.t === t && x.id === id);
+      const toggle = (t, id) => { if (has(t, id)) pk.items = pk.items.filter((x) => !(x.t === t && x.id === id)); else pk.items.push({ t, id }); dirty = true; keep(); };
+      const nameOf = (it) => { const o = it.t === "lesson" ? mine().find((x) => x.id === it.id) : it.t === "own" ? myProbs().find((x) => x.id === it.id) : probById(it.id); return o ? o.title || "Untitled" : null; };
+      const tick = (t, id, title, meta, icoCat) => `<button class="fl-prow ${has(t, id) ? "on" : ""}" data-tk="${t}|${esc(id)}" aria-pressed="${has(t, id)}"><span class="fl-ico c-${icoCat}">${has(t, id) ? "✓" : ICON[icoCat] || "✦"}</span><span class="fl-pt"><b>${esc(title || "Untitled")}</b><i>${meta}</i></span></button>`;
+      function render() {
+        const b = page(isNew ? "New class pack" : "Class pack", { label: "Teachers", fn: () => { if (dirty && !confirm("Leave without saving your changes?")) return; back(); } }, `<button class="fun-pill go" id="pkSave">Save</button>`);
+        const ls = mine(), ps = myProbs(), bankBy = Object.keys(CATN).map((c) => [c, probs().filter((p) => p.cat === c)]).filter(([, a]) => a.length);
+        const inPack = pk.items.map((it, i) => { const n = nameOf(it); return `<div class="te-row cp-item"><span class="fe-n">${i + 1}</span><span class="fl-pt"><b>${esc(n || "(deleted)")}</b><i>${{ lesson: "Your lesson", own: "Your problem", bank: "Problem from the bank" }[it.t]}</i></span>
+          <span class="fe-sb"><button data-iu="${i}" ${i ? "" : "disabled"} aria-label="Move up">▲</button><button data-idn="${i}" ${i < pk.items.length - 1 ? "" : "disabled"} aria-label="Move down">▼</button><button data-ix="${i}" aria-label="Remove">✕</button></span></div>`; }).join("");
+        b.innerHTML = `<div class="te">
+          <section class="fe-sec"><div class="te-grid2">${txt("Pack title", pk.title, "e.g. Week 3 homework", 'id="pkT"')}${txt("Your name, as students see it", pk.teacher, "e.g. Ms Chen", 'id="pkN"')}</div>
+            <div class="fe-field"><label>Note to students <span class="fe-help">optional</span></label><textarea id="pkNote" rows="2" placeholder="Due Friday. Show your working on paper.">${esc(pk.note || "")}</textarea></div>
+            <div class="fe-field"><label>Hints and worked solutions</label><div class="fun-row l"><button class="fun-chip ${pk.hideSol ? "" : "on"}" data-hs="0">Students can open them</button><button class="fun-chip ${pk.hideSol ? "on" : ""}" data-hs="1">Hide them: answers are only marked right or wrong</button></div>
+              ${pk.hideSol && pk.items.some((x) => x.t === "bank") ? `<p class="fl-dim">Problems from the bank are also in every student's Problems tab, where their solutions stay visible. Write your own problem to keep a solution private.</p>` : ""}</div></section>
+          <section class="fe-sec"><h4>In this pack <span class="fe-help">${plural(pk.items.length, "item")}, in this order</span></h4>${inPack ? `<div class="te-list">${inPack}</div>` : `<div class="fl-dim">Nothing yet. Tick lessons and problems below.</div>`}</section>
+          <section class="fe-sec"><h4>Your lessons</h4>${ls.length ? `<div class="fl-plist">${ls.map((l) => tick("lesson", l.id, l.title, `${CATN[l.cat] || ""} · ${l.steps.length} steps`, l.cat)).join("")}</div>` : `<div class="fl-dim">You have no lessons yet.</div>`}</section>
+          <section class="fe-sec"><h4>Your problems</h4>${ps.length ? `<div class="fl-plist">${ps.map((p) => tick("own", p.id, p.title, `${CATN[p.cat] || ""} · ${LEVN[p.level] || ""}`, p.cat)).join("")}</div>` : `<div class="fl-dim">You have no problems yet. Make one with “New problem” on the Teachers page.</div>`}</section>
+          <section class="fe-sec"><h4>Problems from the bank</h4>${bankBy.map(([c, a]) => `<details class="cp-bank" ${a.some((p) => has("bank", p.id)) ? "open" : ""}><summary>${ICON[c]} ${esc(CATN[c])} <span class="fl-dim">${a.filter((p) => has("bank", p.id)).length} of ${a.length} picked</span></summary><div class="fl-plist">${a.map((p) => tick("bank", p.id, p.title, LEVN[p.level] || "", p.cat)).join("")}</div></details>`).join("")}</section>
+          <div class="te-bar"><button class="fun-chip" id="pkRes">Results</button><button class="fun-chip" id="pkShare">Share pack</button><button class="fun-chip go" id="pkSave2">Save</button></div></div>`;
+        $("pkT").oninput = (e) => { pk.title = e.target.value; dirty = true; };
+        $("pkN").oninput = (e) => { pk.teacher = e.target.value; dirty = true; };
+        $("pkNote").oninput = (e) => { pk.note = e.target.value; dirty = true; };
+        b.querySelectorAll("[data-hs]").forEach((x) => x.onclick = () => { pk.hideSol = x.dataset.hs === "1"; dirty = true; keep(); });
+        b.querySelectorAll("[data-tk]").forEach((x) => x.onclick = () => { const [t, id] = x.dataset.tk.split("|"); toggle(t, id); });
+        b.querySelectorAll("[data-iu]").forEach((x) => x.onclick = () => { const i = +x.dataset.iu; [pk.items[i - 1], pk.items[i]] = [pk.items[i], pk.items[i - 1]]; dirty = true; keep(); });
+        b.querySelectorAll("[data-idn]").forEach((x) => x.onclick = () => { const i = +x.dataset.idn; [pk.items[i + 1], pk.items[i]] = [pk.items[i], pk.items[i + 1]]; dirty = true; keep(); });
+        b.querySelectorAll("[data-ix]").forEach((x) => x.onclick = () => { pk.items.splice(+x.dataset.ix, 1); dirty = true; keep(); });
+        $("pkSave").onclick = $("pkSave2").onclick = () => save();
+        $("pkShare").onclick = () => { save(true); sharePack(pk); };
+        $("pkRes").onclick = () => { if (dirty && !confirm("Leave without saving your changes?")) return; packResults(pk); };
+      }
+      render();
+    }
+    L.packEdit = packEdit;
+    async function sharePack(pk) {
+      if (!(pk.title || "").trim()) { ctx.note("Give the pack a title first"); return; }
+      const content = packContent(pk); if (!content.length) { ctx.note("Add at least one lesson or problem first"); return; }
+      try { const text = await CP.sealPack(pk, content); await shareText(fileName(pk.title, ".fspack.json"), text, pk.title, "Share the class pack"); }
+      catch (e) { ctx.note("Could not share the pack"); }
+    }
+
+    // ---------- teacher: results
+    async function importResults(texts) {
+      const all = allRes(); let ok = 0, last = null; const bad = [];
+      for (const t of texts) {
+        try {
+          const { pack, res } = await CP.openResults(t, (id) => myPacks().find((p) => p.id === id));
+          res.imported = Date.now();
+          const list = (all[pack.id] = all[pack.id] || []);
+          if (list.some((r) => r.fp === res.fp)) { ok++; last = pack; continue; }   // the same file twice
+          const k = list.findIndex((r) => r.device === res.device && r.student.trim().toLowerCase() === res.student.trim().toLowerCase());
+          if (k >= 0) { if (list[k].sent < res.sent) list[k] = res; } else list.push(res);
+          ok++; last = pack;
+        } catch (e) { bad.push(e.message); }
+      }
+      if (!LS.set("fsm.classResults", all)) ctx.note("Could not save: storage is full");
+      if (bad.length) alert(bad.join("\n\n"));
+      if (ok) { ctx.note(`Imported ${plural(ok, "results file")}`); packResults(last); }
+    }
+    L.importResults = importResults;
+    function packResults(pk) {
+      const back = () => L.teacherHub(L.teachBack);
+      const b = page("Results: " + (pk.title || "Class pack"), { label: "Teachers", fn: back }, `<button class="fun-pill go" id="rsImp">Import results</button>`);
+      $("rsImp").onclick = () => pickFiles(true, importResults);
+      const content = packContent(pk), body = { items: content, hideSol: pk.hideSol }, list = (allRes()[pk.id] || []).slice().sort((a, c) => a.student.localeCompare(c.student));
+      if (!list.length) { b.innerHTML = `<div class="te"><div class="fl-dim te-empty">No results yet. Students tap “Send results to teacher” in Learning › Class, then share the file with you (email, Drive, Classroom…). Import it here.</div></div>`; return; }
+      const G = list.map((r, i) => ({ r, g: CP.grade(body, r, list.filter((o, j) => j !== i)) }));
+      const avg = G.reduce((sum, x) => sum + (x.g.tot ? x.g.ok / x.g.tot : 0), 0) / G.length;
+      const perItem = content.map((it) => { const n = G.filter((x) => x.g.prog[it.key] && x.g.prog[it.key].complete).length; return `<div class="te-row"><span class="fl-pt"><b>${esc(itemTitle(it))}</b><i>${n} of ${G.length} students finished</i></span><div class="fl-progress cp-mini"><div style="width:${(100 * n / G.length).toFixed(0)}%"></div></div></div>`; }).join("");
+      const when = (t) => t ? new Date(t).toLocaleString() : "";
+      b.innerHTML = `<div class="te">
+        <div class="te-hero"><b>${plural(G.length, "student")} · class average ${(100 * avg).toFixed(0)} %</b><span>Every answer below was re-marked on this device against your copy of the pack. Files are sealed: a file edited by hand does not import, and a changed answer log is flagged.</span></div>
+        <h3 class="fl-h">Students</h3><div class="te-list">${G.map(({ r, g }, i) => `<details class="cp-stu ${g.flags.length ? "flag" : ""}"><summary><span class="fl-pt"><b>${esc(r.student || "(no name)")}</b><i>${g.ok} of ${g.tot} answers right · ${g.complete} of ${content.length} items finished${g.solFirst ? ` · ${plural(g.solFirst, "solution")} opened before answering` : ""}</i></span>
+            ${g.flags.length ? `<span class="cp-flags">${g.flags.map((f) => `<span>⚠ ${esc(f)}</span>`).join("")}</span>` : ""}<span class="cp-score">${g.tot ? Math.round(100 * g.ok / g.tot) : 0} %</span></summary>
+            <div class="cp-detail"><table class="cp-tab"><tr><th>Item</th><th>Right</th><th>Tries</th><th>Notes</th></tr>${content.map((it) => { const q = g.prog[it.key]; return `<tr><td>${esc(itemTitle(it))}</td><td class="tn">${q.nOk} / ${q.n}</td><td class="tn">${q.qs.reduce((s2, x) => s2 + x.tries, 0)}</td><td>${[q.complete ? "finished" : q.opened ? "started" : "not opened", q.qs.some((x) => x.solFirst) ? "looked at the solution first" : "", q.qs.reduce((s2, x) => s2 + x.hints, 0) ? plural(q.qs.reduce((s2, x) => s2 + x.hints, 0), "hint") : ""].filter(Boolean).join(" · ")}</td></tr>`; }).join("")}</table>
+            <p class="fl-dim">Sent ${esc(when(r.sent))} · started ${esc(when(r.started))} · device ${esc(String(r.device || "").slice(-6))}</p><button class="fun-chip" data-rx="${i}">Remove these results</button></div></details>`).join("")}</div>
+        <h3 class="fl-h">Items</h3><div class="te-list">${perItem}</div>
+        <div class="te-bar"><button class="fun-chip" id="rsCsv">Share as a spreadsheet (CSV)</button></div></div>`;
+      b.querySelectorAll("[data-rx]").forEach((x) => x.onclick = () => { if (!confirm("Remove these results?")) return; const r = G[+x.dataset.rx].r, all = allRes(); all[pk.id] = (all[pk.id] || []).filter((o) => o.fp !== r.fp); LS.set("fsm.classResults", all); packResults(pk); });
+      $("rsCsv").onclick = () => { const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
+        const rows = [["Student", "Score %", "Right", "Questions", "Finished items"].concat(content.map(itemTitle), ["Flags", "Sent"]).map(q).join(",")].concat(G.map(({ r, g }) => [r.student, g.tot ? Math.round(100 * g.ok / g.tot) : 0, g.ok, g.tot, g.complete].concat(content.map((it) => `${g.prog[it.key].nOk}/${g.prog[it.key].n}`), [g.flags.join("; "), when(r.sent)]).map(q).join(",")));
+        shareText(fileName((pk.title || "pack") + " results", ".csv"), rows.join("\n"), pk.title, "Share the results").catch(() => ctx.note("Could not share the spreadsheet")); };
+    }
+    L.packResults = packResults;
+
+    // ---------- student: the Class tab
+    const opened = {};   // pack id -> { body, log, q } once unsealed this session
+    async function openPackData(id) {
+      if (opened[id]) return opened[id];
+      const rec = packIn().find((x) => x.id === id); if (!rec) throw new Error("This pack is not on this device");
+      const body = await CP.openPack(rec.text), dev = CP.deviceId(LS), name = LS.get("fsm.studentName", "");
+      let log = null, reset = false; const sealed = logsIn()[id];
+      if (sealed) { try { log = await CP.openLog(body, sealed); if (!(await CP.verifyChain(log))) { log = null; reset = true; } } catch (e) { reset = true; } }
+      if (!log) { log = CP.newLog(body, name, dev); if (reset) await CP.addEvent(log, "reset", null); }
+      const o = opened[id] = { body, log, q: Promise.resolve() };
+      if (reset) { await persistLog(id); ctx.note("Your saved progress for this pack was changed outside the app, so it starts again"); }
+      return o;
+    }
+    async function persistLog(id) { const o = opened[id]; const t = await CP.sealLog(o.body, o.log), m = logsIn(); m[id] = t; LS.set("fsm.classLogs", m); }
+    // events are chained in order, one at a time
+    const logEv = (id, k, key, st, v) => { const o = opened[id]; if (!o) return Promise.resolve(); o.q = o.q.then(async () => { await CP.addEvent(o.log, k, key, st, v); await persistLog(id); }).catch(() => {}); return o.q; };
+    L.flushLog = (id) => opened[id] ? opened[id].q : Promise.resolve();
+    async function importPack(text) {
+      let body; try { body = await CP.openPack(text); } catch (e) { ctx.note(e.message); return; }
+      const a = packIn(), k = a.findIndex((x) => x.id === body.id), rec = { id: body.id, title: body.title, teacher: body.teacher, count: body.items.length, text, added: k >= 0 ? a[k].added : Date.now() };
+      if (k >= 0) a[k] = rec; else a.push(rec); savePackIn(a); delete opened[body.id];
+      ctx.note((k >= 0 ? "Updated: " : "Imported: ") + body.title); openPackPage(body.id);
+    }
+    L.importPack = importPack;
+    L.hubClass = (g) => {
+      g.className = "fun-learn";
+      const list = packIn(), name = LS.get("fsm.studentName", "");
+      g.innerHTML = `<div class="fe-field cp-name"><label for="cpName">Your name <span class="fe-help">your teacher sees it on your results</span></label><input id="cpName" value="${esc(name)}" placeholder="First and last name" autocomplete="name"></div>
+        <div class="fun-grid"><button class="fun-card draw" id="cpImp"><div class="fc-art">⤓</div><b>Import a class pack</b><i>Open the pack file (.fspack.json) your teacher shared</i></button>
+          ${list.map((r, i) => `<button class="fl-card c${i % 6} cp-card" data-cp="${esc(r.id)}"><div class="fc-art">⧉</div><b>${esc(r.title)}</b><i>${r.teacher ? "From " + esc(r.teacher) + " · " : ""}${plural(r.count, "item")}</i><span class="fl-meta" data-cpp="${esc(r.id)}">…</span></button>`).join("")}</div>
+        ${list.length ? "" : `<div class="fl-dim te-empty">When your teacher shares a class pack, open it here. Your answers are saved as you go; send them back with “Send results to teacher”.</div>`}`;
+      $("cpName").oninput = (e) => LS.set("fsm.studentName", e.target.value.trim());
+      $("cpImp").onclick = () => pickFiles(false, ([t]) => { if (CP.isPackText(t)) importPack(t); else if (!routeFile(t)) ctx.note("That file is not a class pack"); });
+      g.querySelectorAll("[data-cp]").forEach((c) => c.onclick = () => openPackPage(c.dataset.cp));
+      list.forEach((r) => openPackData(r.id).then((o) => { const pr = CP.progress(o.body.items, o.log.events), n = o.body.items.filter((it) => pr[it.key].complete).length, el = g.querySelector(`[data-cpp="${CSS.escape(r.id)}"]`); if (el) el.textContent = `${n} of ${o.body.items.length} finished`; })
+        .catch(() => { const el = g.querySelector(`[data-cpp="${CSS.escape(r.id)}"]`); if (el) el.textContent = "Cannot open this pack"; }));
+    };
+    async function openPackPage(id) {
+      const b = page("Class pack", { label: "Class", fn: () => ctx.openHub("class") });
+      b.innerHTML = `<div class="fl-dim te-empty">Opening…</div>`;
+      let o; try { o = await openPackData(id); } catch (e) { b.innerHTML = `<div class="fl-dim te-empty">${esc(e.message)}</div>`; return; }
+      const { body } = o, pr = CP.progress(body.items, o.log.events), re = () => openPackPage(id);
+      const done = body.items.filter((it) => pr[it.key].complete).length;
+      b.innerHTML = `<div class="te">
+        <div class="te-hero"><b>${esc(body.title)}</b><span>${[body.teacher ? "From " + esc(body.teacher) + "." : "", body.note ? esc(body.note.trim()) + (/[.!?]$/.test(body.note.trim()) ? "" : ".") : "", body.hideSol ? "Hints and worked solutions are hidden: your answers are marked right or wrong." : ""].filter(Boolean).join(" ")}</span></div>
+        <div class="fl-progress"><div style="width:${(100 * done / Math.max(1, body.items.length)).toFixed(1)}%"></div><span>${done} of ${body.items.length} finished</span></div>
+        <div class="fl-plist">${body.items.map((it) => { const p = pr[it.key], cat = it.t === "lesson" ? it.lesson.cat : it.prob.cat;
+          return `<button class="fl-prow" data-it="${esc(it.key)}"><span class="fl-ico c-${cat}">${ICON[cat] || "✦"}</span><span class="fl-pt"><b>${esc(itemTitle(it))}</b><i>${it.t === "lesson" ? "Lesson" : "Problem"} · ${CATN[cat] || ""}${p.n ? ` · ${p.nOk} of ${p.n} answered` : ""}</i></span><span class="fl-ok">${p.complete ? "✓" : "›"}</span></button>`; }).join("")}</div>
+        <div class="te-bar"><button class="fun-chip" id="cpDel">Remove pack</button><button class="fun-chip go" id="cpSend">Send results to teacher</button></div></div>`;
+      b.querySelectorAll("[data-it]").forEach((x) => x.onclick = () => {
+        const it = body.items.find((y) => y.key === x.dataset.it); if (!it) return;
+        logEv(id, "open", it.key);
+        const log = (k, st, v) => logEv(id, k, it.key, st, v);
+        if (it.t === "lesson") playLesson(it.lesson, 0, null, { back: { label: "Class pack", fn: re }, hideSol: body.hideSol, log });
+        else { const b2 = page(it.prob.title || "Problem", { label: "Class pack", fn: re }); worksheet(b2, Object.assign({}, it.prob), { hideSol: body.hideSol, log: (k, v) => log(k, null, v) }); }
+      });
+      $("cpDel").onclick = () => { if (!confirm("Remove this pack and your saved answers? Send your results first if your teacher needs them.")) return; savePackIn(packIn().filter((x) => x.id !== id)); const m = logsIn(); delete m[id]; LS.set("fsm.classLogs", m); delete opened[id]; ctx.openHub("class"); };
+      $("cpSend").onclick = () => sendResults(id);
+    }
+    L.openPackPage = openPackPage;
+    async function sendResults(id) {
+      let name = LS.get("fsm.studentName", "");
+      if (!name) { name = (prompt("Your name, as your teacher will see it:") || "").trim(); if (!name) return; LS.set("fsm.studentName", name); }
+      const o = await openPackData(id); await o.q;
+      o.log.student = name;
+      try { const text = await CP.sealResults(o.body, o.log, { app: FS.VERSION || "" }); await shareText(fileName(name + " " + o.body.title, ".fsresults.json"), text, o.body.title + " results", "Send results to your teacher"); }
+      catch (e) { ctx.note("Could not make the results file"); }
+    }
+    L.sendResults = sendResults;
 
     /* ======================================================= lesson editor */
     const SNIP = [["a/b", T("\\frac{a}{b}")], ["√", "\\sqrt{x}"], ["x²", "^{2}"], ["x₁", "_{1}"], ["×", "\\times"], ["·", "\\cdot"], ["±", "\\pm"], ["≈", "\\approx"], ["→", "\\Rightarrow"], ["°", "^\\circ"],
@@ -406,9 +656,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       host.querySelectorAll("input").forEach((x) => x.oninput = () => { rows[+x.dataset.r][+x.dataset.c] = x.value; pv(+x.dataset.r, +x.dataset.c); changed(); });
       host.querySelectorAll("[data-x]").forEach((x) => x.onclick = () => { rows.splice(+x.dataset.x, 1); changed(); rowsEditor(host, get, cols, changed); });
     }
-    function editLesson(lesson, isNew, exit) {
-      let dirty = isNew && !exit;
-      const save = () => { const a = mine(), k = a.findIndex((x) => x.id === lesson.id); lesson.mine = true; if (k >= 0) a[k] = lesson; else a.push(lesson); saveMine(a); dirty = false; ctx.note("Lesson saved"); };
+    // opts.problemOnly: edit a teacher's standalone problem (lesson = a one-step wrapper); opts.save(lesson) stores it
+    function editLesson(lesson, isNew, exit, opts) {
+      opts = opts || {}; const po = !!opts.problemOnly;
+      let dirty = isNew && (!exit || po);
+      const save = po ? () => { const P = lesson.steps[0].solution; lesson.title = P.title; opts.save(lesson); dirty = false; ctx.note("Problem saved"); } : () => { const a = mine(), k = a.findIndex((x) => x.id === lesson.id); lesson.mine = true; if (k >= 0) a[k] = lesson; else a.push(lesson); saveMine(a); dirty = false; ctx.note("Lesson saved"); };
       const leave = () => { if (exit) { exit(); return; } if (dirty && !confirm("Leave without saving your changes?")) return; ctx.openHub(); };
       const render = () => {
         const b = page(isNew ? "New lesson" : "Edit lesson", { label: exit ? "Simple editor" : "Lessons", fn: leave }, `<button class="fun-pill" id="fePrev">Preview ▶</button><button class="fun-pill go" id="feSave">Save</button>`);
@@ -490,7 +742,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       // ---------- the final solution step
       function editSolution(k) {
         const s = lesson.steps[k];
-        const b = page("Solution step", { label: "All steps", fn: render }, `<button class="fun-pill" id="fePrev">Preview ▶</button>`);
+        const b = po ? page(isNew ? "New problem" : "Edit problem", { label: "Teachers", fn: () => { if (dirty && !confirm("Leave without saving your changes?")) return; exit(); } }, `<button class="fun-pill" id="fePrev">Preview ▶</button><button class="fun-pill go" id="feSave">Save</button>`)
+          : page("Solution step", { label: "All steps", fn: render }, `<button class="fun-pill" id="fePrev">Preview ▶</button>`);
         const useBank = !!s.solution.problem;
         if (useBank) {
           const lv = lesson.level;
@@ -506,8 +759,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const fRes = mathField("Final result (LaTeX)", P.result, { tex: true, display: true, ph: "\\sigma_h = 50\\ \\mathrm{MPa}" });
           const fExp = mathField("Why it works (optional)", P.explain, { rows: 3, ph: "Explain the physics behind the answer" });
           const groups = FS.PROBLEM_GROUPS || ["Geometry", "Conditions", "Loads", "Material properties", "Constants"];
-          b.innerHTML = `<div class="fe"><section class="fe-sec"><h4>How should the lesson end?</h4><div class="fun-row l"><button class="fun-chip" id="feBank">A problem from the bank</button><button class="fun-chip on">Write my own problem</button></div></section>
-            <section class="fe-sec">${txt("Step title", s.title, "Solution", 'id="feST"')}${txt("Problem title", P.title, "e.g. Scuba tank", 'id="fePT"')}${fStory.html}</section>
+          b.innerHTML = `<div class="fe">${po ? `<section class="fe-sec">${txt("Problem title", P.title, "e.g. Scuba tank", 'id="fePT"')}
+              <div class="fe-field"><label>Topic</label><div class="fun-row l">${Object.entries(CATN).map(([c, l]) => `<button class="fun-chip ${P.cat === c ? "on" : ""}" data-pcat="${c}">${l}</button>`).join("")}</div></div>
+              <div class="fe-field"><label>Level</label><div class="fun-row l">${Object.entries(LEVN).map(([c, l]) => `<button class="fun-chip ${P.level === c ? "on" : ""}" data-plev="${c}">${l}</button>`).join("")}</div></div>${fStory.html}</section>`
+            : `<section class="fe-sec"><h4>How should the lesson end?</h4><div class="fun-row l"><button class="fun-chip" id="feBank">A problem from the bank</button><button class="fun-chip on">Write my own problem</button></div></section>
+            <section class="fe-sec">${txt("Step title", s.title, "Solution", 'id="feST"')}${txt("Problem title", P.title, "e.g. Scuba tank", 'id="fePT"')}${fStory.html}</section>`}
             <section class="fe-sec"><h4>Pictures <span class="fe-help">optional: an animation or a simulation result, live for students</span></h4><div class="te-grid2">
               <div class="fe-field"><label>With the problem statement</label><select id="fePA">${animChoice(P.anim)}</select></div>
               <div class="fe-field"><label>With the solution (a check)</label><select id="fePS">${animChoice(P.solAnim)}</select></div></div>
@@ -530,7 +786,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           bindSlPick(b, (key) => P[key], () => { dirty = true; keep(); });
           $("feA").oninput = (e) => { P.answer = FS.parseAnswer(e.target.value); delete P.auto; if ($("feAuto")) $("feAuto").value = ""; dirty = true; };
           if ($("feAuto")) $("feAuto").onchange = (e) => { pickAuto(P, P, e.target.value, pAuto); $("feA").value = P.answer; $("feU").value = P.unit || ""; dirty = true; }; $("feU").oninput = (e) => { P.unit = e.target.value; dirty = true; }; $("feT").oninput = (e) => { P.tol = Math.max(0.001, (FS.parseAnswer(e.target.value) || 2) / 100); dirty = true; };
-          $("feBank").onclick = () => { if (!confirm("Replace your problem with one from the bank?")) return; const p = probs().find((x) => x.cat === lesson.cat); s.solution = { problem: (p || probs()[0]).id }; dirty = true; editSolution(k); };
+          b.querySelectorAll("[data-pcat]").forEach((x) => x.onclick = () => { P.cat = lesson.cat = x.dataset.pcat; dirty = true; keep(); });
+          b.querySelectorAll("[data-plev]").forEach((x) => x.onclick = () => { P.level = lesson.level = x.dataset.plev; dirty = true; keep(); });
+          if ($("feBank")) $("feBank").onclick = () => { if (!confirm("Replace your problem with one from the bank?")) return; const p = probs().find((x) => x.cat === lesson.cat); s.solution = { problem: (p || probs()[0]).id }; dirty = true; editSolution(k); };
           const keep = () => { const y = $("flBody").scrollTop; editSolution(k); $("flBody").scrollTop = y; };
           // given rows: group chips + 4 inputs
           const gHost = $("feGiven");
@@ -556,10 +814,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           wh.querySelectorAll("[data-wx]").forEach((x) => x.onclick = () => { P.steps.splice(+x.dataset.wx, 1); dirty = true; keep(); });
           $("feWAdd").onclick = () => { P.steps.push(""); dirty = true; keep(); };
         }
-        $("feST").oninput = (e) => { s.title = e.target.value; dirty = true; };
-        $("fePrev").onclick = () => playLesson(clone(lesson), k, () => editSolution(k));
+        if ($("feST")) $("feST").oninput = (e) => { s.title = e.target.value; dirty = true; };
+        if (po) { $("feSave").onclick = save; $("fePrev").onclick = () => { const P = s.solution, b2 = page("Preview: " + (P.title || "Untitled"), { label: "Editor", fn: () => editSolution(k) }); worksheet(b2, clone(P)); }; }
+        else $("fePrev").onclick = () => playLesson(clone(lesson), k, () => editSolution(k));
       }
-      render();
+      if (po) editSolution(0); else render();
     }
     L.editLesson = editLesson;
     /* ======================================================= teachers: templates, one-page builder, printable handout */
@@ -630,6 +889,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <h3 class="fl-h">Your lessons</h3>
         ${my.length ? `<div class="te-list">${my.map((l) => `<div class="te-row" data-id="${esc(l.id)}"><span class="fl-ico c-${l.cat}">${ICON[l.cat] || "✦"}</span><span class="fl-pt"><b>${esc(l.title || "Untitled")}</b><i>${CATN[l.cat] || ""} · ${LEVN[l.level] || ""} · ${l.steps.length} steps</i></span>
           <span class="te-acts"><button data-a="edit">Edit</button><button data-a="play">Preview</button><button data-a="print">Handout</button><button data-a="share">Share</button><button data-a="del" aria-label="Delete">✕</button></span></div>`).join("")}</div>` : `<div class="fl-dim te-empty">Lessons you build appear here. Students open them in Learning after you share the file.</div>`}
+        ${teachPacksHTML()}
         <h3 class="fl-h">Adapt a built-in lesson</h3>
         <div class="te-list">${(FS.LESSONS || []).map((l) => `<div class="te-row" data-bi="${esc(l.id)}"><span class="fl-ico c-${l.cat}">${ICON[l.cat]}</span><span class="fl-pt"><b>${esc(l.title)}</b><i>${CATN[l.cat]} · ${LEVN[l.level]} · ${l.steps.length} steps</i></span><span class="te-acts"><button data-a="adapt">Adapt</button><button data-a="print">Handout</button></span></div>`).join("")}</div></div>`;
       const re = () => L.teacherHub(back);
@@ -637,6 +897,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       b.querySelectorAll("[data-tpl]").forEach((x) => x.onclick = () => teachEdit(fromTemplate(x.dataset.tpl, lv), true));
       $("teBlank").onclick = () => { const l = FS.newLesson(); l.level = lv; teachEdit(l, true); };
       $("teImp").onclick = importLesson;
+      bindTeachPacks(b, re, lv);
       b.querySelectorAll(".te-row[data-id] [data-a]").forEach((x) => x.onclick = () => {
         const id = x.closest(".te-row").dataset.id, l = mine().find((y) => y.id === id); if (!l) return;
         const a = x.dataset.a;

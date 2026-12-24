@@ -107,7 +107,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   ];
 
   /* ======================================================== the mode itself */
-  const CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["lessons", "Lessons"], ["problems", "Problems"]];
+  const CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["lessons", "Lessons"], ["problems", "Problems"], ["class", "Class"]];
   const SCENES = { flow: FLOW_SCENES, struct: STRUCT_SCENES, mag: MAG_SCENES, gas: GAS_SCENES };
   const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤" };
 
@@ -118,14 +118,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const start = el("div", "funstart hidden"); start.id = "funstart"; document.body.appendChild(start);
 
     // a short message on the fun screens (the app's own toasts sit underneath them)
-    const learn = FS.FunLearn ? FS.FunLearn({ root, LS, note: (m) => note(m), openHub: () => openHub(),
+    const learn = FS.FunLearn ? FS.FunLearn({ root, LS, note: (m) => note(m), openHub: (a) => openHub(typeof a === "string" ? a : undefined),
       stopPlay: () => stopPlay(),
       // teachers: build a study in the Simulation screen, then come back with the solved model
       toSim: H.toSim ? (cb, skj) => { root.classList.add("hidden"); F.on = false; H.toSim((r) => { F.on = true; root.classList.remove("hidden"); cb(r); }, skj); } : null,
       // chemistry problems: open the problem's model in the Chemistry Lab or the molecular lab, then come back
       chemLab: H.chemLab ? (lab, title, cb) => { root.classList.add("hidden"); F.on = false; H.chemLab(lab, title, () => { F.on = true; root.classList.remove("hidden"); if (cb) cb(); }); } : null,
       playScene: (cat, id, back) => { const sc = (SCENES[cat] || []).find((x) => x.id === id); if (!sc) return; F.ret = back; playScene(cat, sc); } }) : null;
-    F.learn = learn;
+    F.learn = learn; FS._learn = learn;   // FS._learn: for the browser tests
     function note(msg) { let h = $("funHint"); if (!h) { h = el("div", "fun-hint gone"); h.id = "funHint"; root.appendChild(h); } h.textContent = msg; h.classList.remove("gone"); clearTimeout(F.noteT); F.noteT = setTimeout(() => h.classList.add("gone"), 2600); }
     /* ---------- start screen: Simulation, Play Mode, Learning, Teachers */
     const IC = {
@@ -201,7 +201,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     F.showStart = showStart;
 
     /* ---------- hub: categories and scene cards */
-    const MODES = { play: { title: "Play Mode", cats: ["flow", "struct", "mag", "gas"] }, learn: { title: "Learning", cats: ["lessons", "problems"] } };
+    const MODES = { play: { title: "Play Mode", cats: ["flow", "struct", "mag", "gas"] }, learn: { title: "Learning", cats: ["lessons", "problems", "class"] } };
     F.mode = "play"; F.last = { play: "flow", learn: "lessons" };
     // openHub(), openHub("play"|"learn") or openHub(category): the mode follows the category
     function openHub(arg) {
@@ -213,12 +213,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const M = MODES[F.mode];
       root.innerHTML = `<div class="fun-hub"><header class="fun-top"><button class="fun-pill" id="funHome">‹ Home</button><div class="fun-title">${M.title}</div></header>
         <div class="fun-tabs">${CATS.filter(([k]) => M.cats.includes(k)).map(([k, l]) => `<button data-cat="${k}" class="${F.cat === k ? "on" : ""}">${l}</button>`).join("")}</div>
-        <div class="fun-note">${{ lessons: "Step-through animated lessons with formulas, quick checks and a worked solution. Make your own too.", problems: "Guided worksheets with all the data you need, hints and full worked solutions.", flow: "Real-time flow and heat. Touch the flow to heat, cool, push or stir it.", struct: "Elastic structures: drag them with your finger. Colour shows how hard the material is working.", mag: "Magnets, coils and steel: drag them around and watch the field lines follow.", gas: "Supersonic wind tunnel: drag the body and change the Mach number to move the shock waves." }[F.cat]}</div>
+        <div class="fun-note">${{ lessons: "Step-through animated lessons with formulas, quick checks and a worked solution. Make your own too.", class: "Lessons and problems your teacher sends you. Your answers are saved as you go and sent back sealed.", problems: "Guided worksheets with all the data you need, hints and full worked solutions.", flow: "Real-time flow and heat. Touch the flow to heat, cool, push or stir it.", struct: "Elastic structures: drag them with your finger. Colour shows how hard the material is working.", mag: "Magnets, coils and steel: drag them around and watch the field lines follow.", gas: "Supersonic wind tunnel: drag the body and change the Mach number to move the shock waves." }[F.cat]}</div>
         <div class="fun-grid" id="funGrid"></div></div>`;
       $("funHome").onclick = () => showStart();
       root.querySelectorAll("[data-cat]").forEach((b) => b.onclick = () => openHub(b.dataset.cat));
       const g = $("funGrid"), list = SCENES[F.cat];
-      if (!list) { if (learn) (F.cat === "lessons" ? learn.hubLessons : learn.hubProblems)(g); return; }
+      if (!list) { if (learn) (F.cat === "lessons" ? learn.hubLessons : F.cat === "class" && learn.hubClass ? learn.hubClass : learn.hubProblems)(g); return; }
       if (F.cat === "flow") { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Draw your own</b><i>Shapes, freehand, inlets, outlets, hot and cold walls</i>`); c.onclick = () => openDraw(); g.appendChild(c);
         LS.get("fsm.funDraws", []).forEach((d, i) => { const c2 = el("div", "fun-card draw saved", `<div class="fc-art">✎</div><b>${d.name.replace(/[<&]/g, "")}</b><i>${d.objs.length} shape${d.objs.length === 1 ? "" : "s"} · my drawing</i><div class="fl-cardbtns"><button data-open>Edit</button><button data-del>Delete</button></div>`);
           c2.onclick = (ev) => { if (ev.target.closest("[data-del]")) { const l = LS.get("fsm.funDraws", []); l.splice(i, 1); LS.set("fsm.funDraws", l); openHub(); return; } openDraw(d); }; g.appendChild(c2); }); }

@@ -481,6 +481,19 @@ body.hl-on #scrim { background: transparent; }
 .te-row .fl-pt { flex: 1 1 160px; min-width: 0; }
 .te-acts { display: flex; gap: 8px; flex-wrap: wrap; } .te-acts button { min-height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05); color: #fff; font: 600 13px system-ui; }
 .te-empty { padding: 8px 4px; }
+/* class packs */
+.cp-name { max-width: 480px; margin-bottom: 16px; }
+.cp-bank { margin: 8px 0; } .cp-bank summary { cursor: pointer; min-height: 48px; display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.fl-prow.on { border-color: #3ddc84; background: rgba(61,220,132,.1); }
+.cp-stu { border-radius: 14px; background: #0f1728; border: 1px solid rgba(255,255,255,.08); }
+.cp-stu.flag { border-color: rgba(255,107,107,.6); }
+.cp-stu summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 48px; padding: 8px 16px; cursor: pointer; }
+.cp-stu summary .fl-pt { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; }
+.cp-score { font: 700 18px/1 system-ui; font-variant-numeric: tabular-nums; min-width: 56px; text-align: right; }
+.cp-flags { display: flex; flex-wrap: wrap; gap: 4px; } .cp-flags span { color: #ff8a8a; font-size: 12px; background: rgba(255,107,107,.12); border-radius: 8px; padding: 2px 8px; }
+.cp-detail { padding: 0 16px 16px; overflow-x: auto; }
+.cp-tab { border-collapse: collapse; width: 100%; font-size: 13px; margin-bottom: 8px; } .cp-tab th, .cp-tab td { text-align: left; padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,.08); } .cp-tab .tn { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cp-mini { flex: 0 0 120px; height: 8px; margin: 0; }
 .te-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0 16px; }
 .te-step { border-left: 3px solid #b388ff; }
 .te-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
