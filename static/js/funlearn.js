@@ -10,9 +10,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const M = (t) => FS.mathHTML(t), X = (t, d) => FS.texHTML(t, d);
-  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic", mech: "Mechanics & dynamics", statics: "Statics & trusses", thermo: "Thermodynamics" };   // + chem: "Chemistry" once the chemistry set is finished
+  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic", mech: "Mechanics & dynamics", statics: "Statics & trusses", thermo: "Thermodynamics", chem: "Chemistry" };
   const LEVN = { hs: "High school", uni: "University" };
-  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", mech: "◉", statics: "△", thermo: "♨" };   // + chem: "⚗"
+  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", mech: "◉", statics: "△", thermo: "♨", chem: "⚗" };
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   /* answers: accepts 1.5e3, 1,5 (comma decimal), 1.5×10^3, 1.5x10^-3, 1.5*10^3, spaces and thousands spaces */

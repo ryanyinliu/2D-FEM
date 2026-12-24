@@ -162,7 +162,9 @@
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10 || Date.now() - d.t > 700) return;
     const h = GP.find(d.cv, e.clientX, e.clientY); if (!h || h.key !== d.h.key) return;
     e.stopPropagation(); e.preventDefault();
-    const cv = d.cv, swallow = (ev) => { if (ev.target === cv) { ev.stopPropagation(); ev.preventDefault(); } };   // the click that follows must not reach the canvas
+    // the click the browser sends after the tap lands where the finger was: on the canvas, or on the dialog that
+    // has just opened under the finger (its Cancel button closed it at once): swallow it there, whatever it hits
+    const tx = e.clientX, ty = e.clientY, swallow = (ev) => { if (Math.hypot(ev.clientX - tx, ev.clientY - ty) < 24) { ev.stopPropagation(); ev.preventDefault(); document.removeEventListener("click", swallow, true); } };
     document.addEventListener("click", swallow, true); setTimeout(() => document.removeEventListener("click", swallow, true), 400);
     GP.open(h.key, h.info);
   }, true);

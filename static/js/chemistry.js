@@ -914,5 +914,47 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       X("Saponification at a feed wall (fixed concentration)", "Ethyl acetate (0.05 M) enters through the left wall into 0.05 M NaOH: EtOAc + OH⁻ → acetate + ethanol (k ≈ 0.11 L/(mol·s), Ea ≈ 41 kJ/mol). A reaction–diffusion front: compare its depth with √(D/(k C)).", () => FS.chSapon()),
       X("New chemistry model (water box)", "A 2 × 2 mm box of water to build your own: add species and reactions in Solve → Physics, starting values by tapping the area, edge conditions by tapping an edge.", () => FS.chBlank()),
     ];
+
+    /* ---- the reaction problems' own lab models (problems-chem.js, "Open in Chemistry Lab"): each is the
+       problem's set-up with its given numbers, small enough to solve in a few seconds on a phone. Uniform
+       boxes are well mixed (no gradients form), so they behave exactly as the problem's batch reactor. */
+    const own = (name, Dw, C0) => ({ name, Dw: Dw || 1e-9, C0: C0 || 0 });
+    const rxo = (eq, kf, kr, Ea) => ({ eq, kf, kr: kr || 0, Ea: Ea || 0, EaR: 0, Tref: 298.15 });
+    // two sealed cups side by side (separate boxes: nothing passes between them), e.g. at two temperatures
+    const two = (W, H, h, A, B) => { const b = box(W, H, "water", h), g = W * 0.2, Q = (x0, x1) => { b.L([x0, 0], [x1, 0]); b.L([x1, 0], [x1, H]); b.L([x1, H], [x0, H]); b.L([x0, H], [x0, 0]); };
+      Q(W + g, 2 * W + g);
+      b.sk.regions.push(Object.assign({ seed: [W / 2, H / 2], mat: b.sk.mat(), q: 0 }, A)); b.sk.regions.push(Object.assign({ seed: [1.5 * W + g, H / 2], mat: b.sk.mat(), q: 0 }, B)); return b; };
+    const one = (W, H, h, A) => { const b = box(W, H, "water", h); b.sk.regions.push(Object.assign({ seed: [W / 2, H / 2], mat: b.sk.mat(), q: 0 }, A)); return b; };
+    const L = (name, about, make, next) => () => Object.assign({ name, about, next }, { sk: make() });
+    FS.CHEM_PROBLEM_LABS = {
+      "rx-hs-fade": L("Dye fading (first order)", "1 mM of dye breaks down by itself, dye → products, k = 2.0·10⁻³ s⁻¹. Play the run and read the time when the dye total is a quarter of the start.",
+        () => { const b = one(1 * mm, 1 * mm, 0.25 * mm, { chem: { C0: { dye: 1 } }, label: "1 mM dye" }); b.sk.physics.chem.species = [own("dye", 4.25e-10)]; b.sk.physics.chem.reactions = [rxo("dye -> ", 2e-3)];
+          return done(b.sk, "c:0", { tEnd: 1200, dt: 10, every: 2 }); }),
+      "rx-hs-fridge": L("Milk at 5 °C and 25 °C (Arrhenius)", "The same first-order spoiling reaction, Ea = 50 kJ/mol, in two sealed cups: left at 5 °C (fridge), right at 25 °C (room). Compare how fast each loses its 'fresh' substance: the ratio of the rate constants is the answer.",
+        () => { const b = two(1 * mm, 1 * mm, 0.25 * mm, { chem: { C0: { fresh: 1 }, T: 278.15 }, label: "Fridge 5 °C" }, { chem: { C0: { fresh: 1 }, T: 298.15 }, label: "Room 25 °C" });
+          b.sk.physics.chem.species = [own("fresh", 5e-10)]; b.sk.physics.chem.reactions = [rxo("fresh -> ", 1e-3, 0, 50e3)];
+          return done(b.sk, "c:0", { tEnd: 1500, dt: 10, every: 2 }); }),
+      "rx-hs-equilibrium": L("A ⇌ B reaching equilibrium", "1 M of A turns into B (k_f = 0.03 s⁻¹) and B back into A (k_r = 0.01 s⁻¹). The amounts stop changing when both rates are equal: read [B] at the end.",
+        () => { const b = one(1 * mm, 1 * mm, 0.25 * mm, { chem: { C0: { A: 1000 } }, label: "1 M A" }); b.sk.physics.chem.species = [own("A"), own("B")]; b.sk.physics.chem.reactions = [rxo("A <=> B", 0.03, 0.01)];
+          return done(b.sk, "c:1", { tEnd: 250, dt: 1, every: 2 }); }),
+      "rx-hs-rate": L("Saponification in a beaker", "0.05 M ethyl acetate with 0.05 M NaOH at 25 °C: EtOAc + OH⁻ → acetate + ethanol, k = 0.112 L/(mol·s). The first seconds give the starting rate k[A][B].",
+        () => { const b = one(1 * mm, 1 * mm, 0.25 * mm, { chem: { C0: { EtOAc: 50, "OH-": 50 } }, label: "0.05 M each" }); b.sk.physics.chem.species = [sp("EtOAc"), sp("OH-"), sp("CH3COO-"), sp("ethanol")]; b.sk.physics.chem.reactions = [rx("sapon")];
+          return done(b.sk, "c:2", { tEnd: 60, dt: 0.5, every: 2 }); }),
+      "rx-uni-batch": L("Batch reactor: 90 % conversion", "The same saponification, 0.05 M of each, run until 90 % of the ester is gone: read the time when the ester total is 10 % of the start.",
+        () => { const b = one(1 * mm, 1 * mm, 0.25 * mm, { chem: { C0: { EtOAc: 50, "OH-": 50 } }, label: "0.05 M each" }); b.sk.physics.chem.species = [sp("EtOAc"), sp("OH-"), sp("CH3COO-"), sp("ethanol")]; b.sk.physics.chem.reactions = [rx("sapon")];
+          return done(b.sk, "c:0", { tEnd: 2400, dt: 10, every: 2 }); }),
+      "rx-uni-cstr": L("Continuous stirred tank, V = 100 L", "A well-mixed 100 L tank fed with 1 M of A at 0.5 L/s. The feed is an area source q·C₀/V, the outflow a first-order washout q/V (both written as reactions), and A → B with k = 0.02 s⁻¹. At steady state [A] = 0.2 M: 80 % conversion.",
+        () => { const b = one(1 * mm, 1 * mm, 0.25 * mm, { chem: { C0: {}, S: { A: 5 } }, label: "Tank (feed 1 M A at 0.5 L/s)" }); b.sk.physics.chem.species = [own("A"), own("B")];
+          b.sk.physics.chem.reactions = [rxo("A -> B", 0.02), rxo("A -> ", 0.005), rxo("B -> ", 0.005)];
+          return done(b.sk, "c:0", { tEnd: 400, dt: 2, every: 2 }); }),
+      "rx-uni-arrhenius": L("Saponification at 25 °C and 45 °C", "Two sealed cups of 0.05 M ethyl acetate + 0.05 M NaOH, left at 25 °C, right at 45 °C (library Ea = 41.4 kJ/mol). The 45 °C cup reacts about 2.9 times faster: that ratio gives Ea.",
+        () => { const b = two(1 * mm, 1 * mm, 0.25 * mm, { chem: { C0: { EtOAc: 50, "OH-": 50 }, T: 298.15 }, label: "25 °C" }, { chem: { C0: { EtOAc: 50, "OH-": 50 }, T: 318.15 }, label: "45 °C" });
+          b.sk.physics.chem.species = [sp("EtOAc"), sp("OH-"), sp("CH3COO-"), sp("ethanol")]; b.sk.physics.chem.reactions = [rx("sapon")];
+          return done(b.sk, "c:2", { tEnd: 300, dt: 2, every: 2 }); }),
+      "rx-uni-penetration": L("CO₂ entering 0.1 M caustic soda", "CO₂ held at 33 mM on the left edge (the gas side) of an 8 µm slice of caustic soda. With the hydroxide kept at 0.1 M the reaction is pseudo-first order, CO₂ → HCO₃⁻ with k₁ = k₂[OH⁻] = 842 s⁻¹, and CO₂ diffuses with D = 1.91·10⁻⁹ m²/s: the profile falls by e every √(D/k₁) ≈ 1.5 µm.",
+        () => { const W = 8e-6, b = box(W, 1e-6, "water", 0.2e-6); b.sk.regions.push({ seed: [W / 2, 0.5e-6], mat: b.sk.mat(), q: 0, label: "0.1 M NaOH (kept constant)" });
+          b.sk.physics.chem.species = [own("CO2", 1.91e-9), own("HCO3-", 1.185e-9)]; b.sk.physics.chem.reactions = [rxo("CO2 -> HCO3-", 842)]; b.e[3].bc.chem = { sp: { CO2: { t: "fixed", v: 33 } } };
+          return done(b.sk, "c:0", { tEnd: 0.02, dt: 2e-4, every: 2 }); }, "Tap <b>Solve ▶</b>, then <b>Results</b>: plot CO₂ along the slice and find where it falls to 1/e (37 %) of the edge value."),
+    };
   })();
 })(FS);

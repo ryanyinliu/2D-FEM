@@ -665,6 +665,87 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       label(g, `η = ${qz(P, nf(eta * 100, 3))} %  (Carnot limit ${qz(P, nf(eC * 100, 3))} %)`, W * 0.5, cy + R + 22 > H * 0.78 ? H * 0.5 : cy + R + 22, C.ink, 13);
     },
     readout: (P) => { const eC = 1 - P.Tc / P.Th; return T`\eta_C = 1 - \frac{T_C}{T_H} = 1 - \frac{${fmt(P.Tc)}}{${fmt(P.Th)}} = ${qz(P, fmt(eC, 3))},\quad \eta = ${fmt(P.f)} \times \eta_C = ${qz(P, fmt(P.f * eC, 3))}`; } };
+  /* ---- chemistry */
+  const RG = 8.314, cl01 = (x) => Math.max(0, Math.min(1, x)), dot = (g, x, y, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+  const box2 = (g, x0, y0, x1, y1) => { g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = 2; g.strokeRect(x0, y0, x1 - x0, y1 - y0); };
+  const wander = (i, t, s, x0, y0, w, h, v) => [x0 + refl(rnd(i + s) * 500 + t * (v || 30) * (rnd(i + s + 3) - 0.5), w), y0 + refl(rnd(i + s + 6) * 500 + t * (v || 30) * (rnd(i + s + 1) - 0.5), h)];
+  A.collide = { name: "Collisions make reactions (rate law)", cat: "chem",
+    params: [{ k: "A", label: "Concentration of A", min: 0.01, max: 0.2, step: 0.01, def: 0.05, unit: "M" }, { k: "B", label: "Concentration of B", min: 0.01, max: 0.2, step: 0.01, def: 0.05, unit: "M" }, { k: "k", label: "Rate constant k", min: 0.02, max: 0.4, step: 0.002, def: 0.112, unit: "L/(mol·s)" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const r = P.k * P.A * P.B * 1000, x0 = W * 0.05, y0 = H * 0.12, x1 = W * 0.55, y1 = H * 0.88, nA = Math.round(6 + 140 * P.A), nB = Math.round(6 + 140 * P.B); box2(g, x0, y0, x1, y1);
+      for (let i = 0; i < nA; i++) { const [x, y] = wander(i, t, 0, x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12); dot(g, x, y, 3.5, C.warm); }
+      for (let i = 0; i < nB; i++) { const [x, y] = wander(i, t, 900, x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12); dot(g, x, y, 3.5, C.cold); }
+      const nfl = Math.round(Math.min(16, r / 0.28 * 3)); for (let i = 0; i < nfl; i++) { const q = (rnd(i + 70) + t * 1.2) % 1, [x, y] = wander(i, t, 400, x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12); g.strokeStyle = `rgba(61,220,132,${1 - q})`; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 4 + 10 * q, 0, 7); g.stroke(); }
+      label(g, "orange A + blue B: green flash = a reacting collision", W * 0.3, H * 0.05, C.dim, 12);
+      label(g, `[A] = ${nf(P.A)} M, [B] = ${nf(P.B)} M`, W * 0.78, H * 0.3, C.ink, 13); label(g, `rate = k[A][B] = ${qz(P, nf(r, 3))} mM/s`, W * 0.78, H * 0.5, C.good, 14);
+      if (W >= 420) label(g, "double either one: twice the collisions", W * 0.78, H * 0.68, C.dim, 12);
+    },
+    readout: (P) => T`r = k[A][B] = ${fmt(P.k, 3)} \times ${fmt(P.A, 3)} \times ${fmt(P.B, 3)} = ${qz(P, fmt(P.k * P.A * P.B * 1000, 3))}\ \mathrm{mM/s}` };
+  A.decay = { name: "First-order decay and half-life", cat: "chem",
+    params: [{ k: "k", label: "Rate constant k (×10⁻³)", min: 0.5, max: 5, step: 0.1, def: 2, unit: "1/s" }, { k: "A0", label: "Start concentration [A]₀", min: 0.2, max: 2, step: 0.05, def: 1, unit: "mM" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const k = P.k * 1e-3, th = Math.LN2 / k, tm = 4 * th, per = 8, u = Math.min(1, (t % (per + 1.5)) / per), tt = u * tm, c = P.A0 * Math.exp(-k * tt), n = 64, x0 = W * 0.04, y0 = H * 0.08, x1 = W * 0.36, y1 = H * 0.92;
+      box2(g, x0, y0, x1, y1); let left = 0;
+      for (let i = 0; i < n; i++) { const life = -Math.log(1 - rnd(i + 31) * 0.999) / k, [x, y] = wander(i, t, 5, x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12, 18), alive = tt < life; if (alive) left++; dot(g, x, y, alive ? 4 : 2.5, alive ? "#e070e0" : "rgba(255,255,255,.25)"); }
+      graph(g, W * 0.44, H * 0.1, W * 0.53, H * 0.44, (q) => Math.exp(-k * q * tm) * 0.95, 0, 1, u, C.mag, "[A] / [A]₀ vs time");
+      for (let h = 1; h <= 3; h++) { const x = W * 0.44 + W * 0.53 * h / 4; g.strokeStyle = "rgba(255,255,255,.18)"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, H * 0.22); g.lineTo(x, H * 0.54); g.stroke(); g.setLineDash([]); }
+      const small = W < 420; label(g, small ? `${left}/${n} left` : `t = ${nf(tt, 3)} s: ${left} of ${n} left`, W * 0.705, H * 0.72, C.ink, 12);
+      label(g, small ? `t½ = ${qz(P, nf(th, 3))} s` : `t½ = ${qz(P, nf(th, 3))} s (dashed lines)`, W * 0.705, H * 0.88, C.good, 13);
+    },
+    readout: (P) => T`[A] = [A]_0 e^{-kt},\quad t_{1/2} = \frac{\ln 2}{k} = \frac{0.693}{${fmt(P.k * 1e-3)}} = ${qz(P, fmt(Math.LN2 / (P.k * 1e-3), 1))}\ \mathrm{s}` };
+  A.equil = { name: "A ⇌ B: reaching equilibrium", cat: "chem",
+    params: [{ k: "kf", label: "Forward k_f (A → B)", min: 0.005, max: 0.1, step: 0.005, def: 0.03, unit: "1/s" }, { k: "kr", label: "Backward k_r (B → A)", min: 0.002, max: 0.1, step: 0.002, def: 0.01, unit: "1/s" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const ks = P.kf + P.kr, Kq = P.kf / P.kr, beq = P.kf / ks, tm = 5 / ks, per = 8, u = Math.min(1, (t % (per + 1.5)) / per), tt = u * tm, b = beq * (1 - Math.exp(-ks * tt)), n = 56, nb = Math.round(n * b);
+      const x0 = W * 0.05, y0 = H * 0.14, x1 = W * 0.42, y1 = H * 0.86; box2(g, x0, y0, x1, y1);
+      for (let i = 0; i < n; i++) { const [x, y] = wander(i, t, 11, x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12), isB = ((i * 37) % n) < nb; dot(g, x, y, 5, isB ? C.warm : C.cold); }
+      graph(g, W * 0.5, H * 0.14, W * 0.46, H * 0.4, (q) => beq * (1 - Math.exp(-ks * q * tm)) * 0.95, 0, 1, u, C.warm, "share of B vs time");
+      const bx = W * 0.5, bw = W * 0.46, by = H * 0.64, fA = P.kf * (1 - b), fB = P.kr * b, sc = bw / (P.kf * 1.05); g.fillStyle = C.cold; g.fillRect(bx, by, fA * sc, 12); g.fillStyle = C.warm; g.fillRect(bx, by + 30, fB * sc, 12);
+      label(g, "forward rate k_f[A]", bx + bw * 0.75, by + 6, C.cold, 12); label(g, "backward rate k_r[B]", bx + bw * 0.75, by + 36, C.warm, 12);
+      label(g, `equal at the end: [B]/[A] = K = k_f/k_r = ${qz(P, nf(Kq, 3))}`, W * 0.72, H * 0.92, C.good, 13);
+    },
+    readout: (P) => T`K = \frac{[B]_{eq}}{[A]_{eq}} = \frac{k_f}{k_r} = \frac{${fmt(P.kf, 3)}}{${fmt(P.kr, 3)}} = ${qz(P, fmt(P.kf / P.kr, 2))}` };
+  A.reactor = { name: "Batch tank and stirred flow tank (CSTR)", cat: "chem",
+    params: [{ k: "k", label: "Rate constant k (A → B)", min: 0.005, max: 0.1, step: 0.001, def: 0.02, unit: "1/s" }, { k: "tau", label: "Residence time τ = V/q", min: 20, max: 1000, step: 10, def: 200, unit: "s" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const Xb = 1 - Math.exp(-P.k * P.tau), Xc = P.k * P.tau / (1 + P.k * P.tau), y0 = H * 0.2, y1 = H * 0.7, w = W * 0.22;
+      const tank = (cx, X, flow, ttl, s) => { g.fillStyle = "rgba(120,180,255,.12)"; g.fillRect(cx - w / 2, y0, w, y1 - y0); g.strokeStyle = C.steel; g.lineWidth = 3; g.strokeRect(cx - w / 2, y0, w, y1 - y0);
+        for (let i = 0; i < 50; i++) { const a = rnd(i + s) * 7 + t * (1 + rnd(i + s + 5)), rr = rnd(i + s + 9) * w * 0.42; dot(g, cx + rr * Math.cos(a), (y0 + y1) / 2 + (rnd(i + s + 11) - 0.5) * (y1 - y0) * 0.85, 3.5, rnd(i + s + 13) < 1 - X ? C.cold : C.warm); }
+        if (flow) { g.strokeStyle = C.steel; g.lineWidth = 6; g.beginPath(); g.moveTo(cx - w / 2 - W * 0.06, y0 + 14); g.lineTo(cx - w / 2, y0 + 14); g.moveTo(cx + w / 2, y1 - 14); g.lineTo(cx + w / 2 + W * 0.06, y1 - 14); g.stroke();
+          for (let i = 0; i < 4; i++) { const q = (rnd(i) + t * 0.5) % 1; dot(g, cx - w / 2 - W * 0.06 + q * W * 0.06, y0 + 14, 3, C.cold); dot(g, cx + w / 2 + q * W * 0.06, y1 - 14, 3, rnd(i + 3) < 1 - X ? C.cold : C.warm); } }
+        label(g, ttl, cx, y0 - 16, C.ink, 13); label(g, `X = ${qz(P, nf(X * 100, 3))} %`, cx, y1 + 22, X === Xb ? C.good : C.warm, 14); };
+      tank(W * 0.25, Xb, false, `batch, ${nf(P.tau)} s`, 0); tank(W * 0.7, Xc, true, `CSTR, τ = ${nf(P.tau)} s`, 300);
+      if (W >= 600) label(g, "the CSTR works at the low outlet concentration, so it converts less", W * 0.5, H * 0.92, C.dim, 12);
+    },
+    readout: (P) => T`X_{batch} = 1 - e^{-k\tau} = ${qz(P, fmt(1 - Math.exp(-P.k * P.tau), 3))},\quad X_{CSTR} = \frac{k\tau}{1 + k\tau} = ${qz(P, fmt(P.k * P.tau / (1 + P.k * P.tau), 3))}` };
+  A.arrhenius = { name: "Temperature, energy barrier and rate", cat: "chem",
+    params: [{ k: "T", label: "Temperature T", min: 250, max: 600, step: 5, def: 298, unit: "K" }, { k: "Ea", label: "Activation energy Eₐ", min: 10, max: 120, step: 1, def: 50, unit: "kJ/mol" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const RT = RG * P.T / 1000, f = Math.exp(-P.Ea / RT), Em = Math.max(P.Ea * 1.5, 8 * RT), x0 = W * 0.08, x1 = W * 0.55, y0 = H * 0.16, y1 = H * 0.8, X = (E) => x0 + (x1 - x0) * E / Em, Y = (p) => y1 - (y1 - y0) * p * 0.95;
+      box2(g, x0, y0, x1, y1); const pts = Array.from({ length: 81 }, (_, i) => { const E = Em * i / 80; return [X(E), Y(Math.exp(-E / RT))]; });
+      g.strokeStyle = C.ice; g.lineWidth = 2; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke();
+      const tail = pts.filter((p) => p[0] >= X(P.Ea)); if (tail.length) { g.fillStyle = "rgba(255,90,54,.55)"; g.beginPath(); g.moveTo(X(P.Ea), y1); g.lineTo(X(P.Ea), Y(Math.exp(-P.Ea / RT))); tail.forEach((p) => g.lineTo(p[0], p[1])); g.lineTo(x1, y1); g.closePath(); g.fill(); }
+      g.strokeStyle = C.hot; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(X(P.Ea), y0); g.lineTo(X(P.Ea), y1); g.stroke(); g.setLineDash([]);
+      label(g, "share of molecules at each energy", (x0 + x1) / 2, y0 - 12, C.dim, 12); label(g, `Eₐ = ${nf(P.Ea)} kJ/mol`, X(P.Ea), y1 + 14, C.hot, 12);
+      const bx = W * 0.62, by = H * 0.14, bw = W * 0.34, bh = H * 0.4; box2(g, bx, by, bx + bw, by + bh);
+      for (let i = 0; i < 120; i++) { const hot = i < Math.max(f > 1e-9 ? 1 : 0, Math.round(120 * f)), [x, y] = wander(i, t, 20, bx + 5, by + 5, bw - 10, bh - 10, 20 * Math.sqrt(P.T / 298)); dot(g, x, y, hot ? 4 : 2.2, hot ? C.hot : "rgba(127,231,255,.6)"); }
+      const k298 = Math.exp(-P.Ea / (RG * 298 / 1000)); label(g, `share above Eₐ: e^(−Eₐ/RT) = ${qz(P, nf(f, 3))}`, bx + bw / 2, H * 0.66, C.good, 13);
+      label(g, `rate ${qz(P, nf(f / k298, 3))}× the rate at 298 K`, bx + bw / 2, H * 0.8, C.warm, 13);
+    },
+    readout: (P) => T`\frac{k(T)}{k(298)} = \exp\!\left[\frac{E_a}{R}\left(\frac{1}{298} - \frac{1}{T}\right)\right] = ${qz(P, fmt(Math.exp(P.Ea * 1e3 / RG * (1 / 298 - 1 / P.T)), 3))}` };
+  A.bondspring = { name: "A chemical bond: a spring with a breaking point", cat: "chem",
+    params: [{ k: "E", label: "Bond energy", min: 150, max: 1000, step: 5, def: 463, unit: "kJ/mol" }, { k: "kb", label: "Spring constant k", min: 200, max: 2000, step: 10, def: 780, unit: "N/m" }, { k: "m", label: "Light atom mass", min: 1, max: 3, step: 0.01, def: 1.008, unit: "u" }],
+    draw(g, W, H, t, P) {
+      bg(g, W, H); const De = P.E * 1e3 / 6.022e23 / 1.602e-19, mu = P.m * 16 / (P.m + 16), Tp = 2 * Math.PI * Math.sqrt(mu * 1.6605e-27 / P.kb) * 1e15, a = Math.sqrt(P.kb / (2 * De * 1.602e-19)) * 1e-10, re = 0.96;
+      const Vm = (r) => De * (1 - Math.exp(-a * (r - re))) ** 2, x0 = W * 0.08, x1 = W * 0.55, y0 = H * 0.14, y1 = H * 0.82, X = (r) => x0 + (x1 - x0) * (r - 0.5) / 2.7, Y = (v) => y1 - (y1 - y0) * Math.min(v, 10) / 10;
+      box2(g, x0, y0, x1, y1); g.strokeStyle = C.ice; g.lineWidth = 2.5; g.beginPath(); for (let i = 0; i <= 80; i++) { const r = 0.52 + 2.66 * i / 80; i ? g.lineTo(X(r), Y(Vm(r))) : g.moveTo(X(r), Y(Vm(r))); } g.stroke();
+      g.strokeStyle = C.warm; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(x0, Y(De)); g.lineTo(x1, Y(De)); g.stroke(); g.setLineDash([]);
+      const En = De * 0.3, amp = Math.acos(1 - Math.sqrt(En / De)) / a, r = re + amp * Math.sin(t * 2 * Math.PI * 0.8 * 8.927 / Tp); dot(g, X(r), Y(Vm(r)), 5, "#fff");
+      label(g, "energy (eV) against bond length", (x0 + x1) / 2, y0 - 10, C.dim, 12); label(g, `well depth = ${qz(P, nf(De, 3))} eV per bond`, X(2.2), Y(De) - 14, C.warm, 12);
+      const cx = W * 0.78, cy = H * 0.34, d = 46 + 60 * (r - re); dot(g, cx - 24, cy, 16, "#ff4d4d"); g.strokeStyle = C.ice; g.lineWidth = 2; g.beginPath(); for (let i = 0; i <= 20; i++) { const xx = cx - 8 + (d - 8) * i / 20; g.lineTo(xx, cy + (i % 2 ? 6 : -6) * (i > 1 && i < 19 ? 1 : 0)); } g.stroke(); dot(g, cx - 24 + d + 10, cy, 9, "#f2f4f7");
+      label(g, `period T = ${qz(P, nf(Tp, 3))} fs`, cx, H * 0.62, C.good, 13); label(g, `μ = ${nf(mu, 3)} u`, cx, H * 0.74, C.dim, 12);
+    },
+    readout: (P) => { const mu = P.m * 16 / (P.m + 16); return T`E = \frac{${fmt(P.E * 1e3)}}{N_A} = ${qz(P, fmt(P.E * 1e3 / 6.022e23 / 1.602e-19, 3))}\ \mathrm{eV},\quad T = 2\pi\sqrt{\mu/k} = ${qz(P, fmt(2 * Math.PI * Math.sqrt(mu * 1.6605e-27 / P.kb) * 1e15, 3))}\ \mathrm{fs}`; } };
   // the drawing kit, for the problems' own figures and live views (probviz.js)
   FS.animKit = { C, bg, arrow, label, graph, frame, lut, heat, fmt, nf, qz, rnd, texT, T, betaOf, nuPM, machFromNu, areaRatio, machFromArea, buckleFE };
   // every animation draws its labels last, framed and clear of each other
@@ -787,8 +868,48 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       st("Heat engines", "An engine takes heat from something hot, turns part of it into work, and must dump the rest into something cold. Even a perfect engine can't beat the Carnot limit, which only depends on the two temperatures.", an("engine", {}, "Tc"), { formula: { tex: T`\eta = \frac{W}{Q_H} \le 1 - \frac{T_C}{T_H}`, vars: [[T`\eta`, "efficiency", ""], [T`Q_H`, "heat taken in", T`\mathrm{J}`], [T`T_H, T_C`, "hot and cold absolute temperatures", T`\mathrm{K}`]] } }),
       st("Quick check", "Use kelvin.", an("molecules", { T: 300, V: 1 }), { check: { q: T`A sealed can of air at $300\ \mathrm{K}$ and $100\ \mathrm{kPa}$ is heated to $450\ \mathrm{K}$. Find the new pressure in kPa.`, answer: 150, unit: "kPa", tol: 0.02 } }),
       { title: "Solution", solution: { problem: "th-hs-tyre" } }] });
+  L.push({ id: "L-rx-rates", cat: "chem", level: "hs", title: "How fast reactions go", summary: "Why reactions need collisions, why a first-order reaction fades by halves, and why heat speeds everything up.",
+    steps: [
+      st("Reactions need collisions", "Molecules react only when they meet. Put more of either one in the beaker and they meet more often, so the reaction runs faster.", an("collide", {}, "A"), { formula: { tex: T`r = k[A][B]`, vars: [["r", "reaction rate", T`\mathrm{mol/(L\,s)}`], ["k", "rate constant", T`\mathrm{L/(mol\,s)}`], ["[A], [B]", "concentrations", T`\mathrm{mol/L}`]] } }),
+      st("Falling apart by itself", "Some molecules break down alone. Each one has the same small chance per second, so the same fraction goes every second: the amount halves again and again.", an("decay", {}, "k"), { formula: { tex: T`[A] = [A]_0\,e^{-kt},\qquad t_{1/2} = \frac{\ln 2}{k}`, vars: [["k", "rate constant", T`\mathrm{s^{-1}}`], [T`t_{1/2}`, "half-life", T`\mathrm{s}`]] } }),
+      st("Heat speeds it up", "Only molecules with more energy than the barrier Eₐ react. Warm the mixture a little and the share above the barrier grows a lot: that is why food lasts longer in the fridge.", an("arrhenius", {}, "T"), { formula: { tex: T`k = A\,e^{-E_a/(RT)}`, vars: [[T`E_a`, "activation energy", T`\mathrm{J/mol}`], ["R", "gas constant, 8.314", T`\mathrm{J/(mol\,K)}`], ["T", "absolute temperature", T`\mathrm{K}`]] } }),
+      st("Quick check", "Use the half-life.", an("decay", { k: 2 }), { check: { q: T`A dye has $k = 2.0\times10^{-3}\ \mathrm{s^{-1}}$. What is its half-life, in seconds?`, answer: 346.6, unit: "s", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "rx-hs-fade" } }] });
+  L.push({ id: "L-rx-equil", cat: "chem", level: "hs", title: "Reversible reactions and equilibrium", summary: "When the backward reaction catches up with the forward one, the mixture stops changing.",
+    steps: [
+      st("Both ways at once", "In a reversible reaction A turns into B and B turns back into A. At the start there is only A, so only the forward reaction runs.", an("equil", {}, "kf")),
+      st("The rates meet", "As B builds up, the backward reaction speeds up and the forward one slows down. When the two rates are equal the amounts stop changing, though molecules keep flipping.", an("equil", {}, "kr"), { formula: { tex: T`k_f[A]_{eq} = k_r[B]_{eq}\;\Rightarrow\; K = \frac{[B]_{eq}}{[A]_{eq}} = \frac{k_f}{k_r}`, vars: [["K", "equilibrium constant", ""], [T`k_f, k_r`, "forward and backward rate constants", T`\mathrm{s^{-1}}`]] } }),
+      st("Quick check", "Find K.", an("equil", { kf: 0.04, kr: 0.01 }), { check: { q: T`$k_f = 0.04\ \mathrm{s^{-1}}$ and $k_r = 0.01\ \mathrm{s^{-1}}$. What is the equilibrium constant $K$?`, answer: 4, unit: "", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "rx-hs-equilibrium" } }] });
+  L.push({ id: "L-rx-reactors", cat: "chem", level: "uni", title: "Chemical reactors: batch and CSTR", summary: "The two ideal reactors, how long a batch takes, and how big a stirred flow tank must be.",
+    steps: [
+      st("Second-order batch", "In a closed, stirred batch tank everything starts together and reacts as time goes on. For A + B with equal starting amounts, 1/C grows in a straight line with time.", an("collide", {}, "k"), { formula: { tex: T`\frac{1}{C} = \frac{1}{C_0} + k t\;\Rightarrow\; t = \frac{X}{k C_0 (1 - X)}`, vars: [["C", "concentration of each reactant", T`\mathrm{mol/L}`], ["X", "conversion", ""], ["k", "rate constant", T`\mathrm{L/(mol\,s)}`]] } }),
+      st("Batch against flow", "A continuous stirred tank (CSTR) is fed and drained all the time. Being well mixed, its whole contents sit at the outlet concentration, where the reaction is slowest.", an("reactor", {}, "tau"), { formula: { tex: T`X_{CSTR} = \frac{k\tau}{1 + k\tau},\qquad \tau = \frac{V}{q}`, vars: [[T`\tau`, "residence time", T`\mathrm{s}`], ["V", "tank volume", T`\mathrm{L}`], ["q", "flow rate", T`\mathrm{L/s}`]] } }),
+      st("Sizing the tank", "Turn it round: for the conversion you want, the residence time is X/(k(1 − X)), and the volume is that time multiplied by the flow.", an("reactor", { k: 0.02, tau: 200 }, "k"), { formula: { tex: T`V = \frac{q X}{k (1 - X)}`, vars: [["V", "volume needed", T`\mathrm{L}`]] } }),
+      st("Quick check", "First order, in a CSTR.", an("reactor", { k: 0.02, tau: 200 }), { check: { q: T`A CSTR has $k = 0.02\ \mathrm{s^{-1}}$ and $\tau = 200\ \mathrm{s}$. What conversion does it reach, in %?`, answer: 80, unit: "%", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "rx-uni-cstr" } }] });
+  L.push({ id: "L-rx-arrhenius", cat: "chem", level: "uni", title: "Activation energy and the Arrhenius law", summary: "Measuring the energy barrier from rate constants at two temperatures.",
+    steps: [
+      st("The Boltzmann tail", "At temperature T the molecules' energies spread out with a long tail. The share with more than Eₐ is about e^(−Eₐ/RT): tiny, and very sensitive to T.", an("arrhenius", {}, "T"), { formula: { tex: T`f = e^{-E_a/(RT)}`, vars: [["f", "share above the barrier", ""]] } }),
+      st("Two temperatures, one barrier", "Measure k at two temperatures. Plotting ln k against 1/T gives a straight line of slope −Eₐ/R, so two points are enough.", an("arrhenius", { Ea: 41 }, "Ea"), { formula: { tex: T`\ln\frac{k_2}{k_1} = \frac{E_a}{R}\left(\frac{1}{T_1} - \frac{1}{T_2}\right)`, vars: [[T`k_1, k_2`, "rate constants at the two temperatures", ""], [T`T_1, T_2`, "absolute temperatures", T`\mathrm{K}`]] } }),
+      st("Quick check", "The rule of thumb.", an("arrhenius", { T: 308, Ea: 53 }), { check: { q: T`A reaction has $E_a = 53\ \mathrm{kJ/mol}$. How many times faster is it at $308\ \mathrm{K}$ than at $298\ \mathrm{K}$?`, answer: 2.0, unit: "", tol: 0.03 } }),
+      { title: "Solution", solution: { problem: "rx-uni-arrhenius" } }] });
+  L.push({ id: "L-mb-bonds", cat: "chem", level: "hs", title: "Chemical bonds and energy", summary: "What a bond is, how much energy one holds, and where the heat of burning comes from.",
+    steps: [
+      st("A bond is a spring", "Two bonded atoms sit at their favourite distance. Push them together or pull them apart and the energy rises, like a spring.", an("bondspring", {}, "kb")),
+      st("Pull hard enough and it breaks", "Unlike a spring, a bond has a top: give it more than the well depth and the atoms fly apart. Bond energies are given per mole; divide by Avogadro's number for one bond.", an("bondspring", {}, "E"), { formula: { tex: T`E_{\text{one}} = \frac{E_m}{N_A}`, vars: [[T`E_m`, "bond energy per mole", T`\mathrm{J/mol}`], [T`N_A`, "Avogadro constant, 6.022×10²³", T`\mathrm{mol^{-1}}`]] } }),
+      st("Where the heat comes from", "Burning breaks some bonds (energy in) and makes stronger ones (energy out). The difference is the heat released.", an("bondspring", { E: 463 }, "E"), { formula: { tex: T`Q = \sum E_{\text{made}} - \sum E_{\text{broken}}`, vars: [["Q", "energy released", T`\mathrm{kJ/mol}`]] } }),
+      st("Quick check", "Per bond, in eV.", an("bondspring", { E: 436 }), { check: { q: T`The H–H bond energy is $436\ \mathrm{kJ/mol}$. How much is that for one bond, in eV? ($1\ \mathrm{eV} = 1.602\times10^{-19}\ \mathrm{J}$)`, answer: 4.52, unit: "eV", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "mb-hs-burn" } }] });
+  L.push({ id: "L-mb-md", cat: "chem", level: "uni", title: "Molecular simulation: vibrations and barriers", summary: "How fast bonds vibrate, why the time step is a femtosecond, and how often a molecule gets over a barrier.",
+    steps: [
+      st("Bonds vibrate", "A bond vibrates like two masses on a spring. The light atom does most of the moving; the reduced mass μ says how heavy the pair behaves.", an("bondspring", {}, "m"), { formula: { tex: T`T = 2\pi\sqrt{\frac{\mu}{k}},\qquad \mu = \frac{m_1 m_2}{m_1 + m_2}`, vars: [["T", "vibration period", T`\mathrm{s}`], [T`\mu`, "reduced mass", T`\mathrm{kg}`], ["k", "bond spring constant", T`\mathrm{N/m}`]] } }),
+      st("Why the time step is tiny", "A simulation must take about 20 steps per vibration to follow it, so with O–H bonds vibrating every 9 fs the time step is a fraction of a femtosecond.", an("bondspring", { kb: 780 }, "kb")),
+      st("Waiting for a reaction", "A molecule gets over a barrier only when a collision gives it enough energy. At high temperature the share above Eₐ is large enough to see reactions within picoseconds.", an("arrhenius", { T: 600, Ea: 100 }, "T"), { formula: { tex: T`k = A\,e^{-E_a/(RT)},\qquad t_{1/2} = \frac{\ln 2}{k}`, vars: [["A", "attempt frequency", T`\mathrm{s^{-1}}`]] } }),
+      st("Quick check", "Swap H for deuterium.", an("bondspring", { m: 2.014 }), { check: { q: T`An O–H bond vibrates every $8.93\ \mathrm{fs}$. Replace H ($1.008\ \mathrm{u}$) with deuterium ($2.014\ \mathrm{u}$), same spring: what is the new period, in fs? ($m_O = 16.0\ \mathrm{u}$)`, answer: 12.26, unit: "fs", tol: 0.02 } }),
+      { title: "Solution", solution: { problem: "mb-uni-vib" } }] });
   FS.LESSONS = L;
-  FS.LESSON_CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["mech", "Mechanics & dynamics"], ["statics", "Statics & trusses"], ["thermo", "Thermodynamics"]];
+  FS.LESSON_CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["mech", "Mechanics & dynamics"], ["statics", "Statics & trusses"], ["thermo", "Thermodynamics"], ["chem", "Chemistry"]];
   FS.newLesson = () => ({ id: "my-" + Date.now().toString(36), mine: true, cat: "struct", level: "hs", title: "My lesson", summary: "",
     steps: [{ title: "Introduction", text: "Write your explanation here. Use $\\sigma = F/A$ for inline math or $$\\sigma_h = \\frac{p r}{t}$$ on its own line.", anim: { type: "vessel", params: FS.animDefaults("vessel"), slider: "p" } },
       { title: "Solution", solution: { title: "", story: "", given: [], ask: "", unit: "", answer: 1, tol: 0.02, formulas: [], steps: [], result: "", explain: "" } }] });
