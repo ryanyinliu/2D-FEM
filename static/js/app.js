@@ -512,7 +512,7 @@
   }
   function drawResults() {
     const s = st.solver, f = st.field;
-    if (s.chemical) { const L = s.fieldList(); if (!L.some((q) => q[0] === f)) { st.field = L[0][0]; buildToolbar(); } }
+    if (s.chemical || s.reacting) { const L = s.fieldList(); if (!L.some((q) => q[0] === f)) { st.field = s.reacting && L.some((q) => q[0] === "T") ? "T" : L[0][0]; buildToolbar(); } }
     else if (s.magnetic) { if (!["bmag", "bx", "by", "az", "jz"].includes(f)) { st.field = "bmag"; buildToolbar(); } }
     else if (s.structural ? !FS.FIELD_INFO[f] || !["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(f) : !s.compressible && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))) { st.field = s.structural ? "vm" : s.flow ? "speed" : "T"; buildToolbar(); }
     // on-screen scale: the range follows the view, so it is part of the sharp image's key but not of the coarse
@@ -1809,7 +1809,7 @@
   function probeFieldList(s) {
     if (!s) return [];
     if (s.structural) return [["vm", "σ<sub>vM</sub> (von Mises)"], ["disp", "|u| (displacement)"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"], ["sf", "safety factor"]];
-    if (s.chemical) return s.fieldList().map(([f, lab]) => [f, lab]);
+    if (s.chemical || s.reacting) return s.fieldList().map(([f, lab]) => [f, lab]);   // reacting flow: T, p, Mach, fuel, heat release, phi, NO, ...
     if (s.magnetic) return [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J<sub>z</sub>"]];
     const f = PROBE_FIELDS.filter(([k]) => !((k === "T" && !s.heat) || (k !== "T" && !s.flow)));
     return s.compressible ? f.concat([["mach", "Mach"], ["rho", "ρ"]]) : f;
@@ -2593,7 +2593,16 @@
     const mats = R ? Array.from(new Map(R.faces.filter((f) => f.kind !== "void").map((f) => [f.mat.name, f.mat])).values()) : [];
     const mrow = (m) => { const q = FS.matProps(m, p.Tref, p.pref); return `<tr><td><span class="swatch" style="display:inline-block;background:${FS.matColor(m)}"></span> ${m.name}</td><td>${q.kind === "fluid" ? `ν ${fU(q.mu / q.rho, "kinvisc", 3)}<br>Pr ${fU(q.mu * q.cp / q.k, "ratio", 3)}` : `k ${fU(q.k, "conductivity", 3)}`}</td></tr>`; };
     openSheet(`<h2>Physics</h2>${nd ? "" : `<h3>Analysis</h3>${chipRow("anl", ANALYSIS, "flow")}`}<div class="sub">Materials are set per area: tap inside an area in the Setup tab. ${nd ? "This benchmark is non-dimensional: all values are [–]." : "All values in the units chosen under ☰ → Units."}</div>
-      ${FS.COMP_READY || (p.comp && p.comp.on) ? `<h3>Flow model</h3>${chipRow("cmpm", [["0", "Incompressible (liquids, slow gas)"], ["1", "Compressible gas (shocks, Mach > 0.3)"]], p.comp && p.comp.on ? "1" : "0")}
+      ${FS.COMP_READY || (p.comp && p.comp.on) || (p.react && p.react.on) ? `<h3>Flow model</h3>${chipRow("cmpm", [["0", "Incompressible (liquids, slow gas)"], ["1", "Compressible gas (shocks, Mach > 0.3)"]].concat(FS.ReactSolver ? [["2", "Reacting gas (combustion)"]] : []), p.react && p.react.on ? "2" : p.comp && p.comp.on ? "1" : "0")}
+      ${p.react && p.react.on && FS.Comb ? (() => { const R = p.react; return `<div class="sub">Burning gas: fuel + oxygen → products with one-step global kinetics fitted to measured flame speeds; heat release follows chemical equilibrium (flame temperatures within about 1 K). Finite volumes with shock capturing, so flames, detonations and supersonic combustion all work. <b>Inlet</b> edges carry their own stream (set below for the selected edge, or the whole inlet in the examples), <b>Outlet</b> = pressure outlet, <b>Slip</b> = symmetry, other edges = walls.</div>
+        <div class="row"><label>Fuel<select id="rF">${Object.keys(FS.Comb.GLOBAL).map((k) => `<option value="${k}" ${R.fuel === k ? "selected" : ""}>${FS.Comb.FUELS[k].name}</option>`).join("")}</select></label><label>Oxidiser<select id="rO">${["air", "O2"].map((k) => `<option value="${k}" ${(R.oxid || "air") === k ? "selected" : ""}>${FS.Comb.OXIDIZERS[k].name}</option>`).join("")}</select></label></div>
+        <div class="row">${inpU("rP", "Ambient pressure", R.p || 101325, "pressure")}${inpU("rT", "Ambient temperature", R.T || 298.15, "temperature")}</div>
+        <div class="row">${inp("rPhi", "Inlet equivalence ratio φ (premixed inlets)", R.phiIn != null ? R.phiIn : 1)}${inpU("rV", "Inlet speed", R.Vin != null ? R.Vin : 20, "velocity")}</div>
+        <label class="switch">Viscous (laminar transport)<input type="checkbox" id="rVi" ${R.viscous !== false ? "checked" : ""}></label>
+        <label class="switch">Turbulent mixing (mixing length + eddy break-up)<input type="checkbox" id="rTu" ${R.turb ? "checked" : ""}></label>
+        <label class="switch">Axisymmetric about the x axis<input type="checkbox" id="rX" ${R.axisym ? "checked" : ""}></label>
+        <div class="row">${inp("rC", "CFL number", R.cfl || 0.7)}${inp("rI", "Max. iterations", R.maxIter || 4000)}</div>
+        <div class="sub">To light it, the solver holds a spark (2000 K) in the first part of the model for the first iterations; the examples place it where a real igniter would be.</div>`; })() : ""}
       ${p.comp && p.comp.on ? `<div class="sub">Ideal-gas air (γ = 1.4, Sutherland viscosity, Pr 0.72), finite volumes with shock capturing (HLLC). Edges: <b>Inlet</b> = free stream, <b>Outlet/Pressure</b> = outflow, <b>Slip</b> = inviscid wall or symmetry, other edges = walls (no-slip when viscous; fixed temperature = isothermal).</div>
         <div class="row">${inp("cM", "Free-stream Mach number", p.comp.M)}${inpU("cA", "Angle of attack", p.comp.angle || 0, "angle")}</div>
         <div class="row">${inpU("cP", "Free-stream pressure", p.comp.p, "pressure")}${inpU("cT", "Free-stream temperature", p.comp.T, "temperature")}</div>
@@ -2622,7 +2631,18 @@
       root.querySelectorAll("[data-dep]").forEach((b) => b.onclick = () => { snapshot(); p.depth = b.dataset.dep === "1" ? (+p.depth > 0 ? p.depth : +(st.sk.scale() / 20).toPrecision(2)) : 0; if (b.dataset.dep !== "1") p.depth = 0; changed(false); physicsSheet(); });
       setv("dd", "depth", "length");
       root.querySelectorAll("[data-anl]").forEach((b) => b.onclick = () => setAnalysis(b.dataset.anl));
-      root.querySelectorAll("[data-cmpm]").forEach((b) => b.onclick = () => { snapshot(); p.comp = Object.assign({ M: 2, p: 101325, T: 288.15, angle: 0, viscous: false, axisym: false, cfl: 0.8, maxIter: 20000 }, p.comp || {}, { on: b.dataset.cmpm === "1" }); changed(false); physicsSheet(); });
+      root.querySelectorAll("[data-cmpm]").forEach((b) => b.onclick = () => { snapshot(); const m = b.dataset.cmpm;
+        p.comp = Object.assign({ M: 2, p: 101325, T: 288.15, angle: 0, viscous: false, axisym: false, cfl: 0.8, maxIter: 20000 }, p.comp || {}, { on: m === "1" });
+        if (m === "2") { p.react = Object.assign({ fuel: "CH4", oxid: "air", p: 101325, T: 298.15, viscous: true, cfl: 0.7, maxIter: 4000, thicken: "auto", phiIn: 1, Vin: 20 }, p.react || {}, { on: true }); FS.applyReactDefaults && FS.applyReactDefaults(st.sk); p.showField = "T"; }
+        else if (p.react) p.react.on = false;
+        changed(false); physicsSheet(); });
+      { const R = p.react; if (R && R.on) {
+        const rs = (id, key, q, int) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = q ? numU(el.value, q) : num(el.value); if (v == null || !isFinite(v)) return; snapshot(); R[key] = int ? Math.round(v) : v; FS.applyReactDefaults && FS.applyReactDefaults(st.sk); changed(false); }; };
+        rs("rP", "p", "pressure"); rs("rT", "T", "temperature"); rs("rPhi", "phiIn"); rs("rV", "Vin", "velocity"); rs("rC", "cfl"); rs("rI", "maxIter", null, true);
+        for (const [id, key] of [["rF", "fuel"], ["rO", "oxid"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { snapshot(); R[key] = el.value; changed(false); }; }
+        for (const [id, key] of [["rVi", "viscous"], ["rX", "axisym"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { snapshot(); R[key] = el.checked; changed(false); }; }
+        { const el = root.querySelector("#rTu"); if (el) el.onchange = () => { snapshot(); R.turb = el.checked ? { l: +(st.sk.scale() / 40).toPrecision(2) } : null; R.thicken = el.checked ? 1 : "auto"; changed(false); }; }
+      } }
       const cset = (id, key, q, int) => { const el = root.querySelector("#" + id); if (el) el.onchange = () => { const v = q ? numU(el.value, q) : num(el.value); if (v == null || !isFinite(v)) return; snapshot(); p.comp[key] = int ? Math.round(v) : v; changed(false); }; };
       cset("cM", "M"); cset("cA", "angle", "angle"); cset("cP", "p", "pressure"); cset("cT", "T", "temperature"); cset("cC", "cfl"); cset("cI", "maxIter", null, true);
       for (const [id, key] of [["cV", "viscous"], ["cX", "axisym"]]) { const el = root.querySelector("#" + id); if (el) el.onchange = () => { snapshot(); p.comp[key] = el.checked; changed(false); }; }
@@ -2648,12 +2668,12 @@
     const apply = (mode) => { const g = FS.suggestTransient(st.sk, mode); Object.assign(tr, { mode: g.mode, dt: g.dt, tEnd: g.tEnd, every: g.every, T0: tr.T0 != null ? tr.T0 : g.T0 }, g.frames ? { frames: g.frames } : {}); return g; };
     if (turnOn === true || (turnOn !== false && !tr.on && turnOn !== undefined)) { snapshot(); tr.on = true; if (!(tr.dt > 0 && tr.tEnd > 0)) apply(); changed(false); }
     if (tr.on && !heatOK && !(p.comp && p.comp.on)) tr.mode = "coupled"; if (tr.on && !flowOK) tr.mode = "thermal";
-    const comp = !!(p.comp && p.comp.on);
-    const g = FS.suggestTransient(st.sk, tr.mode), n = tr.on && tr.dt > 0 ? Math.round(tr.tEnd / tr.dt) : 0;
+    const comp = !!(p.comp && p.comp.on) || !!(p.react && p.react.on);
+    const g = p.react && p.react.on ? { tEnd: tr.tEnd || 1e-3, why: "about one pass of the flame or wave through the model" } : FS.suggestTransient(st.sk, tr.mode), n = tr.on && tr.dt > 0 ? Math.round(tr.tEnd / tr.dt) : 0;
     const modes = [["thermal", "Heat only (flow frozen at steady state)"], ["coupled", "Flow + heat together (unsteady flow)"]].filter(([k]) => (k === "thermal" ? heatOK && flowOK : flowOK) || !flowOK && k === "thermal");
     openSheet(`<h2>Steady or transient</h2><div class="sub">Any model can be solved in time. A steady solve finds the final state; a transient run marches from the start and saves frames to play back.</div>
       ${chipRow("tson", [["0", "Steady"], ["1", "Transient (in time)"]], tr.on ? "1" : "0")}
-      ${tr.on && comp ? `<div class="sub">Compressible gas: marches the flow in time from its initial state with the largest stable time step (CFL ${p.comp.cfl || 0.8}).</div>
+      ${tr.on && comp ? `<div class="sub">Compressible gas: marches the flow in time from its initial state with the largest stable time step (CFL ${((p.react && p.react.on ? p.react : p.comp) || {}).cfl || 0.8}).</div>
         <div class="row">${inpU("tte", "End time", tr.tEnd, "time")}${inp("tfr", "Frames to save", tr.frames || 60)}</div>
         <div class="sub">Suggested end time ${fU(g.tEnd, "time")} (${g.why}).</div><button class="btn block" id="tSug">Use suggested values</button>` : ""}
       ${tr.on && !comp ? `${modes.length > 1 ? `<h3>What changes in time</h3>${chipRow("tmode", modes, tr.mode)}` : `<div class="sub">${flowOK ? "Unsteady flow from rest" + (heatOK ? " with heat" : "") : "Heat conduction in time"}.</div>`}
@@ -3561,6 +3581,7 @@
       ${FS.CHEMISTRY ? `<h3>Chemistry (reaction–diffusion)</h3><div class="list">${FS.CHEMISTRY.map((x, i) => `<button data-chx="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.STRUCTURAL ? `<h3>Structural (stress)</h3><div class="list">${FS.STRUCTURAL.map((x, i) => `<button data-st="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       ${FS.SUPERSONIC && FS.COMP_READY ? Array.from(new Set(FS.SUPERSONIC.map((x) => x.cat))).map((cat) => `<h3>Supersonic: ${cat}</h3><div class="list">${FS.SUPERSONIC.map((x, i) => x.cat === cat ? `<button data-ss="${i}">${x.name}<span class="meta">open</span></button>` : "").join("")}</div>`).join("") : ""}
+      ${FS.COMBUSTION && FS.ReactSolver ? Array.from(new Set(FS.COMBUSTION.map((x) => x.cat))).map((cat) => `<h3>Combustion: ${cat}</h3><div class="list">${FS.COMBUSTION.map((x, i) => x.cat === cat ? `<button data-cb="${i}">${x.name}<span class="meta">open</span></button>` : "").join("")}</div>`).join("") : ""}
       ${FS.MECHANISMS ? `<h3>Engineering mechanisms</h3><div class="list">${FS.MECHANISMS.map((x, i) => `<button data-mech="${i}">${x.name}<span class="meta">open</span></button>`).join("")}</div>` : ""}
       <h3>Sketch</h3><div class="btnrow"><button class="btn" id="bNew">New blank</button><button class="btn" id="bJson">Import / export</button>${LS.get("fsm.current.bak", null) ? '<button class="btn" id="bRecover">Recover last sketch</button>' : ""}</div>
       <h3>Settings</h3>${chipRow("mode", [["simple", "Simple mode (shapes)"], ["advanced", "Advanced mode (sketch tools)"]], MODE)}<div class="btnrow"><button class="btn" id="bUnits">Units</button><button class="btn" id="bLook">Appearance</button><button class="btn" id="bKeys2">Keys</button><button class="btn" id="bBg">Background solving</button></div>
@@ -3573,6 +3594,7 @@
       root.querySelectorAll("[data-chx]").forEach((b) => b.onclick = () => openChemExample(+b.dataset.chx));
       root.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { const X = FS.STRUCTURAL[+b.dataset.st]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ss]").forEach((b) => b.onclick = () => { const X = FS.SUPERSONIC[+b.dataset.ss]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
+      root.querySelectorAll("[data-cb]").forEach((b) => b.onclick = () => { const X = FS.COMBUSTION[+b.dataset.cb]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-mech]").forEach((b) => b.onclick = () => { const X = FS.MECHANISMS[+b.dataset.mech]; snapshot(); loadSketch(exDims(X.make())); closeSheet(); setTab("solve"); toast(X.about + " Tap Solve ▶", false, 5000); });
       root.querySelectorAll("[data-ex]").forEach((b) => b.onclick = () => { snapshot(); loadSketch(exDims(FS.EXAMPLES[+b.dataset.ex].make())); closeSheet(); setTab("solve"); const X = FS.EXAMPLES[+b.dataset.ex]; toast((X.about || X.name + " loaded") + " Tap Solve ▶", false, 4500); });
       root.querySelector("#bSave").onclick = () => { if (saveDoc(root.querySelector("#sname").value)) menuSheet(); };
@@ -3651,6 +3673,7 @@
   const panBy = (dx, dy) => { V.cx += dx * V.W / V.s; V.cy += dy * V.H / V.s; render(); };
   /* the result fields of a solver, as the Results toolbar lists them: [name, label] (the [ and ] keys cycle these) */
   function resultFields(s) {
+    if (s && s.reacting) return s.fieldList().map(([f, lab]) => [f, lab]);
     if (s && s.chemical) return s.fieldList().map(([f, lab, q]) => [f, lab.replace(/^\[|\]$/g, ""), f === "pH" ? "pH" : f.startsWith("r:") ? "rate" : "conc."]);
     const FL = s && s.magnetic ? [["bmag", "|B|"], ["bx", "B<sub>x</sub>"], ["by", "B<sub>y</sub>"], ["az", "A<sub>z</sub>"], ["jz", "J"]] : s && s.structural ? [["vm", "σ<sub>vM</sub>"], ["disp", "|u|"], ["ux", "u<sub>x</sub>"], ["uy", "u<sub>y</sub>"], ["sxx", "σ<sub>x</sub>"], ["syy", "σ<sub>y</sub>"], ["sxy", "τ<sub>xy</sub>"], ["s1", "σ<sub>1</sub>"], ["s2", "σ<sub>2</sub>"]].concat(s.model === "axisym" ? [["stt", "σ<sub>θ</sub>"]] : []).concat([["sf", "SF"]]) : s && s.compressible ? [["mach", "M"], ["p", "p"], ["rho", "ρ"], ["T", "T"], ["schlieren", "≋"], ["speed", "|u|"], ["vort", "ω"], ["pt", "p₀"]] : [["speed", "|u|"], ["u", "u"], ["v", "v"], ["p", "p"], ["vort", "ω"], ["diss", "Φ"], ["T", "T"]].concat(s && s.sa ? [["nut", "ν<sub>t</sub>"]] : []);
     return FL.filter(([f]) => !(s && !s.compressible && !s.structural && !s.magnetic && ((f === "T" && !s.heat) || (f !== "T" && !s.flow))));
@@ -4278,9 +4301,10 @@
     busy(true, "Solving…");
     await sleep(30);
     try {
-      const magn = isMag(), comp = !!(st.sk.physics.comp && st.sk.physics.comp.on) && !isStruct() && !magn, strc = isStruct() && !magn;
+      const magn = isMag(), strc = isStruct() && !magn, rct = !!(st.sk.physics.react && st.sk.physics.react.on) && !isStruct() && !magn && !!FS.ReactSolver;
+      const comp = (rct || !!(st.sk.physics.comp && st.sk.physics.comp.on)) && !isStruct() && !magn;
       const chm = isChem();
-      const s = chm ? new FS.ChemSolver(st.mesh, st.sk, blog) : magn ? new FS.MagSolver(st.mesh, st.sk, blog) : strc ? new FS.StructSolver(st.mesh, st.sk, blog) : comp ? new FS.CompSolver(st.mesh, st.sk, blog) : new FS.Solver(st.mesh, st.sk, blog);
+      const s = chm ? new FS.ChemSolver(st.mesh, st.sk, blog) : magn ? new FS.MagSolver(st.mesh, st.sk, blog) : strc ? new FS.StructSolver(st.mesh, st.sk, blog) : rct ? new FS.ReactSolver(st.mesh, st.sk, blog) : comp ? new FS.CompSolver(st.mesh, st.sk, blog) : new FS.Solver(st.mesh, st.sk, blog);
       current = s;
       blog(chm ? "Chemistry: reaction–diffusion" : magn ? "Magnetostatics (motor)" : strc ? "Structural analysis (linear elastic)" : comp ? `${s.nc} gas cells (compressible ${s.mu0 ? "Navier–Stokes" : "Euler"}${s.axi ? ", axisymmetric" : ""})` : `${s.ndof} unknowns (${s.flow ? "flow" : ""}${s.flow && s.heat ? " + " : ""}${s.heat ? "heat" : ""})`);
       if (s.ndof > 60000) blog("Large problem — this may take a while on a phone.");
@@ -4295,14 +4319,15 @@
       busy(false);
       const sf = st.sk.physics.showField;
       if (st.sk.physics.display && st.sk.physics.display.overlay && !st.sk._displayApplied) { st.disp.overlay = st.sk.physics.display.overlay; st.sk._displayApplied = true; saveDisp(); }   // an example's recommended overlay, once
-      if (s.chemical) { for (const [f, , q] of s.fieldList()) FIELD_Q[f] = q; if (st.chemBrush) st.chemBrush.on = false; }
-      st.field = s.chemical ? (s.fieldList().some((f) => f[0] === sf) ? sf : "c:" + Math.max(0, s.sp.length - 1)) : s.magnetic ? (["bmag", "bx", "by", "az", "jz"].includes(sf) ? sf : "bmag") : s.structural ? (["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(sf) ? sf : "vm") : s.compressible ? (["mach", "p", "rho", "T", "schlieren", "speed", "vort", "pt"].includes(sf) ? sf : "mach") : !s.flow ? "T" : sf === "T" && s.heat ? "T" : ["speed", "p", "vort", "diss", "u", "v"].includes(sf) ? sf : "speed";
+      if (s.chemical || s.reacting) { for (const [f, , q] of s.fieldList()) FIELD_Q[f] = q; if (st.chemBrush) st.chemBrush.on = false; }
+      st.field = s.reacting ? (s.fieldList().some((f) => f[0] === sf) ? sf : "T") : s.chemical ? (s.fieldList().some((f) => f[0] === sf) ? sf : "c:" + Math.max(0, s.sp.length - 1)) : s.magnetic ? (["bmag", "bx", "by", "az", "jz"].includes(sf) ? sf : "bmag") : s.structural ? (["vm", "disp", "ux", "uy", "sxx", "syy", "sxy", "s1", "s2", "sf", "stt"].includes(sf) ? sf : "vm") : s.compressible ? (["mach", "p", "rho", "T", "schlieren", "speed", "vort", "pt"].includes(sf) ? sf : "mach") : !s.flow ? "T" : sf === "T" && s.heat ? "T" : ["speed", "p", "vort", "diss", "u", "v"].includes(sf) ? sf : "speed";
       setTab("results"); fit();
       const d = st.diag;
       let msg = (s.info.stoppedAt != null ? `Stopped at t = ${fU(s.t, "time")}: ${s.info.stoppedAt} steps kept` : `Solved in ${fU(s.info.time, "cputime", 3)}`) + (s.history && s.info.stoppedAt == null ? ` · ${s.info.steps} time steps` : "");
       if (s.chemical) msg = FS.ChemUI.solvedMessage(chemCtx(), s);
       else if (s.magnetic) msg = `Solved in ${fU(s.info.time, "cputime", 3)}${d.torque != null ? ` · torque ${fmtN(d.torque)} N·m` : ""} · magnet flux ${fmtN(s.psiPM * 1e3)} mWb · peak |B| ${fmtN(d.Bmax)} T`;
       else if (s.structural) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · peak von Mises ${fU(d.vmMax, "stress", 3)} · max displacement ${fU(d.dispMax, "length", 3)} · safety factor ${fmtN(d.sfMin)}`;
+      else if (s.reacting) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · ${s.info.steps ? s.info.steps + " time steps" : s.info.iterations + " iterations" + (s.info.converged ? " ✓" : "")} · ${s.summaryText(fmtN)}`;
       else if (s.compressible) msg = `Solved in ${fU(s.info.time, "cputime", 3)} · ${s.info.steps ? s.info.steps + " time steps" : s.info.iterations + " iterations" + (s.info.converged ? " ✓" : " (not fully converged)")} · peak Mach ${d.Mmax.toFixed(2)} · mass ${Math.abs(d.massRel) < 5e-3 ? "✓" : "⚠"}`;
       else if (s.heat && !s.chemical) msg += ` · energy balance ${d.energyRel < 1e-2 ? "✓" : "⚠"}`;
       if (st.sk.airfoil && s.flow && !s.compressible) { try { const L = FS.airfoilLoads(s); msg += ` · Cl ${L.Cl.toFixed(3)} · Cd ${L.Cd.toFixed(4)}`; } catch (e) { /* no loads */ } }
@@ -4430,7 +4455,10 @@
   /* Learning: a chemistry problem's own model in the Chemistry Lab (field) or the molecular lab (mol); a bar leads back */
   function chemLabBridge(lab, title, done) {
     if (lab && lab.mol) { FS.MolUI.openLab({ chart, toast, onClose: done }, lab.mol, title); return; }
-    const make = lab && FS.CHEM_PROBLEM_LABS && FS.CHEM_PROBLEM_LABS[lab.field]; if (!make) { done(); return; }
+    // combustion problems: the reacting-flow example the problem is about (matched by the start of its name)
+    const cbX = lab && lab.comb && FS.COMBUSTION && FS.ReactSolver ? FS.COMBUSTION.find((x) => x.name.startsWith(lab.comb)) : null;
+    const make = cbX ? () => ({ sk: cbX.make(), name: cbX.name, about: cbX.about, next: "Tap <b>Solve ▶</b> (transient examples: then <b>Play</b>), then compare the reported numbers with the problem." })
+      : lab && FS.CHEM_PROBLEM_LABS && FS.CHEM_PROBLEM_LABS[lab.field]; if (!make) { done(); return; }
     let bar = $("teachBar"); if (bar) bar.remove();
     const prev = { j: st.sk.toJSON(), name: st.docName }, X = make();
     snapshot(); loadSketch(exDims(X.sk), null); setTab("solve");

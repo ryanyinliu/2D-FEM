@@ -10,9 +10,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const M = (t) => FS.mathHTML(t), X = (t, d) => FS.texHTML(t, d);
-  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic", mech: "Mechanics & dynamics", statics: "Statics & trusses", thermo: "Thermodynamics", chem: "Chemistry" };
+  const CATN = { flow: "Flow & heat", struct: "Structures", mag: "Magnets", gas: "Supersonic", mech: "Mechanics & dynamics", statics: "Statics & trusses", thermo: "Thermodynamics", chem: "Chemistry", circ: "Circuits & electronics", robot: "Robotics & control", comb: "Combustion & propulsion" };
   const LEVN = { hs: "High school", uni: "University" };
-  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", mech: "◉", statics: "△", thermo: "♨", chem: "⚗" };
+  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", mech: "◉", statics: "△", thermo: "♨", chem: "⚗", circ: "⏚", robot: "🦾", comb: "🔥" };
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   /* answers: accepts 1.5e3, 1,5 (comma decimal), 1.5×10^3, 1.5x10^-3, 1.5*10^3, spaces and thousands spaces */
@@ -50,6 +50,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const saveMine = (a) => { if (!LS.set("fsm.myLessons", a)) ctx.note("Could not save: storage is full"); };
     const solved = () => LS.get("fsm.funSolved", {});
     const markSolved = (id) => { const s = solved(); s[id] = 1; LS.set("fsm.funSolved", s); };
+    // a problem's lab: Chemistry Lab / molecular lab (through the app), Circuit Lab or Robotics Lab (standalone screens)
+    const labName = (lab) => lab.circuit ? (FS.CircuitLab && ctx.openLab ? "Open in Circuit Lab" : "") : lab.robot ? (FS.RobotLab && ctx.openLab ? "Open in Robotics Lab" : "") : ctx.chemLab ? (lab.mol ? "Open in the molecular lab" : lab.comb ? "Open the combustion example" : "Open in Chemistry Lab") : "";
+    const openLab = (lab, title) => { if (lab.circuit) ctx.openLab((done) => FS.CircuitLab.open(done, { example: lab.circuit }));
+      else if (lab.robot) ctx.openLab((done) => FS.RobotLab.open(done, { robot: lab.robot, tab: lab.tab }));
+      else ctx.chemLab(lab, title, () => {}); };
     const lessonFor = (pid) => (FS.LESSONS || []).find((l) => { const s = l.steps[l.steps.length - 1]; return s.solution && s.solution.problem === pid; });
     const stopAnim = () => { cancelAnimationFrame(L.raf); L.raf = 0; };
     L.stop = stopAnim;
@@ -204,7 +209,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <div class="fun-row fl-acts">${opts.hideSol ? `<span class="fl-dim">Your teacher has hidden hints and worked solutions for this problem.</span>` : `<button class="fun-chip" id="flHint">Hint</button><button class="fun-chip" id="flShow">Show full solution</button>`}
           ${pv ? `<button class="fun-chip" id="flLive">Live view ▶</button>` : ""}
           ${!opts.embedded && p.id && lessonFor(p.id) ? `<button class="fun-chip" id="flLes">Lesson</button>` : ""}
-          ${p.lab && ctx.chemLab ? `<button class="fun-chip" id="flLab">${p.lab.mol ? "Open in the molecular lab" : "Open in Chemistry Lab"}</button>` : ""}</div>
+          ${p.lab && labName(p.lab) ? `<button class="fun-chip" id="flLab">${labName(p.lab)}</button>` : ""}</div>
         <div class="fl-live hidden" id="flLiveBox"></div><div class="fl-hints" id="flHints"></div><div class="fl-sol hidden" id="flSol">${opts.hideSol ? "" : sol}</div></div>`;
       const q = (id) => host.querySelector("#" + id);
       runAnim(q("flPAnim"), p.anim); runAnim(q("flSAnim"), p.solAnim);
@@ -222,7 +227,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (open && !live) { live = { type: pvId, params: Object.assign(FS.animDefaults(pvId), p.vizParams || {}), sliders: pv.params.map((x) => ({ k: x.k })) };
           box.innerHTML = `<h4>Live view</h4><p class="fl-dim">Every given is a slider. ${solved()[p.id] ? "" : "The answer shows once you have solved the problem."}</p>` + animHTML(live, "flLiveAnim", "live"); live.h = runAnim(q("flLiveAnim"), live, { quiz: !(p.id && solved()[p.id]) }); }
         if (open) requestAnimationFrame(() => box.scrollIntoView({ behavior: "smooth", block: "start" })); };
-      if (q("flLab")) q("flLab").onclick = () => { if (live && live.h && live.h.stop) live.h.stop(); ctx.chemLab(p.lab, p.title, () => {}); };
+      if (q("flLab")) q("flLab").onclick = () => { if (live && live.h && live.h.stop) live.h.stop(); openLab(p.lab, p.title); };
       if (q("flLes")) q("flLes").onclick = () => playLesson(lessonFor(p.id), 0);
     }
     function openProblem(p) { if (!p) return; const b = page(p.title, { label: "Problems", fn: ctx.openHub }); worksheet(b, p); }
@@ -306,6 +311,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     /* ======================================================= lesson player */
     // po (class packs): { back, hideSol, log(kind, step, value) }
+    L.playLesson = (lesson, i) => playLesson(lesson, i || 0);   // (for the browser tests)
     function playLesson(lesson, i, fromEditor, po) {
       if (!lesson) return;
       const back = po && po.back ? po.back : fromEditor ? { label: "Editor", fn: fromEditor } : { label: "Lessons", fn: ctx.openHub };
@@ -854,6 +860,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         t2: "At a pin joint the forces must close into a triangle: that fixes the force in every member.",
         f: "\\sum F = 0, \\qquad \\sum M = 0", vars: [["F", "forces", "\\mathrm{N}"], ["M", "moments (force times lever arm)", "\\mathrm{N\\,m}"]],
         q: "A 2 N toy hangs 30 cm from the pivot of a mobile. How far on the other side must a 3 N toy hang, in cm?", ans: 20, unit: "cm" },
+      circ: { title: "Ohm's law and the LED resistor", summary: "Voltage, current and resistance in a simple circuit", a1: "pv-circ-hs-led", a2: "pv-circ-hs-divider",
+        t1: "A voltage pushes current round a closed loop; a resistor sets how much flows. An LED takes a nearly fixed voltage, the resistor takes the rest.",
+        t2: "Two resistors in series share the voltage in proportion to their size: a divider turns a 5 V signal into a safe 3.3 V one.",
+        f: "V = I R", vars: [["V", "voltage", "\\mathrm{V}"], ["I", "current", "\\mathrm{A}"], ["R", "resistance", "\\Omega"]],
+        q: "A 5 V pin drives an LED (2.0 V) through 150 Ω. What current flows, in mA?", ans: 20, unit: "mA" },
+      robot: { title: "Robot arm kinematics", summary: "Where a jointed arm puts its gripper", a1: "pv-rob-hs-reach", a2: "pv-rob-hs-torque",
+        t1: "Each link is an arrow; its direction is the sum of the joint angles before it. Adding the arrows gives the gripper's position.",
+        t2: "Gravity on the links and the payload makes a torque the shoulder must cancel, even when nothing moves.",
+        f: "x = l_1\\cos\\theta_1 + l_2\\cos(\\theta_1 + \\theta_2)", vars: [["l_1, l_2", "link lengths", "\\mathrm{m}"], ["\\theta_1, \\theta_2", "joint angles", "^\\circ"]],
+        q: "A single 0.5 m link at 60° from horizontal: how far forward is its tip, in m?", ans: 0.25, unit: "m" },
+      comb: { title: "Burning fuel", summary: "Air, fuel and the heat a flame gives", a1: "pv-comb-hs-afr", a2: "pv-comb-hs-power",
+        t1: "Every carbon atom needs an O₂ and every four hydrogens another; air brings 3.76 N₂ with each O₂, so fuels need a lot of air.",
+        t2: "The heat out of a burner is the fuel flow times the fuel's heating value.",
+        f: "P = \\dot m\\,\\mathrm{LHV}", vars: [["\\dot m", "fuel flow", "\\mathrm{kg/s}"], ["\\mathrm{LHV}", "lower heating value", "\\mathrm{J/kg}"]],
+        q: "A heater burns 0.1 g/s of propane (LHV 46 MJ/kg). Power in kW?", ans: 4.6, unit: "kW" },
       chem: { title: "Reaction rates", summary: "How concentration and temperature set the speed of a reaction", a1: "decay", a2: "barrier",
         t1: "In a first-order reaction the same fraction of what is left reacts every second, so the amount falls by halves.",
         t2: "Only collisions with enough energy get over the activation barrier. Heat the mixture and many more of them do.",

@@ -107,9 +107,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   ];
 
   /* ======================================================== the mode itself */
-  const CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["lessons", "Lessons"], ["problems", "Problems"], ["class", "Class"]];
+  const CATS = [["flow", "Flow & heat"], ["struct", "Structures"], ["mag", "Magnets"], ["gas", "Supersonic"], ["comb", "Combustion"], ["lessons", "Lessons"], ["problems", "Problems"], ["class", "Class"]];
   const SCENES = { flow: FLOW_SCENES, struct: STRUCT_SCENES, mag: MAG_SCENES, gas: GAS_SCENES };
-  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤" };
+  if (FS.COMB_SCENES && FS.CombPlay) SCENES.comb = FS.COMB_SCENES;   // funcomb.js: flames and a rocket engine
+  const ICON = { flow: "〰", struct: "▤", mag: "⫶", gas: "➤", comb: "🔥" };
 
   function FunMode(H) {
     const F = { on: false, cat: "flow", play: null, raf: 0, draw: null };
@@ -124,6 +125,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       toSim: H.toSim ? (cb, skj) => { root.classList.add("hidden"); F.on = false; H.toSim((r) => { F.on = true; root.classList.remove("hidden"); cb(r); }, skj); } : null,
       // chemistry problems: open the problem's model in the Chemistry Lab or the molecular lab, then come back
       chemLab: H.chemLab ? (lab, title, cb) => { root.classList.add("hidden"); F.on = false; H.chemLab(lab, title, () => { F.on = true; root.classList.remove("hidden"); if (cb) cb(); }); } : null,
+      // circuit and robotics problems: their labs are full-screen screens of their own; the learning screen hides meanwhile
+      openLab: (run) => { root.classList.add("hidden"); F.on = false; run(() => { F.on = true; root.classList.remove("hidden"); }); },
       playScene: (cat, id, back) => { const sc = (SCENES[cat] || []).find((x) => x.id === id); if (!sc) return; F.ret = back; playScene(cat, sc); } }) : null;
     F.learn = learn; FS._learn = learn;   // FS._learn: for the browser tests
     function note(msg) { let h = $("funHint"); if (!h) { h = el("div", "fun-hint gone"); h.id = "funHint"; root.appendChild(h); } h.textContent = msg; h.classList.remove("gone"); clearTimeout(F.noteT); F.noteT = setTimeout(() => h.classList.add("gone"), 2600); }
@@ -134,6 +137,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       play: '<svg viewBox="0 0 24 24"><path d="M2 8c3-3 6 3 9 0s6-3 9 0M2 13c3-3 6 3 9 0s6-3 9 0M2 18c3-3 6 3 9 0s6-3 9 0"/></svg>',
       learn: '<svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/></svg>',
       teach: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M7 20l3-4M17 20l-3-4M7 8h7M7 11h10"/></svg>',
+      robot: '<svg viewBox="0 0 24 24"><path d="M4 20h8M8 20v-3l3-6 6-3"/><circle cx="8" cy="17" r="1.4"/><circle cx="11" cy="11" r="1.4"/><circle cx="17" cy="8" r="1.4"/><path d="M17 8l3 2M17 8l2-3"/></svg>',
+      circ: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M10 7V3M14 7V3M10 21v-4M14 21v-4M7 10H3M7 14H3M21 10h-4M21 14h-4"/></svg>',
       go: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>' };
     function showStart() {
       closeAll();
@@ -142,10 +147,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         <div class="fs-brand"><div class="fs-emblem"><canvas id="fsLogo"></canvas></div>
           <h1 class="fs-word">Multiphysics Studio<span>Student</span></h1>
           <div class="fs-tag">Multiphysics finite-element simulation</div>
-          <div class="fs-phys">Flow · Heat · Structures · Electromagnetics · Supersonic · Chemistry</div></div>
+          <div class="fs-phys">Flow · Heat · Structures · Electromagnetics · Supersonic · Chemistry · Combustion · Robotics · Circuits</div></div>
         <nav class="fs-menu">
           ${item("fsEng", "pri", "sim", "Simulation", "Sketch, mesh and solve validated engineering studies")}
           ${item("fsChem", "", "chem", "Chemistry Lab", "Reaction–diffusion with real species and rate data, pH maps, mass balance")}
+          ${item("fsRobot", "", "robot", "Robotics Lab", "DH frames, Jacobians and singularities, torque control, PID / LQR and gain tuning")}
+          ${item("fsCirc", "", "circ", "Circuit Lab", "Real parts at 3.3 V and 5 V logic, motors, sensors, drivers, code in MicroPython or Arduino C++")}
           ${item("fsPlay", "", "play", "Play Mode", "Live flow, heat, structures, magnets and shock waves")}
           ${item("fsLearn", "", "learn", "Learning", "Interactive lessons and worked problems with live views")}
           ${item("fsTeach", "", "teach", "Teachers", "Build lessons from templates and print handouts")}
@@ -155,6 +162,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       logo($("fsLogo"));
       const go = (f) => () => { start.classList.add("hidden"); cancelAnimationFrame(F.logoRaf); f(); };
       $("fsEng").onclick = go(() => H.engineering()); $("fsChem").onclick = go(() => (H.chemistry ? H.chemistry() : H.engineering())); $("fsPlay").onclick = go(() => openHub("play"));
+      $("fsRobot").onclick = go(() => (FS.RobotLab ? FS.RobotLab.open(() => showStart()) : showStart()));
+      $("fsCirc").onclick = go(() => (FS.CircuitLab ? FS.CircuitLab.open(() => showStart()) : showStart()));
       $("fsLearn").onclick = go(() => openHub("learn")); $("fsTeach").onclick = go(() => openTeach());
     }
     // animated emblem: streamlines of potential flow past a heated cylinder, with its warm wake
@@ -201,7 +210,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     F.showStart = showStart;
 
     /* ---------- hub: categories and scene cards */
-    const MODES = { play: { title: "Play Mode", cats: ["flow", "struct", "mag", "gas"] }, learn: { title: "Learning", cats: ["lessons", "problems", "class"] } };
+    const MODES = { play: { title: "Play Mode", cats: ["flow", "struct", "mag", "gas"].concat(FS.COMB_SCENES && FS.CombPlay ? ["comb"] : []) }, learn: { title: "Learning", cats: ["lessons", "problems", "class"] } };
     F.mode = "play"; F.last = { play: "flow", learn: "lessons" };
     // openHub(), openHub("play"|"learn") or openHub(category): the mode follows the category
     function openHub(arg) {
@@ -222,7 +231,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (F.cat === "flow") { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Draw your own</b><i>Shapes, freehand, inlets, outlets, hot and cold walls</i>`); c.onclick = () => openDraw(); g.appendChild(c);
         LS.get("fsm.funDraws", []).forEach((d, i) => { const c2 = el("div", "fun-card draw saved", `<div class="fc-art">✎</div><b>${d.name.replace(/[<&]/g, "")}</b><i>${d.objs.length} shape${d.objs.length === 1 ? "" : "s"} · my drawing</i><div class="fl-cardbtns"><button data-open>Edit</button><button data-del>Delete</button></div>`);
           c2.onclick = (ev) => { if (ev.target.closest("[data-del]")) { const l = LS.get("fsm.funDraws", []); l.splice(i, 1); LS.set("fsm.funDraws", l); openHub(); return; } openDraw(d); }; g.appendChild(c2); }); }
-      else { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Build your own</b><i>${{ struct: "Paint blocks, pin supports, then play with it", mag: "Place magnets, coils and steel, or draw steel shapes", gas: "Draw bodies in a live supersonic flow" }[F.cat]}</i>`);
+      else if (F.cat !== "comb") { const c = el("button", "fun-card draw", `<div class="fc-art">✎</div><b>Build your own</b><i>${{ struct: "Paint blocks, pin supports, then play with it", mag: "Place magnets, coils and steel, or draw steel shapes", gas: "Draw bodies in a live supersonic flow" }[F.cat]}</i>`);
         c.onclick = () => F.cat === "struct" ? openStructEditor() : playScene(F.cat, F.cat === "mag" ? { id: "own", name: "My magnets", make: () => {}, own: true } : { id: "own", name: "My tunnel", mach: 2.5, make: () => {}, own: true }); g.appendChild(c); }
       list.forEach((s, i) => { const c = el("button", "fun-card c" + (i % 6), `<div class="fc-art">${ICON[F.cat]}</div><b>${s.name}</b><i>${s.sub}</i>`); c.onclick = () => playScene(F.cat, s); g.appendChild(c); });
     }
@@ -234,7 +243,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* ---------- playing a scene */
     function playScene(cat, s) {
       if (cat === "flow") return playFlow(s.make(innerHeight / Math.max(1, innerWidth)), s.S);
-      const P = { struct: StructPlay, mag: MagPlay, gas: GasPlay }[cat];
+      const P = { struct: StructPlay, mag: MagPlay, gas: GasPlay, comb: FS.CombPlay }[cat];
       openPlay(new P(s));
     }
     function playFlow(sk, S) {

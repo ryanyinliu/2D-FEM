@@ -761,3 +761,98 @@ input[type="checkbox"], input[type="radio"] { min-width: 24px; min-height: 24px;
 #topbar { min-height: 48px; }
 @media (max-height: 520px) { #topbar { height: 48px !important; } }
 @media (max-width: 400px) { #topbar { gap: 0; padding: 0 4px; } #btnHelp { display: none; } }
+
+/* ---------------- Robotics Lab and Circuit Lab (full-screen workspaces) */
+.rb-root, .ck-root { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font-size: 14px; }
+.rb-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top, 0px)); background: var(--bar); color: #fff; flex-wrap: wrap; }
+.rb-back { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; font-size: 15px; min-height: 40px; cursor: pointer; }
+.rb-title { font-size: 16px; }
+.rb-tabs { display: flex; gap: 4px; overflow-x: auto; flex: 1; scrollbar-width: none; }
+.rb-tabs button { background: transparent; color: var(--tabtext); border: 0; border-bottom: 3px solid transparent; padding: 8px 10px; white-space: nowrap; font-size: 14px; cursor: pointer; min-height: 40px; }
+.rb-tabs button.on { color: #fff; border-bottom-color: var(--tabon); font-weight: 600; }
+.rb-main { flex: 1; display: flex; min-height: 0; }
+.rb-stage { flex: 1 1 55%; position: relative; min-width: 0; }
+.rb-cv { width: 100%; height: 100%; display: block; touch-action: none; }
+.rb-hud { position: absolute; left: 10px; top: 8px; font: 600 13px system-ui; color: var(--mut); pointer-events: none; }
+.rb-side { flex: 0 0 min(460px, 45%); overflow-y: auto; padding: 10px 14px 40px; background: var(--surface); border-left: 1px solid var(--line); }
+.rb-side h4 { margin: 14px 0 6px; font-size: 14px; }
+.rb-side p { margin: 6px 0; line-height: 1.45; }
+.rb-about, .rb-tip { color: var(--mut); font-size: 13px; }
+.rb-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.rb-f { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--mut); margin: 4px 6px 4px 0; }
+.rb-f input, .rb-f select, .rb-side select, .rb-dh input, .rb-dh select { font-size: 14px; padding: 6px 8px; border: 1px solid var(--field-border); border-radius: 8px; background: var(--surface); color: var(--ink); min-height: 34px; }
+.rb-f input { width: 96px; }
+.rb-dh { border-collapse: collapse; width: 100%; } .rb-dh th { font-size: 12px; color: var(--mut); font-weight: 600; text-align: left; padding: 2px; }
+.rb-dh td { padding: 2px; } .rb-dh input { width: 100%; min-width: 52px; box-sizing: border-box; }
+.rb-mat { border-collapse: collapse; font: 12px ui-monospace, Menlo, monospace; margin: 4px 0; } .rb-mat td, .rb-mat th { padding: 3px 7px; border: 1px solid var(--soft-line); text-align: right; } .rb-mat th { color: var(--mut); font-weight: 600; }
+.rb-sl { display: grid; grid-template-columns: 74px 1fr 70px; align-items: center; gap: 8px; font-size: 13px; margin: 2px 0; } .rb-sl input { width: 100%; min-height: 32px; } .rb-sl span { font: 12px ui-monospace, monospace; text-align: right; }
+.rb-plot { width: 100%; height: 170px; display: block; margin: 8px 0; background: var(--surface2); border-radius: 10px; }
+.rb-map { width: 100%; height: 220px; display: block; border-radius: 10px; cursor: crosshair; }
+.rb-th { margin: 14px 0; background: var(--surface2); border-radius: 10px; padding: 6px 10px; } .rb-th summary { cursor: pointer; font-weight: 600; padding: 6px 0; } .rb-th p { font-size: 13px; }
+.rb-bad { color: var(--warn); }
+.rb-side .btn.pri, .ck-side .btn.pri { background: var(--acc); color: #fff; border-color: var(--acc); }
+@media (max-width: 760px), (orientation: portrait) and (max-width: 1000px) {
+  .rb-main { flex-direction: column; } .rb-stage { flex: 0 0 42vh; } .rb-side { flex: 1 1 auto; border-left: 0; border-top: 1px solid var(--line); } }
+body.dark .rb-root, body.dark .ck-root { background: #0b121a; }
+
+/* ---------------- Circuit Lab */
+.ck-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
+.ck-b { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 9px; padding: 7px 11px; font-size: 14px; min-height: 38px; cursor: pointer; }
+.ck-b:hover { background: rgba(255,255,255,.2); } .ck-run.on { background: #e53935; } .ck-run { background: #2e7d32; font-weight: 600; }
+.ck-sep { width: 1px; height: 26px; background: rgba(255,255,255,.25); margin: 0 4px; }
+.ck-speed { border-radius: 8px; padding: 6px; min-height: 36px; font-size: 13px; width: auto; flex: 0 0 auto; }
+.ck-time { color: #e3f2fd; font: 600 13px ui-monospace, Menlo, monospace; min-width: 120px; }
+.ck-main { flex: 1 1 auto; display: flex; min-height: 0; }
+.ck-lib { display: none; flex: 0 0 300px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--surface); padding: 8px; }
+.ck-libon .ck-lib { display: block; }
+.ck-lhead { position: sticky; top: -8px; background: var(--surface); padding: 4px 0 6px; z-index: 1; }
+.ck-q { width: 100%; box-sizing: border-box; font-size: 15px; padding: 8px 10px; border: 1px solid var(--field-border); border-radius: 9px; background: var(--surface); color: var(--ink); }
+.ck-lib select { font-size: 13px; padding: 5px; border-radius: 8px; border: 1px solid var(--field-border); background: var(--surface); color: var(--ink); }
+.ck-item { border: 1px solid var(--soft-line); border-radius: 10px; padding: 7px 9px; margin: 6px 0; }
+.ck-item small { color: var(--mut); display: block; margin: 2px 0; } .ck-item .btn { padding: 4px 10px; min-height: 32px; font-size: 13px; }
+.ck-fid { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; margin-left: 6px; white-space: nowrap; vertical-align: middle; }
+.ck-fid.v { background: #e8f5e9; color: #1b5e20; } .ck-fid.d { background: #fff3e0; color: #8d4a00; }
+body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d { background: #3b2a12; color: #ffcc80; }
+.ck-disc { font-size: 12px; color: var(--mut); line-height: 1.4; }
+.ck-stage { flex: 1 1 auto; position: relative; min-width: 0; }
+.ck-cv { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+.ck-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); max-width: min(90%, 640px); background: rgba(20,30,40,.88); color: #fff; padding: 7px 12px; border-radius: 10px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; text-align: center; }
+.ck-hint.on { opacity: 1; }
+.ck-side { flex: 0 0 min(360px, 34%); overflow-y: auto; padding: 8px 12px 30px; background: var(--surface); border-left: 1px solid var(--line); }
+.ck-side h4 { margin: 10px 0 6px; font-size: 14px; } .ck-side .rb-about { font-size: 12.5px; line-height: 1.45; }
+.ck-ro { font: 12px ui-monospace, Menlo, monospace; background: var(--surface2); border-radius: 8px; padding: 6px 8px; margin: 6px 0; color: var(--ink); }
+.ck-live { font-style: normal; font-size: 10px; color: #00897b; border: 1px solid #00897b; border-radius: 6px; padding: 0 4px; margin-left: 4px; }
+.ck-chk { display: flex; gap: 6px; align-items: center; margin: 6px 0; font-size: 13px; }
+.ck-pt input { width: 86px; font-size: 12px; padding: 3px 5px; border: 1px solid var(--field-border); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.ck-mini { border: 1px solid var(--soft-line); background: var(--surface); color: var(--ink); border-radius: 6px; padding: 1px 6px; font-size: 12px; cursor: pointer; min-height: 24px; margin-left: 2px; }
+.ck-dock { flex: 0 0 auto; height: min(36vh, 330px); display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--surface); }
+.ck-dtabs { display: flex; gap: 2px; overflow-x: auto; border-bottom: 1px solid var(--soft-line); padding: 0 6px; scrollbar-width: none; }
+.ck-dtabs button { background: transparent; border: 0; border-bottom: 3px solid transparent; padding: 7px 11px; color: var(--mut); font-size: 13.5px; cursor: pointer; white-space: nowrap; min-height: 36px; }
+.ck-dtabs button.on { color: var(--ink); border-bottom-color: var(--acc); font-weight: 600; }
+.ck-badge { background: #e53935; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; }
+.ck-dbody { flex: 1; overflow: auto; padding: 6px 10px; min-height: 0; }
+.ck-crow select { font-size: 13px; padding: 5px; border-radius: 8px; } .ck-cmsg { font-size: 12.5px; } .ck-cmsg.ok { color: #2e7d32; } .ck-cmsg.bad { color: #c62828; font-family: ui-monospace, Menlo, monospace; }
+.ck-ed { display: flex; height: calc(100% - 46px); min-height: 140px; border: 1px solid var(--soft-line); border-radius: 8px; overflow: hidden; font: 13px/17px ui-monospace, Menlo, Consolas, monospace; }
+.ck-ln { margin: 0; padding: 6px 6px 6px 4px; text-align: right; color: var(--mut); background: var(--surface2); overflow: hidden; user-select: none; min-width: 30px; font: inherit; }
+.ck-code { flex: 1; border: 0; resize: none; padding: 6px 8px; font: inherit; background: var(--surface); color: var(--ink); outline: none; white-space: pre; tab-size: 4; }
+.ck-sers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; }
+.ck-out { margin: 4px 0; height: 150px; overflow: auto; background: #0f1b24; color: #c8e6c9; font: 12px/1.35 ui-monospace, Menlo, monospace; padding: 6px 8px; border-radius: 8px; white-space: pre-wrap; }
+.ck-scope { width: 100%; height: 170px; display: block; border-radius: 8px; margin: 4px 0; } .ck-la { width: 100%; display: block; border-radius: 8px; margin: 4px 0; }
+.ck-chip { border: 2px solid; border-radius: 12px; padding: 1px 6px; font-size: 12px; }
+.ck-bt td, .ck-bt th { font-size: 11.5px; } .ck-bt tr.bad td { color: #c62828; }
+.ck-wl { display: flex; flex-direction: column; gap: 4px; } .ck-w { padding: 5px 8px; border-radius: 8px; font-size: 13px; cursor: pointer; border-left: 4px solid; background: var(--surface2); }
+.ck-w.danger { border-color: #c62828; } .ck-w.warn { border-color: #ef6c00; } .ck-w.info { border-color: #1e88e5; } .ck-w.old { opacity: .6; } .ck-w small { color: var(--mut); }
+.ck-lab ol, .ck-lab ul { margin: 4px 0 8px 20px; padding: 0; line-height: 1.5; font-size: 13.5px; } .ck-checks { list-style: none; margin-left: 0 !important; } .ck-checks .ok { color: #2e7d32; } .ck-checks .bad { color: #c62828; }
+.ck-labs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck-menu { position: fixed; z-index: 960; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 26px rgba(0,0,0,.25); padding: 4px; max-height: 70vh; overflow-y: auto; min-width: 240px; max-width: 360px; }
+.ck-menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 9px 10px; font-size: 14px; color: inherit; border-radius: 7px; cursor: pointer; }
+.ck-menu button:hover { background: var(--surface2); }
+.ck-modal { position: fixed; inset: 0; z-index: 970; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; padding: 14px; }
+.ck-mbox { background: var(--surface); color: var(--ink); border-radius: 14px; padding: 14px 18px; max-width: 620px; width: 100%; max-height: 86vh; overflow-y: auto; font-size: 14px; line-height: 1.45; }
+.ck-pins { display: flex; flex-wrap: wrap; gap: 4px; } .ck-pins span { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--soft-line); border-radius: 6px; padding: 1px 6px; } .ck-pins i { color: var(--mut); font-style: normal; margin-right: 4px; }
+@media (max-width: 760px) {
+  .ck-main { flex-direction: column; } .ck-stage { flex: 1 1 46vh; min-height: 220px; } .ck-side { flex: 0 0 auto; max-height: 30vh; border-left: 0; border-top: 1px solid var(--line); }
+  .ck-libon .ck-lib { position: absolute; z-index: 5; inset: 92px 0 0 0; flex: none; } .ck-dock { height: 34vh; } .ck-time { min-width: 0; font-size: 12px; } .ck-b { padding: 5px 8px; font-size: 13px; min-height: 34px; }
+  .ck-bar { gap: 4px; padding: 4px 6px; } .ck-bar .rb-title { display: none; } .ck-bar .rb-back { padding: 6px 10px; min-height: 34px; } .ck-tools { gap: 4px; } .ck-sep { display: none; }
+  .ck-speed { max-width: 104px; min-height: 34px; padding: 4px; font-size: 12px; } .ck-side { max-height: 24vh; }
+}

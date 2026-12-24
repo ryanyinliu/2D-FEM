@@ -1,0 +1,379 @@
+/* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
+   Copying, redistributing or reselling this file or the app is prohibited without written permission. */
+/* circex.js - Circuit Lab example circuits and guided labs (no DOM: the tests run them too).
+   An example lists its parts with the net each pin is on (the engine's format) and a grid position; the lab UI turns
+   the nets into net labels on the schematic. A guided lab starts from an example, gives the steps and checks the
+   running circuit (current through the LED, the frequency on a net, what the program printed, the bus log, warnings). */
+var FS = (typeof FS !== "undefined") ? FS : {};
+(function (FS) {
+  "use strict";
+  const pt = (ref, type, pins, props, at) => ({ ref, type, pins, props: props || {}, at });
+  const X = FS.CircEx = { examples: {}, labs: [], order: [] };
+  const ex = (key, o) => { X.examples[key] = Object.assign({ key }, o); X.order.push(key); };
+
+  /* ------------------------------------------------------------ code */
+  const BLINK_UNO = `// Blink: the LED on D13 through a 330 Ω resistor
+const int LED = 13;
+void setup() {
+  pinMode(LED, OUTPUT);
+  Serial.begin(115200);
+}
+void loop() {
+  digitalWrite(LED, HIGH); Serial.println("on");
+  delay(500);
+  digitalWrite(LED, LOW);  Serial.println("off");
+  delay(500);
+}
+`;
+  const BUTTON_PICO = `# Button on GP14 (to GND, internal pull-up) toggles the LED on GP15
+from machine import Pin
+import time
+led = Pin(15, Pin.OUT)
+btn = Pin(14, Pin.IN, Pin.PULL_UP)
+count = 0
+last = 1
+while True:
+    now = btn.value()
+    if now == 0 and last == 1:      # falling edge = pressed
+        count += 1
+        led.value(not led.value())
+        print("pressed", count)
+        time.sleep_ms(30)           # debounce: ignore the contact bounce
+    last = now
+    time.sleep_ms(2)
+`;
+  const POT_ESP = `// Potentiometer on IO4 (ADC) sets the LED brightness on IO5 (PWM)
+const int POT = 4, LED = 5;
+void setup() {
+  Serial.begin(115200);
+  ledcAttach(LED, 5000, 10);        // 5 kHz, 10-bit duty
+}
+void loop() {
+  int raw = analogRead(POT);        // 0..4095 (12-bit, about 0..3.1 V at 11 dB)
+  ledcWrite(LED, raw / 4);
+  // raw counts are not linear on the ESP32 (offset ~75 mV, sag mid-range): analogReadMilliVolts() applies the chip's calibration
+  Serial.printf("raw %d (naive %.2f V)  calibrated %u mV\\n", raw, raw * 3.1 / 4095, analogReadMilliVolts(POT));
+  delay(200);
+}
+`;
+  const IMU_ESP = `// MPU-6050 tilt: pitch and roll from gravity
+#include <Wire.h>
+const uint8_t MPU = 0x68;
+int16_t rd16() { int16_t hi = Wire.read(); int16_t lo = Wire.read(); return (hi << 8) | lo; }
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(8, 9);                  // SDA = IO8, SCL = IO9
+  Wire.beginTransmission(MPU); Wire.write(0x6B); Wire.write(0); // wake up (PWR_MGMT_1 = 0)
+  Serial.println(Wire.endTransmission() == 0 ? "MPU-6050 found" : "no answer from 0x68");
+}
+void loop() {
+  Wire.beginTransmission(MPU); Wire.write(0x3B); Wire.endTransmission(false);
+  Wire.requestFrom(MPU, (uint8_t)6);
+  float ax = rd16() / 16384.0, ay = rd16() / 16384.0, az = rd16() / 16384.0;   // ±2 g range
+  float pitch = atan2(-ax, sqrt(ay * ay + az * az)) * 180 / PI;
+  float roll = atan2(ay, az) * 180 / PI;
+  Serial.printf("pitch %.1f roll %.1f\\n", pitch, roll);
+  delay(200);
+}
+`;
+  const BME_PICO = `# BME280 weather station: datasheet compensation (integer version)
+from machine import Pin, I2C
+import time, struct
+i2c = I2C(0, sda=Pin(4), scl=Pin(5), freq=400000)
+A = 0x76
+print("chip id", hex(i2c.readfrom_mem(A, 0xD0, 1)[0]))
+T1, T2, T3, P1, P2, P3, P4, P5, P6, P7, P8, P9 = struct.unpack("<HhhHhhhhhhhh", i2c.readfrom_mem(A, 0x88, 24))
+H1 = i2c.readfrom_mem(A, 0xA1, 1)[0]
+e = i2c.readfrom_mem(A, 0xE1, 7)
+H2 = struct.unpack("<h", e[0:2])[0]; H3 = e[2]; H4 = (e[3] << 4) | (e[4] & 15); H5 = (e[5] << 4) | (e[4] >> 4); H6 = struct.unpack("b", e[6:7])[0]
+i2c.writeto_mem(A, 0xF2, b"\\x01")       # humidity x1 (must come before ctrl_meas)
+i2c.writeto_mem(A, 0xF4, b"\\x27")       # temperature x1, pressure x1, normal mode
+while True:
+    d = i2c.readfrom_mem(A, 0xF7, 8)
+    ap = (d[0] << 12) | (d[1] << 4) | (d[2] >> 4); at = (d[3] << 12) | (d[4] << 4) | (d[5] >> 4); ah = (d[6] << 8) | d[7]
+    v1 = (((at >> 3) - (T1 << 1)) * T2) >> 11
+    v2 = (((((at >> 4) - T1) * ((at >> 4) - T1)) >> 12) * T3) >> 14
+    tf = v1 + v2
+    T = ((tf * 5 + 128) >> 8) / 100
+    v1 = tf - 128000; v2 = v1 * v1 * P6; v2 = v2 + ((v1 * P5) << 17); v2 = v2 + (P4 << 35)
+    v1 = ((v1 * v1 * P3) >> 8) + ((v1 * P2) << 12); v1 = (((1 << 47) + v1) * P1) >> 33
+    p = 1048576 - ap; p = (((p << 31) - v2) * 3125) // v1
+    v1 = (P9 * (p >> 13) * (p >> 13)) >> 25; v2 = (P8 * p) >> 19; p = ((p + v1 + v2) >> 8) + (P7 << 4)
+    h = tf - 76800
+    h = (((((ah << 14) - (H4 << 20) - (H5 * h)) + 16384) >> 15) * (((((((h * H6) >> 10) * (((h * H3) >> 11) + 32768)) >> 10) + 2097152) * H2 + 8192) >> 14))
+    h = h - (((((h >> 15) * (h >> 15)) >> 7) * H1) >> 4); h = max(0, min(h, 419430400))
+    hpa = p / 25600
+    print("T %.2f C  P %.2f hPa  RH %.1f %%  altitude %.0f m" % (T, hpa, (h >> 12) / 1024, 44330 * (1 - (hpa / 1013.25) ** 0.1903)))
+    time.sleep(1)
+`;
+  const DS_PICO = `# DS18B20 on GP16 with a 4.7 kΩ pull-up to 3.3 V
+import onewire, ds18x20, time
+from machine import Pin
+ds = ds18x20.DS18X20(onewire.OneWire(Pin(16)))
+roms = ds.scan()
+print("found", len(roms), "sensor(s)")
+while True:
+    ds.convert_temp()
+    time.sleep_ms(750)                 # 12-bit conversion takes up to 750 ms
+    for r in roms:
+        print("temperature %.3f C" % ds.read_temp(r))
+`;
+  const MOTOR_PICO = `# DRV8833 H-bridge: speed and direction by PWM on AIN1 / AIN2
+from machine import Pin, PWM
+import time
+a1 = PWM(Pin(10)); a2 = PWM(Pin(11))
+a1.freq(20000); a2.freq(20000)          # 20 kHz: above hearing
+def drive(s):                           # s from -1 (full reverse) to 1 (full forward)
+    d = int(min(1, abs(s)) * 65535)
+    if s >= 0:
+        a1.duty_u16(d); a2.duty_u16(0)
+    else:
+        a1.duty_u16(0); a2.duty_u16(d)
+while True:
+    for s in (0.5, 1.0, 0, -0.6, -1.0, 0):
+        drive(s)
+        print("command", s)
+        time.sleep(0.5)
+`;
+  const PID_ESP = `// PID speed control: Pololu 37D gear motor, L298N, encoder on interrupts
+const int ENA = 5, IN1 = 6, IN2 = 7, ENC_A = 15, ENC_B = 16;
+volatile long ticks = 0;
+void IRAM_ATTR onA() { if (digitalRead(ENC_B)) ticks--; else ticks++; }
+float kp = 1.5, ki = 25.0, kd = 0.0, integ = 0, prevE = 0;
+float pid(float sp, float pv, float dt) {
+  float e = sp - pv; integ += e * dt; float d = (e - prevE) / dt; prevE = e;
+  float u = kp * e + ki * integ + kd * d;
+  if (u > 255) { u = 255; integ -= e * dt; } else if (u < -255) { u = -255; integ -= e * dt; }   // anti-windup
+  return u;
+}
+void drive(int u) { digitalWrite(IN1, u >= 0); digitalWrite(IN2, u < 0); ledcWrite(ENA, abs(u)); }
+void setup() {
+  Serial.begin(115200);
+  pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  ledcAttach(ENA, 20000, 8);
+  pinMode(ENC_A, INPUT_PULLUP); pinMode(ENC_B, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(ENC_A), onA, RISING);
+}
+const float CPR = 12 * 30;   // rising edges of A per output revolution (12 per motor turn x 30:1 gearbox)
+void loop() {
+  static uint32_t last = 0; static long lastTicks = 0; static int n = 0;
+  uint32_t now = micros();
+  if (now - last >= 10000) {             // 100 Hz control loop
+    float dt = (now - last) * 1e-6; last = now;
+    noInterrupts(); long t = ticks; interrupts();
+    float rpm = (t - lastTicks) / CPR / dt * 60.0; lastTicks = t;
+    float target = millis() < 1500 ? 150 : 250;
+    static float sp = 0;                 // ramp the set-point (600 rpm/s): a step would draw the stall current
+    sp += constrain(target - sp, -600 * dt, 600 * dt);
+    drive((int)pid(sp, rpm, dt));
+    if (++n % 10 == 0) Serial.printf("t=%lu sp=%.0f rpm=%.1f\\n", millis(), sp, rpm);
+  }
+}
+`;
+  const SERVO_UNO = `// SG90 servo on channel 0 of a PCA9685 (I2C 0x40), 50 Hz
+#include <Wire.h>
+const uint8_t PCA = 0x40;
+void reg(uint8_t r, uint8_t v) { Wire.beginTransmission(PCA); Wire.write(r); Wire.write(v); Wire.endTransmission(); }
+void setPulse(uint8_t ch, uint16_t us) {
+  uint16_t off = (uint32_t)us * 4096 / 20000;          // counts of the 20 ms period
+  Wire.beginTransmission(PCA); Wire.write(0x06 + 4 * ch);
+  Wire.write(0); Wire.write(0); Wire.write(off & 0xFF); Wire.write(off >> 8);
+  Wire.endTransmission();
+}
+void setup() {
+  Serial.begin(115200); Wire.begin();
+  reg(0x00, 0x10);          // MODE1: sleep (PRE_SCALE is only writable while asleep)
+  reg(0xFE, 121);           // 25 MHz / (4096 x 122) = 50 Hz
+  reg(0x00, 0x20);          // wake, auto-increment
+  delay(1);
+}
+void loop() {
+  for (int a = 0; a <= 180; a += 45) {
+    setPulse(0, 500 + (uint32_t)a * 1900 / 180);
+    Serial.print("angle "); Serial.println(a);
+    delay(700);
+  }
+}
+`;
+  const SHIFT_UNO = `// A 5 V Uno talking to a 3.3 V MPU-6050 through a TXS0108E level shifter
+#include <Wire.h>
+void setup() {
+  Serial.begin(115200); Wire.begin();
+  Wire.beginTransmission(0x68); Wire.write(0x75); Wire.endTransmission(false);
+  Wire.requestFrom(0x68, 1);
+  Serial.print("WHO_AM_I = 0x"); Serial.println(Wire.read(), HEX);
+}
+void loop() {}
+`;
+  const STEP_UNO = `// A4988: one revolution forward, one back (200 full steps, 1/1)
+const int STEP = 3, DIR = 4;
+void setup() { pinMode(STEP, OUTPUT); pinMode(DIR, OUTPUT); Serial.begin(115200); }
+void loop() {
+  for (int d = 0; d < 2; d++) {
+    digitalWrite(DIR, d);
+    for (int i = 0; i < 200; i++) { digitalWrite(STEP, HIGH); delayMicroseconds(10); digitalWrite(STEP, LOW); delayMicroseconds(2500); }
+    Serial.println(d ? "back" : "forward");
+    delay(300);
+  }
+}
+`;
+  const SONAR_UNO = `// HC-SR04: distance from the echo time (speed of sound 343 m/s at 20 °C)
+const int TRIG = 9, ECHO = 10;
+void setup() { pinMode(TRIG, OUTPUT); pinMode(ECHO, INPUT); Serial.begin(115200); }
+void loop() {
+  digitalWrite(TRIG, LOW); delayMicroseconds(2);
+  digitalWrite(TRIG, HIGH); delayMicroseconds(10); digitalWrite(TRIG, LOW);
+  unsigned long us = pulseIn(ECHO, HIGH, 30000);
+  Serial.print("distance "); Serial.print(us * 0.0343 / 2, 1); Serial.println(" cm");
+  delay(100);
+}
+`;
+  const CANLIB = `#include <SPI.h>
+// minimal MCP2515 driver: 500 kbit/s with the module's 8 MHz crystal
+const int CS = 10;
+void mw(uint8_t a, uint8_t v) { digitalWrite(CS, LOW); SPI.transfer(0x02); SPI.transfer(a); SPI.transfer(v); digitalWrite(CS, HIGH); }
+uint8_t mr(uint8_t a) { digitalWrite(CS, LOW); SPI.transfer(0x03); SPI.transfer(a); uint8_t v = SPI.transfer(0); digitalWrite(CS, HIGH); return v; }
+void canInit() {
+  pinMode(CS, OUTPUT); digitalWrite(CS, HIGH); SPI.begin();
+  digitalWrite(CS, LOW); SPI.transfer(0xC0); digitalWrite(CS, HIGH); delay(5);   // reset: configuration mode
+  mw(0x2A, 0x00); mw(0x29, 0x80 | (2 << 3) | 1); mw(0x28, 0x01);              // CNF1-3: 8 MHz / (2 x 8 tq) = 500 kbit/s
+  mw(0x60, 0x60); mw(0x2B, 0x01); mw(0x0F, 0x00); delay(1);                    // RXB0 takes everything, RX0 interrupt, normal mode
+}
+void canSend(uint16_t id, uint8_t* d, uint8_t n) {
+  mw(0x31, id >> 3); mw(0x32, (id & 7) << 5); mw(0x35, n); for (uint8_t i = 0; i < n; i++) mw(0x36 + i, d[i]);
+  digitalWrite(CS, LOW); SPI.transfer(0x81); digitalWrite(CS, HIGH);           // request to send TXB0
+}
+bool canRecv(uint16_t* id, uint8_t* d, uint8_t* n) {
+  if (!(mr(0x2C) & 1)) return false;
+  *id = (mr(0x61) << 3) | (mr(0x62) >> 5); *n = mr(0x65) & 15; for (uint8_t i = 0; i < *n; i++) d[i] = mr(0x66 + i);
+  mw(0x2C, 0); return true;
+}
+`;
+  const CAN_A = CANLIB + `void setup() { Serial.begin(115200); canInit(); }
+void loop() {
+  static uint8_t k = 0; uint8_t d[2] = { k++, 42 };
+  canSend(0x123, d, 2); Serial.print("sent 0x123 #"); Serial.println(d[0]);
+  unsigned long t = millis(); uint16_t id; uint8_t n, r[8];
+  while (millis() - t < 100) if (canRecv(&id, r, &n)) { Serial.print("reply 0x"); Serial.print(id, HEX); Serial.print(" data "); Serial.println(r[0]); break; }
+  delay(200);
+}
+`;
+  const CAN_B = CANLIB + `void setup() { canInit(); }
+void loop() { uint16_t id; uint8_t n, r[8]; if (canRecv(&id, r, &n)) { r[0] += 100; canSend(id + 1, r, n); } }
+`;
+  const UART_PICO = `# UART0 on GP0 (TX) / GP1 (RX) to a CP2102N USB-serial adapter: type in its terminal
+from machine import UART, Pin
+import time
+u = UART(0, baudrate=115200, tx=Pin(0), rx=Pin(1))
+u.write("hello from the Pico\\n")
+while True:
+    if u.any():
+        s = u.read()
+        print("got", s)
+        u.write(b"echo: " + s)
+    time.sleep_ms(20)
+`;
+
+  /* ------------------------------------------------------------ examples */
+  ex("blink", { title: "Blink an LED (Uno, Arduino)", lvl: "Start here", desc: "Digital output, current-limiting resistor: I = (5 V − V_F) / R ≈ (5 − 2) / 330 ≈ 9 mA.",
+    parts: [pt("U1", "UNO", { D13: "LED_A", GND: "GND" }, { lang: "ino", code: BLINK_UNO }, [0, 0]), pt("R1", "R", { 1: "LED_A", 2: "LED_R" }, { R: "330" }, [2, 0]), pt("D1", "LED", { A: "LED_R", K: "GND" }, { color: "red" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 1])], probes: ["LED_A"] });
+  ex("button", { title: "Button and debounce (Pico 2, MicroPython)", lvl: "Start here", desc: "Input with the internal pull-up: the pin reads 1 until the button connects it to GND. Contacts bounce for ~2 ms: the code waits 30 ms after an edge.",
+    parts: [pt("U1", "PICO2", { GP14: "BTN", GP15: "LEDA", GND: "GND" }, { lang: "py", code: BUTTON_PICO }, [0, 0]), pt("S1", "BTN", { 1: "BTN", 2: "GND" }, { bounce: "2" }, [2, 0]), pt("R1", "R", { 1: "LEDA", 2: "LEDR" }, { R: "220" }, [2, 1]), pt("D1", "LED", { A: "LEDR", K: "GND" }, { color: "green" }, [3, 1]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])], probes: ["BTN", "LEDA"] });
+  ex("pot", { title: "Potentiometer → ADC → PWM (ESP32-S3)", lvl: "Start here", desc: "A divider gives 0–3.3 V; the 12-bit ADC reads it; the LED brightness follows through PWM. The raw ESP32 ADC is not linear: compare the naive conversion with analogReadMilliVolts().",
+    parts: [pt("U1", "ESP32S3", { IO4: "WIPER", IO5: "PWM", "3V3": "V33", GND: "GND" }, { lang: "ino", code: POT_ESP }, [0, 0]), pt("RV1", "POT", { 1: "V33", W: "WIPER", 3: "GND" }, { R: "10k", pos: "60" }, [2, 0]), pt("R1", "R", { 1: "PWM", 2: "LR" }, { R: "220" }, [2, 1]), pt("D1", "LED", { A: "LR", K: "GND" }, { color: "blue" }, [3, 1]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])], probes: ["WIPER", "PWM"] });
+  ex("imu", { title: "Tilt with an MPU-6050 (ESP32-S3, I2C)", lvl: "Sensors", desc: "I2C needs pull-ups to 3.3 V. The chip starts asleep: write 0 to PWR_MGMT_1. Pitch = atan2(−a_x, √(a_y² + a_z²)). Move the Pitch and Roll sliders of U2 while it runs.",
+    parts: [pt("U1", "ESP32S3", { IO8: "SDA", IO9: "SCL", "3V3": "V33", GND: "GND" }, { lang: "ino", code: IMU_ESP }, [0, 0]), pt("R1", "R", { 1: "V33", 2: "SDA" }, { R: "4.7k" }, [2, 0]), pt("R2", "R", { 1: "V33", 2: "SCL" }, { R: "4.7k" }, [2, 1]), pt("U2", "MPU6050", { VCC: "V33", GND: "GND", SDA: "SDA", SCL: "SCL", AD0: "GND" }, { pitch: "20", roll: "-10" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+  ex("weather", { title: "Weather station: BME280 (Pico 2, MicroPython)", lvl: "Sensors", desc: "Raw ADC values are turned into °C, hPa and %RH with the calibration constants stored in the chip and the datasheet's formulas. Change Altitude, Temperature and Humidity on U2.",
+    parts: [pt("U1", "PICO2", { GP4: "SDA", GP5: "SCL", "3V3": "V33", GND: "GND" }, { lang: "py", code: BME_PICO }, [0, 0]), pt("R1", "R", { 1: "V33", 2: "SDA" }, { R: "4.7k" }, [2, 0]), pt("R2", "R", { 1: "V33", 2: "SCL" }, { R: "4.7k" }, [2, 1]), pt("U2", "BME280", { VDD: "V33", VDDIO: "V33", GND: "GND", SDI: "SDA", SCK: "SCL", SDO: "GND" }, { alt: "250", T: "21", rh: "48" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+  ex("ds18b20", { title: "1-Wire thermometer: DS18B20 (Pico 2)", lvl: "Sensors", desc: "One data wire with a 4.7 kΩ pull-up. Reset, skip ROM, convert (750 ms at 12 bits), read the scratchpad. The first read after power-up gives 85 °C.",
+    parts: [pt("U1", "PICO2", { GP16: "DQ", "3V3": "V33", GND: "GND" }, { lang: "py", code: DS_PICO }, [0, 0]), pt("R1", "R", { 1: "V33", 2: "DQ" }, { R: "4.7k" }, [2, 0]), pt("U2", "DS18B20", { VDD: "V33", GND: "GND", DQ: "DQ" }, { T: "23.5" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 1])] });
+  ex("hbridge", { title: "DC motor with a DRV8833 H-bridge (Pico 2)", lvl: "Motors", desc: "Two PWM inputs per motor: IN1 PWM / IN2 low = forward, the reverse for backwards. The motor follows V = R i + L di/dt + K_e ω and J dω/dt = K_t i − b ω − τ_load.",
+    parts: [pt("U1", "PICO2", { GP10: "AIN1", GP11: "AIN2", "3V3": "V33", GND: "GND" }, { lang: "py", code: MOTOR_PICO }, [0, 0]), pt("U2", "DRV8833", { AIN1: "AIN1", AIN2: "AIN2", AOUT1: "MA", AOUT2: "MB", VM: "VM", GND: "GND", nSLEEP: "V33" }, {}, [2, 0]), pt("M1", "MOTOR", { "+": "MA", "-": "MB" }, { model: "130 hobby motor (3–6 V)" }, [3, 0]), pt("B1", "PSU", { "+": "VM", "-": "GND" }, { V: "5", I: "2" }, [2, 2]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])], probes: ["MA", "MB"] });
+  ex("pid", { title: "PID speed control: L298N + encoder (ESP32-S3)", lvl: "Motors", desc: "A 100 Hz loop measures rpm from encoder interrupts and sets the PWM duty with a PI controller with anti-windup. Edit kp and ki in the code and watch the step response.",
+    parts: [pt("U1", "ESP32S3", { IO5: "ENA", IO6: "IN1", IO7: "IN2", IO15: "EA", IO16: "EB", "3V3": "V33", GND: "GND" }, { lang: "ino", code: PID_ESP }, [0, 0]), pt("U2", "L298N", { ENA: "ENA", IN1: "IN1", IN2: "IN2", OUT1: "M1", OUT2: "M2", VS: "V12", GND: "GND", "5V": "V5" }, {}, [2, 0]),
+      pt("M1", "MOTOR", { "+": "M1", "-": "M2" }, { model: "Pololu 37D 12 V 30:1 (encoder)" }, [3, 0]), pt("E1", "ENC", { A: "EA", B: "EB", VCC: "V33", GND: "GND" }, { ppr: "12", shaft: "M1" }, [3, 1]), pt("B1", "PSU", { "+": "V12", "-": "GND" }, { V: "12", I: "6" }, [2, 2]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+  ex("servo", { title: "Servo through a PCA9685 (Uno, I2C)", lvl: "Motors", desc: "The PCA9685 makes 50 Hz pulses on its own; the Uno only writes the pulse width once. 0.5 ms = 0°, 2.4 ms = 180° for an SG90. The servo has its own 5 V supply.",
+    parts: [pt("U1", "UNO", { A4: "SDA", A5: "SCL", "5V": "V5", GND: "GND" }, { lang: "ino", code: SERVO_UNO }, [0, 0]), pt("U2", "PCA9685", { VCC: "V5", GND: "GND", SDA: "SDA", SCL: "SCL", OE: "GND", PWM0: "SIG", "V+": "VS" }, {}, [2, 0]), pt("R1", "R", { 1: "V5", 2: "SDA" }, { R: "4.7k" }, [2, 2]), pt("R2", "R", { 1: "V5", 2: "SCL" }, { R: "4.7k" }, [3, 2]),
+      pt("SV1", "SERVO", { GND: "GND", "V+": "VS", SIG: "SIG" }, { model: "SG90" }, [3, 0]), pt("B1", "PSU", { "+": "VS", "-": "GND" }, { V: "5", I: "2" }, [3, 1]), pt("G1", "GND", { G: "GND" }, {}, [4, 2])], probes: ["SIG"] });
+  ex("ne555", { title: "555 astable at 1 kHz (no code)", lvl: "Analog", desc: "f = 1.44 / ((R1 + 2 R2) C) = 1.44 / ((1 k + 13.6 k) · 100 nF) ≈ 986 Hz, duty (R1 + R2)/(R1 + 2 R2) ≈ 53 %. Probe OUT and CT.",
+    parts: [pt("B1", "PSU", { "+": "V5", "-": "GND" }, { V: "5" }, [0, 0]), pt("R1", "R", { 1: "V5", 2: "DIS" }, { R: "1k" }, [1, 0]), pt("R2", "R", { 1: "DIS", 2: "CT" }, { R: "6.8k" }, [1, 1]), pt("C1", "C", { 1: "CT", 2: "GND" }, { C: "100n" }, [1, 2]),
+      pt("U1", "NE555", { VCC: "V5", GND: "GND", RESET: "V5", TRIG: "CT", THRES: "CT", DISCH: "DIS", OUT: "OUT", CTRL: "CV" }, {}, [2, 0]), pt("C2", "C", { 1: "CV", 2: "GND" }, { C: "10n" }, [2, 2]), pt("R3", "R", { 1: "OUT", 2: "LA" }, { R: "330" }, [3, 0]), pt("D1", "LED", { A: "LA", K: "GND" }, { color: "yellow" }, [4, 0]), pt("G1", "GND", { G: "GND" }, {}, [4, 2])], probes: ["OUT", "CT"] });
+  ex("shifter", { title: "5 V Uno ↔ 3.3 V sensor through a TXS0108E", lvl: "Logic levels", desc: "The Uno's I2C pins have pull-ups to 5 V; a 3.3 V sensor connected directly is damaged (try it: delete U3 and connect SDA/SCL straight to U2). The TXS0108E passes the signals and keeps each side at its own voltage.",
+    parts: [pt("U1", "UNO", { A4: "SDA5", A5: "SCL5", "5V": "V5", "3V3": "V33", GND: "GND" }, { lang: "ino", code: SHIFT_UNO }, [0, 0]), pt("U3", "TXS0108E", { B1: "SDA5", B2: "SCL5", A1: "SDA3", A2: "SCL3", VCCA: "V33", VCCB: "V5", OE: "V33", GND: "GND" }, {}, [2, 0]),
+      pt("U2", "MPU6050", { VCC: "V33", GND: "GND", SDA: "SDA3", SCL: "SCL3", AD0: "GND" }, {}, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+  ex("stepper", { title: "Stepper motor with an A4988 (Uno)", lvl: "Motors", desc: "Each STEP pulse moves one step (1.8° in full-step mode). VREF sets the coil current: I_max = VREF / (8 R_sense). The driver needs its 12 V motor supply and 5 V logic.",
+    parts: [pt("U1", "UNO", { D3: "STEP", D4: "DIR", "5V": "V5", GND: "GND" }, { lang: "ino", code: STEP_UNO }, [0, 0]), pt("U2", "A4988", { STEP: "STEP", DIR: "DIR", VDD: "V5", GND: "GND", GND2: "GND", VMOT: "V12", "1A": "A1", "1B": "B1", "2A": "A2", "2B": "B2", SLEEP: "V5", RESET: "V5" }, { Vref: "0.6" }, [2, 0]),
+      pt("M1", "STEPPER", { "A+": "A1", "A-": "B1", "B+": "A2", "B-": "B2" }, { model: "NEMA 17 (1.8°, 1.5 A)" }, [3, 0]), pt("B1", "PSU", { "+": "V12", "-": "GND" }, { V: "12", I: "2" }, [2, 2]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+  ex("sonar", { title: "Ultrasonic distance: HC-SR04 (Uno)", lvl: "Sensors", desc: "A 10 µs trigger pulse; the echo pin stays high for the round-trip time: d = v t / 2 with v = 343 m/s. Change the distance on U2.",
+    parts: [pt("U1", "UNO", { D9: "TRIG", D10: "ECHO", "5V": "V5", GND: "GND" }, { lang: "ino", code: SONAR_UNO }, [0, 0]), pt("U2", "HCSR04", { VCC: "V5", TRIG: "TRIG", ECHO: "ECHO", GND: "GND" }, { d: "42" }, [2, 0]), pt("G1", "GND", { G: "GND" }, {}, [2, 1])], probes: ["TRIG", "ECHO"] });
+  ex("can", { title: "CAN bus: two nodes with MCP2515 modules", lvl: "Buses", desc: "Node A sends 0x123 every 200 ms; node B answers with 0x124 and the data + 100. A CAN frame only succeeds when another node acknowledges it and the bus has its two 120 Ω terminators (J1 on each module).",
+    parts: [pt("U1", "UNO", { "5V": "V5", GND: "GND", D10: "CSA", D11: "MOSIA", D12: "MISOA", D13: "SCKA" }, { lang: "ino", code: CAN_A }, [0, 0]), pt("MA", "MCP2515MOD", { VCC: "V5", GND: "GND", CS: "CSA", SO: "MISOA", SI: "MOSIA", SCK: "SCKA", CANH: "CANH", CANL: "CANL" }, {}, [2, 0]),
+      pt("MB", "MCP2515MOD", { VCC: "V5B", GND: "GND", CS: "CSB", SO: "MISOB", SI: "MOSIB", SCK: "SCKB", CANH: "CANH", CANL: "CANL" }, {}, [3, 0]), pt("U9", "UNO", { "5V": "V5B", GND: "GND", D10: "CSB", D11: "MOSIB", D12: "MISOB", D13: "SCKB" }, { lang: "ino", code: CAN_B }, [5, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+  ex("uart", { title: "UART to a PC terminal (Pico 2 + CP2102N)", lvl: "Buses", desc: "TX of one side goes to RX of the other. Type in the CP2102N's terminal field (U2 → 'Type in the PC terminal'); the Pico echoes it back.",
+    parts: [pt("U1", "PICO2", { GP0: "TX", GP1: "RX", GND: "GND" }, { lang: "py", code: UART_PICO }, [0, 0]), pt("U2", "CP2102N", { TXD: "RX", RXD: "TX", GND: "GND" }, {}, [2, 0]), pt("G1", "GND", { G: "GND" }, {}, [2, 1])] });
+
+  /* ------------------------------------------------------------ guided labs */
+  // h: { sim, out(ref), part(ref), v(net), freq(net), warns(), bus(kind), t }
+  const lab = (o) => X.labs.push(o);
+  lab({ id: "lab-led", title: "1 · LED current and the resistor", ex: "blink", T: 1.5,
+    goal: "Choose the resistor so the LED current is about 10 mA, and see the LED blink at 1 Hz.",
+    steps: ["Press Run and watch D1 blink; probe LED_A in the Scope tab.", "Select R1 and read the LED current in D1's readout.", "Try R1 = 100 Ω and 2.2 kΩ: what happens to the current and to the brightness?", "Set R1 so that I ≈ 10 mA: R = (5 V − V_F) / 10 mA."],
+    checks: [{ text: "the LED current (while on) is between 7 and 13 mA", fn: (h) => { const i = h.peak("D1"); return i > 7e-3 && i < 13e-3; } },
+      { text: "the program blinks (printed on and off)", fn: (h) => /on[\s\S]*off[\s\S]*on/.test(h.out("U1")) }] });
+  lab({ id: "lab-button", title: "2 · Inputs, pull-ups and bounce", ex: "button", T: 2, demo: [[0.6, "press", "S1", true], [0.9, "press", "S1", false], [1.3, "press", "S1", true], [1.6, "press", "S1", false]],
+    goal: "Read a button without a floating input and count each press exactly once.",
+    steps: ["Run. Tap and hold S1 on the schematic, then release: the LED toggles and the count goes up.", "Remove Pin.PULL_UP from the code and run again: the warning says the input floats.", "Set S1's bounce to 10 ms and the debounce sleep to 1 ms: one press now counts several times. Restore 30 ms."],
+    checks: [{ text: "at least one press was counted", fn: (h) => /pressed 1/.test(h.out("U1")) }, { text: "no floating-input warning", fn: (h) => !h.warns().some((w) => /floating/.test(w.text)) }] });
+  lab({ id: "lab-imu", title: "3 · I2C and an IMU", ex: "imu", T: 1.5,
+    goal: "Get pitch and roll from the accelerometer and understand the I2C transaction in the bus log.",
+    steps: ["Run and open the Bus tab: find the write of 0x6B = 0 and the 6-byte read from 0x3B.", "Set U2's pitch to 35° while running: the printed pitch follows within a degree or two (the chip's zero offset).", "Delete R1 (a pull-up): what does the bus log say?", "Put R1 back as 47 kΩ and set Wire.setClock(400000) in setup(): read the rise-time warning."],
+    checks: [{ text: "the sensor was found (ACK at 0x68)", fn: (h) => h.bus("I2C").some((e) => e.addr === 0x68 && e.ack) }, { text: "printed pitch within 3° of U2's pitch", fn: (h) => { const m = [...h.out("U1").matchAll(/pitch (-?[0-9.]+)/g)].pop(); return m && Math.abs(+m[1] - h.prop("U2", "pitch")) < 3; } }] });
+  lab({ id: "lab-555", title: "4 · Timing with a 555", ex: "ne555", T: 0.02,
+    goal: "Predict and measure the frequency f = 1.44 / ((R1 + 2 R2) C).",
+    steps: ["Run, then pause: in the Scope, CT ramps between 1/3 and 2/3 of 5 V while OUT is a square wave.", "Read the measured frequency on OUT in the Scope's table.", "Change R2 to 3.3 kΩ and predict the new frequency before running."],
+    checks: [{ text: "OUT oscillates at 1/((R1+2R2)·C·ln2) ± 10 %", fn: (h) => { const R1 = h.num("R1", "R"), R2 = h.num("R2", "R"), C = h.num("C1", "C"), f0 = 1 / (0.6931 * (R1 + 2 * R2) * C), f = h.freq("OUT"); return f > 0.9 * f0 && f < 1.1 * f0; } }] });
+  lab({ id: "lab-shift", title: "5 · 3.3 V and 5 V logic", ex: "shifter", T: 0.4,
+    goal: "Talk from a 5 V board to a 3.3 V chip without damaging it.",
+    steps: ["Run: WHO_AM_I = 0x68 is printed.", "Now wire around the shifter: delete U3 and set U2's SDA/SCL nets to SDA5/SCL5 (select the pins). Run: the warning explains the damage through the ESD diodes.", "Undo (load the example again)."],
+    checks: [{ text: "WHO_AM_I read as 0x68", fn: (h) => /WHO_AM_I = 0x68/.test(h.out("U1")) }, { text: "no part damaged", fn: (h) => !h.warns().some((w) => /damaged/.test(w.text)) }] });
+  lab({ id: "lab-pid", title: "6 · Tuning a speed PID", ex: "pid", T: 2.5,
+    goal: "Make the motor reach 150 rpm, then 250 rpm, with little overshoot.",
+    steps: ["Run and open the Serial tab: the printed rpm settles near the set-point.", "Set ki = 0: there is a steady-state error (P alone needs an error to make a voltage).", "Set kp = 8: the loop gets noisy and oscillates (the encoder quantises speed in 16.7 rpm steps at 100 Hz).", "Find kp, ki that settle within 0.3 s."],
+    checks: [{ text: "rpm within 10 % of 250 at the end", fn: (h) => { const m = [...h.out("U1").matchAll(/sp=250 rpm=(-?[0-9.]+)/g)].pop(); return m && Math.abs(+m[1] - 250) < 25; } }] });
+  lab({ id: "lab-can", title: "7 · CAN bus and termination", ex: "can", T: 0.8,
+    goal: "See a CAN frame acknowledged and learn why the bus needs termination.",
+    steps: ["Run: node A prints the replies of node B.", "Turn off the 120 Ω jumper on both modules (MA, MB → J1): the frames are no longer acknowledged.", "Set MB's crystal to 16 MHz: the bit rates no longer match."],
+    checks: [{ text: "node A received a reply", fn: (h) => /reply 0x124/.test(h.out("U1")) }] });
+  lab({ id: "lab-temp", title: "8 · 1-Wire temperature", ex: "ds18b20", T: 2.5,
+    goal: "Read the DS18B20 correctly, including the 85 °C power-up value.",
+    steps: ["Run: the first reading arrives after the 750 ms conversion.", "Change U2's temperature while it runs.", "Remove R1: the bus has no pull-up and scan() finds nothing."],
+    checks: [{ text: "printed temperature within 0.1 °C of U2", fn: (h) => { const m = [...h.out("U1").matchAll(/temperature (-?[0-9.]+)/g)].pop(); return m && Math.abs(+m[1] - h.prop("U2", "T")) < 0.1; } }] });
+
+  /* ------------------------------------------------------------ starter programs (each tested on its board) */
+  const TPL = {"py": "# MicroPython: blink and print\nfrom machine import Pin\nimport time\nled = Pin(PIN, Pin.OUT)\nn = 0\nwhile True:\n    led.toggle()\n    n += 1\n    print(\"blink\", n)\n    time.sleep_ms(250)\n", "ino": "// Arduino: blink and print\nconst int LED = PIN;\nvoid setup() {\n  pinMode(LED, OUTPUT);\n  Serial.begin(115200);\n}\nvoid loop() {\n  static int n = 0;\n  digitalWrite(LED, !digitalRead(LED));\n  Serial.print(\"blink \"); Serial.println(++n);\n  delay(250);\n}\n", "c_PICO2": "// Pico SDK (C): blink and print\n#include \"pico/stdlib.h\"\n#define LED PIN\nint main() {\n  stdio_init_all();\n  gpio_init(LED); gpio_set_dir(LED, GPIO_OUT);\n  int n = 0;\n  while (true) {\n    gpio_put(LED, !gpio_get(LED));\n    printf(\"blink %d\\n\", ++n);\n    sleep_ms(250);\n  }\n}\n", "c_ESP32S3": "// ESP-IDF (C): blink and print\n#include <stdio.h>\n#include \"freertos/FreeRTOS.h\"\n#include \"freertos/task.h\"\n#include \"driver/gpio.h\"\n#define LED PIN\nvoid app_main(void) {\n  gpio_reset_pin(LED);\n  gpio_set_direction(LED, GPIO_MODE_OUTPUT);\n  int n = 0, on = 0;\n  while (1) {\n    on = !on; gpio_set_level(LED, on);\n    printf(\"blink %d\\n\", ++n);\n    vTaskDelay(pdMS_TO_TICKS(250));\n  }\n}\n", "c_G431": "// STM32 HAL (C): blink LD2 (PA5) and print on USART2 (the Nucleo's USB virtual COM port)\n#include \"main.h\"\n#include <stdio.h>\nUART_HandleTypeDef huart2;\nint __io_putchar(int ch) { HAL_UART_Transmit(&huart2, (uint8_t*)&ch, 1, 10); return ch; }   // printf → USART2\nint main(void) {\n  HAL_Init();\n  __HAL_RCC_GPIOA_CLK_ENABLE();\n  __HAL_RCC_USART2_CLK_ENABLE();\n  huart2.Instance = USART2; huart2.Init.BaudRate = 115200; huart2.Init.WordLength = UART_WORDLENGTH_8B;\n  huart2.Init.StopBits = UART_STOPBITS_1; huart2.Init.Parity = UART_PARITY_NONE; huart2.Init.Mode = UART_MODE_TX_RX;\n  HAL_UART_Init(&huart2);\n  GPIO_InitTypeDef g = {0};\n  g.Pin = GPIO_PIN_5; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;\n  HAL_GPIO_Init(GPIOA, &g);\n  int n = 0;\n  while (1) {\n    HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);\n    printf(\"blink %d\\r\\n\", ++n);\n    HAL_Delay(250);\n  }\n}\n", "c_UNO": "// AVR C (registers): blink PB5 = D13 and print over the UART\n#include <avr/io.h>\n#include <util/delay.h>\n#include <stdio.h>\nvoid uart_put(char c) { while (!(UCSR0A & (1 << UDRE0))); UDR0 = c; }\nvoid uart_print(const char* s) { while (*s) uart_put(*s++); }\nint main(void) {\n  UBRR0 = 8; UCSR0A = 0; UCSR0B = (1 << TXEN0); UCSR0C = 3 << UCSZ00;   // 115200 baud at 16 MHz\n  DDRB |= (1 << DDB5);\n  char buf[24]; int n = 0;\n  while (1) {\n    PORTB ^= (1 << PORTB5);\n    sprintf(buf, \"blink %d\\r\\n\", ++n); uart_print(buf);\n    _delay_ms(250);\n  }\n}\n"};
+  X.LED_PIN = { PICO2: ["GP15", "15"], ESP32S3: ["IO5", "5"], G431: ["PA5", '"PA5"'], UNO: ["D13", "13"] };
+  X.template = (board, lang) => { const pin = X.LED_PIN[board] || ["", "0"]; let t = lang === "c" ? TPL["c_" + board] : TPL[lang]; if (!t) return "";
+    const v = board === "G431" && lang === "ino" ? "PA5" : pin[1]; return t.replace(/\bPIN\b/g, v); };
+
+  /* ------------------------------------------------------------ helpers */
+  // run a lab's scripted inputs ("Show me" in the lab, and the tests): [time, "press", ref, on] or [time, "set", ref, prop, value]
+  X.demo = (sim, demo) => { const q = (demo || []).slice().sort((a, b) => a[0] - b[0]);
+    sim.listeners.push(() => { while (q.length && sim.t >= q[0][0] - 1e-12) { const [, what, ref, a, b] = q.shift(), r = sim.parts[ref]; if (!r) continue;
+      if (what === "press" && r.press) r.press(!!a); else if (what === "set") { const pp = sim.project.parts.find((x) => x.ref === ref); if (pp) { pp.props[a] = b; if (r.env) r.env(); sim.dirty = true; } } } }); };
+  // the engine's project from an example (deep copy)
+  X.project = (key) => { const e = X.examples[key]; if (!e) return null; return { format: "fluidsim2d-circuit", version: 1, name: e.title, parts: JSON.parse(JSON.stringify(e.parts)), probes: (e.probes || []).slice(), example: key }; };
+  // the check helper given a running simulation
+  X.helper = (sim) => { const P = FS.CircParts;
+    const h = { sim, t: sim.t, out: (ref) => { const r = sim.parts[ref]; return r && r.mcu ? r.mcu.lines.join("\n") + r.mcu.out : ""; }, part: (ref) => sim.parts[ref],
+      prop: (ref, k) => { const pp = (sim.project.parts.find((q) => q.ref === ref) || {}).props || {}; return parseFloat(pp[k]); }, num: (ref, k) => { const pp = (sim.project.parts.find((q) => q.ref === ref) || {}).props || {}; return P.parseSI(pp[k]); },
+      peak: (ref) => (sim.peaks && sim.peaks[ref]) || 0,
+      v: (net) => sim.netV(net), warns: () => [...sim.warnings.values()], bus: (kind) => sim.busLog.filter((e) => e.bus === kind),
+      freq: (net) => { const tr = sim.trace && sim.trace[net]; if (!tr || tr.t.length < 4) return 0; const th = (Math.max(...tr.v) + Math.min(...tr.v)) / 2; const up = []; for (let i = 1; i < tr.t.length; i++) if (tr.v[i - 1] < th && tr.v[i] >= th) up.push(tr.t[i]); return up.length > 2 ? (up.length - 1) / (up[up.length - 1] - up[0]) : 0; } };
+    return h; };
+  // record a net's voltage at every accepted step (for freq checks and the scope)
+  // and the peak current of every part that reports one (LEDs), for checks that need "while it was on"
+  X.trace = (sim, nets, max = 20000) => { sim.trace = sim.trace || {}; for (const n of nets) sim.trace[n] = sim.trace[n] || { t: [], v: [] };
+    if (!sim.__traceHook) { sim.__traceHook = true; sim.listeners.push(() => { for (const [n, tr] of Object.entries(sim.trace)) { tr.t.push(sim.t); tr.v.push(sim.netV(n)); if (tr.t.length > max) { tr.t.splice(0, tr.t.length - max); tr.v.splice(0, tr.v.length - max); } }
+      sim.peaks = sim.peaks || {}; for (const [ref, r] of Object.entries(sim.parts)) if (r.current) { const i = Math.abs(r.current()); if (!(sim.peaks[ref] >= i)) sim.peaks[ref] = i; } }); } };
+})(FS);
+if (typeof module !== "undefined") module.exports = FS;
