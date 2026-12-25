@@ -558,10 +558,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   function compile(src, o) {
     let ast; try { ast = parse(src.replace(/\r\n?/g, "\n") + "\n"); } catch (e) { if (e instanceof PySyntax) throw e; throw new PySyntax(e.message, 0); }
     const js = compileModule(ast, o);
-    let factory; try { factory = new Function("$R", `const {$F,$bytes,$tuple,$list,$dict,$set,$Dict,$sadd,$ar,$un,$T,$cmp,$gl,$g,$unbound,$ga,$sa,$gi,$setitem,$delitem,$slice,$call,$kw,$bind,$runSync,$iter,$unpack,$mkclass,$super,$import,$raise,$throw,$rethrow,$fatal,$exc,$excStack,$match,$fmt,$repr,$m} = $R; let $ln = 0; const $C = $R.$C;
+    let factory; try { factory = new Function("$R", `const {$F,$bytes,$tuple,$list,$dict,$set,$Dict,$sadd,$ar,$un,$T,$cmp,$gl,$g,$unbound,$ga,$sa,$gi,$setitem,$delitem,$slice,$call,$kw,$bind,$runSync,$iter,$unpack,$mkclass,$super,$import,$raise,$throw,$rethrow,$fatal,$exc,$excStack,$match,$fmt,$repr,$m} = $R; let $ln = 0; $R.ln = () => $ln; const $C = $R.$C;
       return function* () { try { ${js}\n } catch (e) { if (e && typeof e === "object") e.line = e.line || $ln; throw e; } };`); }
     catch (e) { throw new PySyntax("internal compile error: " + e.message, 0); }
-    return { js, start(m) { const rt = runtime(m); const gen = factory(rt)(); return wrapErrors(gen, rt); } };
+    return { js, start(m) { const rt = runtime(m); const gen = factory(rt)(); const w = wrapErrors(gen, rt); w.rt = rt; return w; } };
   }
   function* wrapErrors(gen, rt) { try { return yield* gen; } catch (e) { if (e instanceof PyExc && e.cls === EXC.SystemExit) return null; const ln = e && e.line ? `line ${e.line}: ` : ""; let msg;
       if (e instanceof PyExc) msg = `Traceback (most recent call last):\n  File "main.py", ${ln.replace(": ", "")}\n${e.message}`; else if (e instanceof RangeError) msg = `${ln}RuntimeError: maximum recursion depth exceeded`; else msg = `${ln}${e && e.message ? e.message : String(e)}`;
@@ -570,7 +570,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const rt = { m }; rt.print = (s) => m.usbWrite(s);
     rt.inputLine = function* () { const out = []; for (;;) { while (m.serialIn.length) { const [b] = m.serialIn.shift(); if (b === 10 || b === 13) return out.map((c) => String.fromCharCode(c)).join(""); out.push(b); } m.waitFn = () => m.serialIn.length > 0; m.waitUntil = 0; yield 1; } };
     rt.inputChar = function* () { for (;;) { if (m.serialIn.length) return String.fromCharCode(m.serialIn.shift()[0]); m.waitFn = () => m.serialIn.length > 0; m.waitUntil = 0; yield 1; } };
-    const $g = Object.create(null); const builtins = makeBuiltins(rt); const mods = makeModules(rt);
+    const $g = Object.create(null); const builtins = makeBuiltins(rt); const mods = makeModules(rt); if (m.mods) Object.assign(mods, m.mods);
     BUILT_TYPES = { int: builtins.int, float: builtins.float, str: builtins.str, bool: builtins.bool, list: builtins.list, tuple: builtins.tuple, dict: builtins.dict, set: builtins.set, bytes: builtins.bytes, bytearray: builtins.bytearray, NoneType: { $repr: () => "<class 'NoneType'>" } };
     for (const [k, v] of Object.entries(BUILT_TYPES)) if (typeof v === "function") v.$repr = () => `<class '${k}'>`;
     builtins.__name__ = "__main__"; const excStack = [];
@@ -587,6 +587,6 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       $fatal: (e) => !(e instanceof PyExc) && !(e instanceof Error && /^(OSError|ValueError|TypeError)/.test(e.message)) && !(e && e.nack), $exc: (e) => { if (e instanceof PyExc) return e; const msg = e && e.message ? e.message : String(e); const mm = /^(\w+Error): (.*)$/s.exec(msg); const x = new PyExc(EXC[mm ? mm[1] : "OSError"] || EXC.OSError, [mm ? (e.nack ? 19 : mm[2]) : msg]); if (e && e.nack) x.args = [19]; return x; }, $excStack: excStack,
       $match: (e, t) => (t instanceof Tuple ? t : [t]).some((k) => k instanceof PyClass && e.cls.mro.includes(k)), $fmt: (v, spec) => fmtSpec(v, spec), $repr: repr, $m: m, $C: m.cost.py });
     return rt; }
-  FS.MPy = { compile, parse, tokenize, _t: { str, repr, arith, F, PyFloat, Bytes, tuple } };
+  FS.MPy = { compile, parse, tokenize, _t: { str, repr, arith, F, PyFloat, Bytes, tuple, num, isF, toList, Dict, call, PyExc } };
 })(FS);
 if (typeof module !== "undefined") module.exports = FS;

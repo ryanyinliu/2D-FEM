@@ -76,7 +76,7 @@ void loop() {
   delay(200);
 }
 `;
-  const BME_PICO = `# BME280 weather station: datasheet compensation (integer version)
+  const BME_PICO = `# BME280 weather station: the chip's integer compensation
 from machine import Pin, I2C
 import time, struct
 i2c = I2C(0, sda=Pin(4), scl=Pin(5), freq=400000)
@@ -283,7 +283,7 @@ while True:
     parts: [pt("U1", "ESP32S3", { IO4: "WIPER", IO5: "PWM", "3V3": "V33", GND: "GND" }, { lang: "ino", code: POT_ESP }, [0, 0]), pt("RV1", "POT", { 1: "V33", W: "WIPER", 3: "GND" }, { R: "10k", pos: "60" }, [2, 0]), pt("R1", "R", { 1: "PWM", 2: "LR" }, { R: "220" }, [2, 1]), pt("D1", "LED", { A: "LR", K: "GND" }, { color: "blue" }, [3, 1]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])], probes: ["WIPER", "PWM"] });
   ex("imu", { title: "Tilt with an MPU-6050 (ESP32-S3, I2C)", lvl: "Sensors", desc: "I2C needs pull-ups to 3.3 V. The chip starts asleep: write 0 to PWR_MGMT_1. Pitch = atan2(−a_x, √(a_y² + a_z²)). Move the Pitch and Roll sliders of U2 while it runs.",
     parts: [pt("U1", "ESP32S3", { IO8: "SDA", IO9: "SCL", "3V3": "V33", GND: "GND" }, { lang: "ino", code: IMU_ESP }, [0, 0]), pt("R1", "R", { 1: "V33", 2: "SDA" }, { R: "4.7k" }, [2, 0]), pt("R2", "R", { 1: "V33", 2: "SCL" }, { R: "4.7k" }, [2, 1]), pt("U2", "MPU6050", { VCC: "V33", GND: "GND", SDA: "SDA", SCL: "SCL", AD0: "GND" }, { pitch: "20", roll: "-10" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
-  ex("weather", { title: "Weather station: BME280 (Pico 2, MicroPython)", lvl: "Sensors", desc: "Raw ADC values are turned into °C, hPa and %RH with the calibration constants stored in the chip and the datasheet's formulas. Change Altitude, Temperature and Humidity on U2.",
+  ex("weather", { title: "Weather station: BME280 (Pico 2, MicroPython)", lvl: "Sensors", desc: "Raw ADC values are turned into °C, hPa and %RH with the calibration constants stored in the chip and the chip's compensation formulas. Change Altitude, Temperature and Humidity on U2.",
     parts: [pt("U1", "PICO2", { GP4: "SDA", GP5: "SCL", "3V3": "V33", GND: "GND" }, { lang: "py", code: BME_PICO }, [0, 0]), pt("R1", "R", { 1: "V33", 2: "SDA" }, { R: "4.7k" }, [2, 0]), pt("R2", "R", { 1: "V33", 2: "SCL" }, { R: "4.7k" }, [2, 1]), pt("U2", "BME280", { VDD: "V33", VDDIO: "V33", GND: "GND", SDI: "SDA", SCK: "SCL", SDO: "GND" }, { alt: "250", T: "21", rh: "48" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
   ex("ds18b20", { title: "1-Wire thermometer: DS18B20 (Pico 2)", lvl: "Sensors", desc: "One data wire with a 4.7 kΩ pull-up. Reset, skip ROM, convert (750 ms at 12 bits), read the scratchpad. The first read after power-up gives 85 °C.",
     parts: [pt("U1", "PICO2", { GP16: "DQ", "3V3": "V33", GND: "GND" }, { lang: "py", code: DS_PICO }, [0, 0]), pt("R1", "R", { 1: "V33", 2: "DQ" }, { R: "4.7k" }, [2, 0]), pt("U2", "DS18B20", { VDD: "V33", GND: "GND", DQ: "DQ" }, { T: "23.5" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 1])] });

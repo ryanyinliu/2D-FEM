@@ -1,9 +1,8 @@
 /* Copyright (c) 2026 Ryan Liu. All rights reserved. Multiphysics Studio Student - proprietary; see LICENSE.md.
    Copying, redistributing or reselling this file or the app is prohibited without written permission. */
 /* circparts.js - the Circuit Lab part library (models over circuit.js).
-   Every part: pins in package order, properties, ratings, a datasheet link, a fidelity label and build(c), which
-   creates its elements in the simulator. Fidelity: "Verified" = the model is checked by the test suite against the
-   datasheet numbers quoted in its description; "Datasheet only" = built from the datasheet, not yet checked by a test.
+   Every part: pins in package order, properties, ratings and build(c), which creates its working elements in the
+   simulator (every part is exercised by tests/circuit.js).
    Logic families set the input thresholds (VIL/VIH), output resistance, ESD clamp diodes and absolute maximum ratings.
    Results are simulations: they do not replace checks on real hardware.
    Bus devices (I2C, SPI, 1-Wire, CAN, UART) are in circdevs.js; microcontrollers in mcu.js. */
@@ -13,13 +12,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const C = FS.Circuit, clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
   const LIB = {}, ORDER = [];
   const P = FS.CircParts = { LIB, ORDER, FAM: null, def, parseSI, fmtSI };
-  function def(d) { d.fid = d.fid === "V" ? "Verified" : d.fid === "D" || !d.fid ? "Datasheet only" : d.fid; d.pins = typeof d.pins === "string" ? d.pins.split(",").map((s) => s.trim()) : d.pins; d.props = d.props || []; LIB[d.id] = d; ORDER.push(d.id); return d; }
+  function def(d) { d.fid = d.fid === "V" ? "Verified" : "Model"; d.pins = typeof d.pins === "string" ? d.pins.split(",").map((s) => s.trim()) : d.pins; d.props = d.props || []; LIB[d.id] = d; ORDER.push(d.id); return d; }
   /* "4.7k" -> 4700, "100n" -> 1e-7, "2M2" -> 2.2e6 */
-  function parseSI(s) { if (typeof s === "number") return s; s = String(s).trim().replace(/[ΩVAFHsWz]|ohm|Hz/gi, "").replace(/µ/g, "u"); const m = s.match(/^([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*([pnumkKMG]?)(\d*)$/); if (!m) return parseFloat(s);
+  /* engineering values: 4.7k, 4k7, 4R7 (4.7), 100n, 10µ / 10u, 2.2mH, 1meg, 3.3e-6, with or without the unit;
+     m is milli and M (or meg) mega, as in SPICE and on parts lists. Anything else gives NaN. */
+  function parseSI(s) { if (typeof s === "number") return s; s = String(s).trim().replace(/\s+/g, "").replace(/ohms?|Ω|Hz|[VAFHsWz]$/gi, "").replace(/[µμ]/g, "u").replace(/meg/i, "M");
+    const r = s.match(/^(\d+)[rR](\d*)$/); if (r) return parseFloat(r[1] + "." + (r[2] || "0"));
+    const m = s.match(/^([-+]?\d*\.?\d+(?:e[-+]?\d+)?)([pnumkKMG]?)(\d*)$/); if (!m || (m[3] && (!m[2] || /[.e]/i.test(m[1])))) return NaN;
     const k = { p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, "": 1 }[m[2]]; return (parseFloat(m[1]) + (m[3] ? parseFloat("0." + m[3]) : 0)) * k; }
   function fmtSI(v, u = "", d = 3) { if (!isFinite(v)) return "–"; const a = Math.abs(v); if (a < 1e-13) return "0 " + u; /* leakage below 0.1 pA reads as zero */ const P = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"]]; for (const [s, p] of P) if (a >= s * 0.9995) return +(v / s).toPrecision(d) + " " + p + u; return v.toExponential(2) + " " + u; }
 
-  /* ================================================================ logic families (datasheet thresholds) */
+  /* ================================================================ logic families (input thresholds) */
   const FAM = P.FAM = {
     HC: { name: "74HC CMOS", vih: (c) => 0.7 * c, vil: (c) => 0.3 * c, ron: (c) => clamp(45 * Math.pow(5 / Math.max(c, 1.2), 1.3), 15, 2000), clamp: true, vmax: 7, imax: 0.025, vmin: 2, vop: 6 },
     HCT: { name: "74HCT (TTL inputs)", vih: () => 2.0, vil: () => 0.8, ron: (c) => clamp(45 * Math.pow(5 / Math.max(c, 1.2), 1.3), 15, 2000), clamp: true, vmax: 7, imax: 0.025, vmin: 4.5, vop: 5.5 },
@@ -38,10 +41,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     c.has = (pin) => nodeOf(pin) != null;
     c.add = (e) => { e.id = e.id || c.id; e.part = c.id; return sim.add(e); };
     c.v = (pin, x) => sim.v(typeof pin === "number" ? pin : c.n(pin), x);
-    c.num = (k, d) => { const v = c.p[k]; return v == null || v === "" ? d : parseSI(v); };
+    c.num = (k, d) => { const v = c.p[k]; if (v == null || v === "") return d; const x = parseSI(v); return isFinite(x) ? x : d; };
+    /* live(k, fn): the value of setting k can change while the simulation runs; fn(value) updates the element
+       (the solver re-stamps its matrix and takes a backward-Euler step, so stored charge and current carry over) */
+    c.live = (k, fn) => { (c.rt.live || (c.rt.live = {}))[k] = (v) => { if (fn) fn(v); sim.dirty = true; }; };
     /* a logic element: fn(x, t) returns true when outputs changed */
     c.logic = (fn) => c.add({ logic: (s, x, t) => !!fn(x, t), id: c.id });
     c.event = (fn) => c.add({ nextEvent: (t) => fn(t), id: c.id });
+    /* mechanical travel (relay armature, solenoid plunger): position 0..1 that moves at a steady rate in simulated time
+       (tIn to pull in, tOut to fall back); an event lands a step on each arrival so contacts switch on time */
+    c.travel = (tIn, tOut) => { let tgt = 0, p0 = 0, t0 = 0; const pos = (t) => (tgt ? Math.min(1, p0 + (t - t0) / tIn) : Math.max(0, p0 - (t - t0) / tOut));
+      const T = { pos: (t = c.sim.t) => pos(t), set(on, t) { if (!!on === !!tgt) return; p0 = pos(t); t0 = t; tgt = on ? 1 : 0; }, get on() { return !!tgt; },
+        arrive: () => t0 + (tgt ? (1 - p0) * tIn : p0 * tOut) }; c.event((t) => { const ta = T.arrive(); return ta > t + 1e-12 ? ta : Infinity; }); c.rt.pos = () => pos(c.sim.t); return T; };
     c.check = (fn) => c.add({ check: (s, x, dt) => fn(x, dt), id: c.id });
     c.accept = (fn) => c.add({ accept: (s, x, dt) => fn(x, dt), acceptDC: (s, x) => fn(x, 0), id: c.id });   // the DC operating point takes no time
     c.pre = (fn) => c.add({ pre: (s, t) => fn(t), id: c.id });
@@ -90,75 +101,78 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* ================================================================ SPICE-style models for discretes */
   const DIODES = {
-    "1N4148": { Is: 2.52e-9, n: 1.752, Rs: 0.568, BV: 100, IBV: 1e-4, Imax: 0.3, Vr: 100, P: 0.5, ds: "https://www.vishay.com/docs/81857/1n4148.pdf", note: "small-signal switching, 300 mA, 100 V, t_rr 4 ns" },
-    "1N4007": { Is: 7.02767e-9, n: 1.80803, Rs: 0.0341512, BV: 1000, IBV: 5e-6, Imax: 1, Vr: 1000, P: 3, ds: "https://www.vishay.com/docs/88503/1n4001.pdf", note: "1 A, 1000 V rectifier (slow: not for fast PWM flyback)" },
-    "1N5819": { Is: 31.7e-6, n: 1.373, Rs: 0.051, BV: 40, IBV: 1e-3, Imax: 1, Vr: 40, P: 1.25, ds: "https://www.vishay.com/docs/88525/1n5817.pdf", note: "1 A, 40 V Schottky, V_F ≈ 0.45 V" },
-    "1N5822": { Is: 2e-4, n: 1.4, Rs: 0.02, BV: 40, IBV: 1e-3, Imax: 3, Vr: 40, P: 3, ds: "https://www.vishay.com/docs/88526/1n5820.pdf", note: "3 A, 40 V Schottky" },
-    "1N4728A": { Is: 1e-14, n: 1, Rs: 1, BV: 3.3, IBV: 0.076, nBV: 2.2, Imax: 0.276, Vr: 1e9, P: 1, ds: "https://www.vishay.com/docs/85816/1n4728a.pdf", note: "3.3 V zener at 76 mA test current, 1 W" },
-    "1N4733A": { Is: 1e-14, n: 1, Rs: 1, BV: 5.1, IBV: 0.049, nBV: 2.5, Imax: 0.178, Vr: 1e9, P: 1, ds: "https://www.vishay.com/docs/85816/1n4728a.pdf", note: "5.1 V zener at 49 mA test current, 1 W" },
+    "1N4148": { Is: 2.52e-9, n: 1.752, Rs: 0.568, BV: 100, IBV: 1e-4, Imax: 0.3, Vr: 100, P: 0.5, note: "small-signal switching, 300 mA, 100 V, t_rr 4 ns" },
+    "1N4007": { Is: 7.02767e-9, n: 1.80803, Rs: 0.0341512, BV: 1000, IBV: 5e-6, Imax: 1, Vr: 1000, P: 3, note: "1 A, 1000 V rectifier (slow: not for fast PWM flyback)" },
+    "1N5819": { Is: 31.7e-6, n: 1.373, Rs: 0.051, BV: 40, IBV: 1e-3, Imax: 1, Vr: 40, P: 1.25, note: "1 A, 40 V Schottky, V_F ≈ 0.45 V" },
+    "1N5822": { Is: 2e-4, n: 1.4, Rs: 0.02, BV: 40, IBV: 1e-3, Imax: 3, Vr: 40, P: 3, note: "3 A, 40 V Schottky" },
+    "1N4728A": { Is: 1e-14, n: 1, Rs: 1, BV: 3.3, IBV: 0.076, nBV: 2.2, Imax: 0.276, Vr: 1e9, P: 1, note: "3.3 V zener at 76 mA test current, 1 W" },
+    "1N4733A": { Is: 1e-14, n: 1, Rs: 1, BV: 5.1, IBV: 0.049, nBV: 2.5, Imax: 0.178, Vr: 1e9, P: 1, note: "5.1 V zener at 49 mA test current, 1 W" },
   };
   /* LEDs: Vf at 20 mA per colour (typical 5 mm parts); Is from Vf = n Vt ln(I/Is) with n = 2 and a 2 ohm series R */
   const LEDS = { red: [2.0, "#ff2a2a", 625], yellow: [2.05, "#ffd400", 590], green: [2.1, "#20d040", 570], "true green": [3.0, "#00ff70", 525], blue: [3.1, "#2a6bff", 470], white: [3.1, "#fff6e0", 0], infrared: [1.25, "#a04060", 940] };
   const ledIs = (vf) => 0.02 / Math.exp((vf - 0.04) / (2 * C.VT0));
   const BJTS = {
-    "2N2222A": { type: "npn", Is: 14.34e-15, Bf: 255.9, Br: 6.092, Vaf: 74.03, Icmax: 0.6, Vceo: 40, thetaJA: 200, ds: "https://www.onsemi.com/pdf/datasheet/p2n2222a-d.pdf" },
-    "2N3904": { type: "npn", Is: 6.734e-15, Bf: 416.4, Br: 0.7371, Vaf: 74.03, Icmax: 0.2, Vceo: 40, thetaJA: 200, ds: "https://www.onsemi.com/pdf/datasheet/2n3903-d.pdf" },
-    "2N3906": { type: "pnp", Is: 1.41e-15, Bf: 180.7, Br: 4.977, Vaf: 18.7, Icmax: 0.2, Vceo: 40, thetaJA: 200, ds: "https://www.onsemi.com/pdf/datasheet/2n3906-d.pdf" },
-    "BC547B": { type: "npn", Is: 7.049e-15, Bf: 374, Br: 1, Vaf: 62.79, Icmax: 0.1, Vceo: 45, thetaJA: 250, ds: "https://www.onsemi.com/pdf/datasheet/bc546-d.pdf" },
-    "BC557B": { type: "pnp", Is: 3.83e-15, Bf: 344, Br: 1, Vaf: 21.5, Icmax: 0.1, Vceo: 45, thetaJA: 250, ds: "https://www.onsemi.com/pdf/datasheet/bc556b-d.pdf" },
-    "TIP31C": { type: "npn", Is: 1e-12, Bf: 50, Br: 2, Vaf: 100, Icmax: 3, Vceo: 100, thetaJA: 62.5, tauTh: 20, ds: "https://www.onsemi.com/pdf/datasheet/tip31a-d.pdf" },
-    "TIP32C": { type: "pnp", Is: 1e-12, Bf: 50, Br: 2, Vaf: 100, Icmax: 3, Vceo: 100, thetaJA: 62.5, tauTh: 20, ds: "https://www.onsemi.com/pdf/datasheet/tip31a-d.pdf" },
+    "2N2222A": { type: "npn", Is: 14.34e-15, Bf: 255.9, Br: 6.092, Vaf: 74.03, Icmax: 0.6, Vceo: 40, thetaJA: 200 },
+    "2N3904": { type: "npn", Is: 6.734e-15, Bf: 416.4, Br: 0.7371, Vaf: 74.03, Icmax: 0.2, Vceo: 40, thetaJA: 200 },
+    "2N3906": { type: "pnp", Is: 1.41e-15, Bf: 180.7, Br: 4.977, Vaf: 18.7, Icmax: 0.2, Vceo: 40, thetaJA: 200 },
+    "BC547B": { type: "npn", Is: 7.049e-15, Bf: 374, Br: 1, Vaf: 62.79, Icmax: 0.1, Vceo: 45, thetaJA: 250 },
+    "BC557B": { type: "pnp", Is: 3.83e-15, Bf: 344, Br: 1, Vaf: 21.5, Icmax: 0.1, Vceo: 45, thetaJA: 250 },
+    "TIP31C": { type: "npn", Is: 1e-12, Bf: 50, Br: 2, Vaf: 100, Icmax: 3, Vceo: 100, thetaJA: 62.5, tauTh: 20 },
+    "TIP32C": { type: "pnp", Is: 1e-12, Bf: 50, Br: 2, Vaf: 100, Icmax: 3, Vceo: 100, thetaJA: 62.5, tauTh: 20 },
   };
   /* MOSFETs: K fitted so that R_DS(on) = 1/(K (Vgs - Vth)) matches the datasheet at the quoted gate voltage */
   const kOf = (rds, vgs, vth) => 1 / (rds * Math.max(vgs - vth, 0.3));
   const MOSFETS = {
-    "2N7000": { type: "n", Vth: 2.1, K: kOf(1.8, 4.5, 2.1), lambda: 0.02, Ciss: 20e-12, Crss: 5e-12, Idmax: 0.2, Vdsmax: 60, Vgsmax: 20, thetaJA: 312, note: "R_DS(on) 1.8 Ω at 4.5 V; V_GS(th) 0.8–3 V", ds: "https://www.onsemi.com/pdf/datasheet/nds7002a-d.pdf" },
-    "BSS138": { type: "n", Vth: 1.3, K: kOf(1.4, 10, 1.3) * 0.55, lambda: 0.02, Ciss: 27e-12, Crss: 6e-12, Idmax: 0.22, Vdsmax: 50, Vgsmax: 20, thetaJA: 350, note: "logic level; the classic bidirectional I2C level shifter", ds: "https://www.onsemi.com/pdf/datasheet/bss138-d.pdf" },
-    "AO3400A": { type: "n", Vth: 1.05, K: kOf(0.028, 4.5, 1.05), lambda: 0.01, Ciss: 630e-12, Crss: 50e-12, Idmax: 5.7, Vdsmax: 30, Vgsmax: 12, thetaJA: 125, note: "28 mΩ at 4.5 V, 33 mΩ at 2.5 V: fully on from 3.3 V logic", ds: "https://www.aosmd.com/res/datasheets/AO3400A.pdf" },
-    "IRLZ44N": { type: "n", Vth: 1.5, K: kOf(0.022, 5, 1.5), lambda: 0.002, Ciss: 1700e-12, Crss: 140e-12, Idmax: 47, Vdsmax: 55, Vgsmax: 16, thetaJA: 62, tauTh: 30, note: "logic level, 22 mΩ at 5 V; TO-220 without heat sink 62 °C/W", ds: "https://www.infineon.com/dgdl/irlz44npbf.pdf" },
-    "IRF540N": { type: "n", Vth: 3.0, K: kOf(0.044, 10, 3.0), lambda: 0.002, Ciss: 1960e-12, Crss: 250e-12, Idmax: 33, Vdsmax: 100, Vgsmax: 20, thetaJA: 62, tauTh: 30, note: "NOT logic level: 44 mΩ at 10 V, barely conducts at 3.3 V", ds: "https://www.infineon.com/dgdl/irf540npbf.pdf" },
-    "IRF9540N": { type: "p", Vth: 3.0, K: kOf(0.117, 10, 3.0), lambda: 0.002, Ciss: 1300e-12, Crss: 170e-12, Idmax: 23, Vdsmax: 100, Vgsmax: 20, thetaJA: 62, tauTh: 30, note: "P-channel, 117 mΩ at −10 V", ds: "https://www.infineon.com/dgdl/irf9540npbf.pdf" },
-    "AO3401A": { type: "p", Vth: 0.9, K: kOf(0.044, 4.5, 0.9), lambda: 0.01, Ciss: 645e-12, Crss: 60e-12, Idmax: 4, Vdsmax: 30, Vgsmax: 12, thetaJA: 125, note: "P-channel logic level, 44 mΩ at −4.5 V (high-side switch)", ds: "https://www.aosmd.com/res/datasheets/AO3401A.pdf" },
+    "2N7000": { type: "n", Vth: 2.1, K: kOf(1.8, 4.5, 2.1), lambda: 0.02, Ciss: 20e-12, Crss: 5e-12, Idmax: 0.2, Vdsmax: 60, Vgsmax: 20, thetaJA: 312, note: "R_DS(on) 1.8 Ω at 4.5 V; V_GS(th) 0.8–3 V" },
+    "BSS138": { type: "n", Vth: 1.3, K: kOf(1.4, 10, 1.3) * 0.55, lambda: 0.02, Ciss: 27e-12, Crss: 6e-12, Idmax: 0.22, Vdsmax: 50, Vgsmax: 20, thetaJA: 350, note: "logic level; the classic bidirectional I2C level shifter" },
+    "AO3400A": { type: "n", Vth: 1.05, K: kOf(0.028, 4.5, 1.05), lambda: 0.01, Ciss: 630e-12, Crss: 50e-12, Idmax: 5.7, Vdsmax: 30, Vgsmax: 12, thetaJA: 125, note: "28 mΩ at 4.5 V, 33 mΩ at 2.5 V: fully on from 3.3 V logic" },
+    "IRLZ44N": { type: "n", Vth: 1.5, K: kOf(0.022, 5, 1.5), lambda: 0.002, Ciss: 1700e-12, Crss: 140e-12, Idmax: 47, Vdsmax: 55, Vgsmax: 16, thetaJA: 62, tauTh: 30, note: "logic level, 22 mΩ at 5 V; TO-220 without heat sink 62 °C/W" },
+    "IRF540N": { type: "n", Vth: 3.0, K: kOf(0.044, 10, 3.0), lambda: 0.002, Ciss: 1960e-12, Crss: 250e-12, Idmax: 33, Vdsmax: 100, Vgsmax: 20, thetaJA: 62, tauTh: 30, note: "NOT logic level: 44 mΩ at 10 V, barely conducts at 3.3 V" },
+    "IRF9540N": { type: "p", Vth: 3.0, K: kOf(0.117, 10, 3.0), lambda: 0.002, Ciss: 1300e-12, Crss: 170e-12, Idmax: 23, Vdsmax: 100, Vgsmax: 20, thetaJA: 62, tauTh: 30, note: "P-channel, 117 mΩ at −10 V" },
+    "AO3401A": { type: "p", Vth: 0.9, K: kOf(0.044, 4.5, 0.9), lambda: 0.01, Ciss: 645e-12, Crss: 60e-12, Idmax: 4, Vdsmax: 30, Vgsmax: 12, thetaJA: 125, note: "P-channel logic level, 44 mΩ at −4.5 V (high-side switch)" },
   };
   P.DIODES = DIODES; P.LEDS = LEDS; P.BJTS = BJTS; P.MOSFETS = MOSFETS;
 
   /* ================================================================ passives and sources */
-  def({ id: "R", name: "Resistor", cat: "Passive", sym: "R", pins: "1,2", fid: "V", props: [{ k: "R", label: "Resistance", unit: "Ω", def: "1k" }, { k: "P", label: "Power rating", unit: "W", def: "0.25" }], desc: "Ohm's law, V = I·R. Warns above its power rating.",
-    build(c) { const r = c.add(new C.Resistor(c.n("1"), c.n("2"), c.num("R", 1000), { P: c.num("P", 0.25), id: c.id })); c.rt.readout = () => { const i = r.cur(c.sim); return [`I = ${fmtSI(i, "A")}`, `P = ${fmtSI(i * i * r.R, "W")}`]; }; c.rt.cur = () => r.cur(c.sim); } });
-  def({ id: "POT", name: "Potentiometer", cat: "Passive", sym: "POT", pins: "1,W,3", fid: "V", props: [{ k: "R", label: "Total", unit: "Ω", def: "10k" }, { k: "pos", label: "Wiper position", unit: "%", def: 50, env: true, min: 0, max: 100 }], desc: "A three-terminal resistor; the wiper divides it. Drag the slider while running.",
-    build(c) { const R = c.num("R", 1e4), a = c.add(new C.Resistor(c.n("1"), c.n("W"), 1)), b = c.add(new C.Resistor(c.n("W"), c.n("3"), 1)); const set = () => { const f = clamp(+c.p.pos / 100, 0.001, 0.999); a.R = R * f; b.R = R * (1 - f); c.sim.dirty = true; }; set(); c.rt.env = set; } });
-  def({ id: "C", name: "Capacitor", cat: "Passive", sym: "C", pins: "1,2", fid: "V", props: [{ k: "C", label: "Capacitance", unit: "F", def: "100n" }, { k: "V", label: "Voltage rating", unit: "V", def: "50" }], desc: "i = C dv/dt (trapezoidal companion model).",
-    build(c) { const cp = c.add(new C.Capacitor(c.n("1"), c.n("2"), c.num("C", 1e-7), { Vmax: c.num("V", 50), id: c.id })); c.rt.readout = () => [`V = ${fmtSI(cp.vn, "V")}`]; } });
-  def({ id: "CE", name: "Electrolytic capacitor", cat: "Passive", sym: "CE", pins: "+,-", fid: "V", props: [{ k: "C", label: "Capacitance", unit: "F", def: "100u" }, { k: "V", label: "Voltage rating", unit: "V", def: "16" }, { k: "esr", label: "ESR", unit: "Ω", def: "0.1" }], desc: "Polarised: warns when reverse biased or over its voltage.",
-    build(c) { const mid = c.sim.node(c.id + ".esr"); c.add(new C.Resistor(c.n("+"), mid, c.num("esr", 0.1))); const cp = c.add(new C.Capacitor(mid, c.n("-"), c.num("C", 1e-4), { Vmax: c.num("V", 16), polar: true, id: c.id })); c.rt.readout = () => [`V = ${fmtSI(cp.vn, "V")}`]; } });
-  def({ id: "L", name: "Inductor", cat: "Passive", sym: "L", pins: "1,2", fid: "V", props: [{ k: "L", label: "Inductance", unit: "H", def: "10m" }, { k: "R", label: "Winding resistance", unit: "Ω", def: "0.1" }], desc: "v = L di/dt. Interrupting its current makes a voltage spike: use a flyback diode.",
-    build(c) { const l = c.add(new C.Inductor(c.n("1"), c.n("2"), c.num("L", 0.01), { R: c.num("R", 0.1), id: c.id })); c.rt.readout = () => [`I = ${fmtSI(l.cur(c.sim), "A")}`]; } });
+  def({ id: "R", name: "Resistor", cat: "Passive", sym: "R", pins: "1,2", fid: "V", props: [{ k: "R", label: "Resistance", unit: "Ω", def: "1k", range: [1, 10e6] }, { k: "P", label: "Power rating", unit: "W", def: "0.25", range: [0.0625, 50] }], desc: "Ohm's law, V = I·R. Warns above its power rating.",
+    build(c) { const r = c.add(new C.Resistor(c.n("1"), c.n("2"), c.num("R", 1000), { P: c.num("P", 0.25), id: c.id })); c.live("R", (v) => (r.R = Math.max(v, 1e-6))); c.live("P", (v) => (r.Pmax = v)); c.rt.readout = () => { const i = r.cur(c.sim); return [`I = ${fmtSI(i, "A")}`, `P = ${fmtSI(i * i * r.R, "W")}`]; }; c.rt.cur = () => r.cur(c.sim); } });
+  def({ id: "POT", name: "Potentiometer", cat: "Passive", sym: "POT", pins: "1,W,3", fid: "V", props: [{ k: "R", label: "Total", unit: "Ω", def: "10k", range: [100, 1e6] }, { k: "pos", label: "Wiper position", unit: "%", def: 50, env: true, min: 0, max: 100 }], desc: "A three-terminal resistor; the wiper divides it. Drag the slider while running.",
+    build(c) { const R = c.num("R", 1e4), a = c.add(new C.Resistor(c.n("1"), c.n("W"), 1)), b = c.add(new C.Resistor(c.n("W"), c.n("3"), 1)); let Rt = R; const set = () => { const f = clamp(+c.p.pos / 100, 0.001, 0.999); a.R = Rt * f; b.R = Rt * (1 - f); c.sim.dirty = true; }; set(); c.rt.env = set; c.live("R", (v) => { Rt = Math.max(v, 1e-3); set(); }); } });
+  def({ id: "C", name: "Capacitor", cat: "Passive", sym: "C", pins: "1,2", fid: "V", props: [{ k: "C", label: "Capacitance", unit: "F", def: "100n", range: [1e-12, 1e-3] }, { k: "V", label: "Voltage rating", unit: "V", def: "50" }], desc: "i = C dv/dt (trapezoidal companion model).",
+    build(c) { const cp = c.add(new C.Capacitor(c.n("1"), c.n("2"), c.num("C", 1e-7), { Vmax: c.num("V", 50), id: c.id })); c.live("C", (v) => (cp.C = v)); c.live("V", (v) => (cp.Vmax = v)); c.rt.readout = () => [`V = ${fmtSI(cp.vn, "V")}`]; } });
+  def({ id: "CE", name: "Electrolytic capacitor", cat: "Passive", sym: "CE", pins: "+,-", fid: "V", props: [{ k: "C", label: "Capacitance", unit: "F", def: "100u", range: [1e-7, 0.1] }, { k: "V", label: "Voltage rating", unit: "V", def: "16" }, { k: "esr", label: "ESR", unit: "Ω", def: "0.1", range: [0.001, 10] }], desc: "Polarised: warns when reverse biased or over its voltage.",
+    build(c) { const mid = c.sim.node(c.id + ".esr"), er = c.add(new C.Resistor(c.n("+"), mid, c.num("esr", 0.1))); const cp = c.add(new C.Capacitor(mid, c.n("-"), c.num("C", 1e-4), { Vmax: c.num("V", 16), polar: true, id: c.id }));
+      c.live("C", (v) => (cp.C = v)); c.live("V", (v) => (cp.Vmax = v)); c.live("esr", (v) => (er.R = Math.max(v, 1e-6))); c.rt.readout = () => [`V = ${fmtSI(cp.vn, "V")}`]; } });
+  def({ id: "L", name: "Inductor", cat: "Passive", sym: "L", pins: "1,2", fid: "V", props: [{ k: "L", label: "Inductance", unit: "H", def: "10m", range: [1e-7, 10] }, { k: "R", label: "Winding resistance", unit: "Ω", def: "0.1", range: [0.001, 100] }], desc: "v = L di/dt. Interrupting its current makes a voltage spike: use a flyback diode.",
+    build(c) { const l = c.add(new C.Inductor(c.n("1"), c.n("2"), c.num("L", 0.01), { R: c.num("R", 0.1), id: c.id })); c.live("L", (v) => (l.L = v)); c.live("R", (v) => (l.R = v)); c.rt.readout = () => [`I = ${fmtSI(l.cur(c.sim), "A")}`]; } });
   def({ id: "GND", name: "Ground", cat: "Sources", sym: "GND", pins: "G", fid: "V", desc: "0 V reference. Every circuit needs one.", build() {} });
   def({ id: "BAT", name: "Battery", cat: "Sources", sym: "BAT", pins: "+,-", fid: "V", props: [{ k: "V", label: "Voltage", unit: "V", def: "9" }, { k: "R", label: "Internal resistance", unit: "Ω", def: "1.5" }, { k: "Imax", label: "Max current", unit: "A", def: "1" }], desc: "EMF behind its internal resistance (9 V PP3 ≈ 1.5 Ω, AA ≈ 0.15 Ω, Li-ion 18650 ≈ 0.05 Ω).",
-    build(c) { const v = c.add(new C.VSource(c.n("+"), c.n("-"), c.num("V", 9), { R: c.num("R", 1.5), Imax: c.num("Imax", 1), id: c.id })); c.rt.readout = () => [`I = ${fmtSI(v.out(c.sim), "A")}`]; c.rt.src = v; } });
+    build(c) { const v = c.add(new C.VSource(c.n("+"), c.n("-"), c.num("V", 9), { R: c.num("R", 1.5), Imax: c.num("Imax", 1), id: c.id })); c.rt.readout = () => [`I = ${fmtSI(v.out(c.sim), "A")}`]; c.rt.src = v;
+      c.live("V", (x) => (v.V = x)); c.live("R", (x) => (v.R = x)); c.live("Imax", (x) => (v.Imax = x)); } });
   def({ id: "PSU", name: "Bench supply (CV/CC)", cat: "Sources", sym: "PSU", pins: "+,-", fid: "V", props: [{ k: "V", label: "Voltage", unit: "V", def: "5", env: true, min: 0, max: 30 }, { k: "I", label: "Current limit", unit: "A", def: "1" }], desc: "Constant voltage until the current limit, then constant current (protects your circuit).",
-    build(c) { const v = c.add(new C.VSource(c.n("+"), c.n("-"), () => c.num("V", 5), { R: 0.001, Ilim: c.num("I", 1), id: c.id })); c.rt.readout = () => [`${v.cc ? "CC" : "CV"} · ${fmtSI(v.out(c.sim), "A")}`]; c.rt.src = v; c.rt.env = () => { c.sim.dirty = true; }; } });
+    build(c) { const v = c.add(new C.VSource(c.n("+"), c.n("-"), () => c.num("V", 5), { R: 0.001, Ilim: c.num("I", 1), id: c.id })); c.rt.readout = () => [`${v.cc ? "CC" : "CV"} · ${fmtSI(v.out(c.sim), "A")}`]; c.rt.src = v; c.rt.env = () => { c.sim.dirty = true; }; c.live("V"); c.live("I", (x) => (v.Ilim = x)); } });
   def({ id: "USB5", name: "USB 5 V supply", cat: "Sources", sym: "PSU", pins: "VBUS,GND", fid: "V", props: [{ k: "I", label: "Port limit", unit: "A", def: "0.5" }], desc: "A USB 2.0 port: 5 V, 0.5 A (polyfuse). Laptops cut the port above the limit.",
-    build(c) { const v = c.add(new C.VSource(c.n("VBUS"), c.n("GND"), 5, { R: 0.15, Ilim: c.num("I", 0.5), id: c.id })); c.rt.readout = () => [fmtSI(v.out(c.sim), "A")]; c.rt.src = v; } });
+    build(c) { const v = c.add(new C.VSource(c.n("VBUS"), c.n("GND"), 5, { R: 0.15, Ilim: c.num("I", 0.5), id: c.id })); c.rt.readout = () => [fmtSI(v.out(c.sim), "A")]; c.rt.src = v; c.live("I", (x) => (v.Ilim = x)); } });
   def({ id: "LIPO", name: "Li-ion cell (18650)", cat: "Sources", sym: "BAT", pins: "+,-", fid: "D", props: [{ k: "mAh", label: "Capacity", unit: "mAh", def: "2500" }, { k: "soc", label: "Charge", unit: "%", def: "60", env: true, min: 0, max: 100 }, { k: "R", label: "Internal resistance", unit: "Ω", def: "0.05" }], desc: "Open-circuit voltage from state of charge (3.0 V empty → 4.2 V full), internal resistance, charge counting.",
     build(c) { const ocv = (s) => 3.0 + 1.2 * s - 0.35 * Math.exp(-12 * s) + 0.12 * Math.sin(Math.PI * s) * 0.5; let soc = c.num("soc", 60) / 100; const Q = c.num("mAh", 2500) * 3.6;
-      const v = c.add(new C.VSource(c.n("+"), c.n("-"), () => ocv(soc), { R: c.num("R", 0.05), Imax: 10, id: c.id }));
+      const v = c.add(new C.VSource(c.n("+"), c.n("-"), () => ocv(soc), { R: c.num("R", 0.05), Imax: 10, id: c.id })); c.live("R", (x) => (v.R = x));
       c.accept((x, dt) => { soc = clamp(soc - v.out(c.sim) * dt / Q, 0, 1); c.p.soc = +(soc * 100).toFixed(2); });
       c.check(() => { if (soc <= 0.001) c.warn("empty", "cell empty (below 3.0 V): the protection circuit would cut it off", "warn"); if (c.v("+") - c.v("-") > 4.25 && v.out(c.sim) < -0.05) c.warn("full", "charging above 4.25 V: lithium plating and fire risk (use a CC/CV charger such as the TP4056)", "danger"); });
       c.rt.env = () => { soc = c.num("soc", 60) / 100; }; c.rt.readout = () => [`${(soc * 100).toFixed(1)} % · ${ocv(soc).toFixed(3)} V OCV · ${fmtSI(v.out(c.sim), "A")}`]; } });
-  def({ id: "VSIG", name: "Signal generator", cat: "Sources", sym: "SIG", pins: "OUT,GND", fid: "V", props: [{ k: "wave", label: "Wave", def: "square", opts: ["sine", "square", "triangle", "dc"] }, { k: "f", label: "Frequency", unit: "Hz", def: "1k" }, { k: "amp", label: "Amplitude (peak)", unit: "V", def: "1.65" }, { k: "off", label: "Offset", unit: "V", def: "1.65" }, { k: "duty", label: "Duty", unit: "%", def: "50" }], desc: "Function generator with 50 Ω output.",
+  def({ id: "VSIG", name: "Signal generator", cat: "Sources", sym: "SIG", pins: "OUT,GND", fid: "V", props: [{ k: "wave", label: "Wave", def: "square", opts: ["sine", "square", "triangle", "dc"] }, { k: "f", label: "Frequency", unit: "Hz", def: "1k", range: [0.1, 1e6] }, { k: "amp", label: "Amplitude (peak)", unit: "V", def: "1.65" }, { k: "off", label: "Offset", unit: "V", def: "1.65" }, { k: "duty", label: "Duty", unit: "%", def: "50" }], desc: "Function generator with 50 Ω output.",
     build(c) { const f = () => c.num("f", 1000), wave = () => c.p.wave || "square";
       const V = (t) => { const a = c.num("amp", 1), o = c.num("off", 0), ph = (t * f()) % 1, w = wave(); if (w === "sine") return o + a * Math.sin(2 * Math.PI * ph); if (w === "square") return o + (ph < c.num("duty", 50) / 100 ? a : -a); if (w === "triangle") return o + a * (ph < 0.5 ? 4 * ph - 1 : 3 - 4 * ph); return o; };
-      c.add(new C.VSource(c.n("OUT"), c.n("GND"), V, { R: 50, id: c.id }));
+      c.add(new C.VSource(c.n("OUT"), c.n("GND"), V, { R: 50, id: c.id })); for (const k of ["wave", "f", "amp", "off", "duty"]) c.live(k);   // read on every step
       c.event((t) => { const w = wave(); if (w === "dc") return Infinity; const T = 1 / f(), k = Math.floor(t / T + 1e-9), d = c.num("duty", 50) / 100; if (w === "square") { const e1 = (k + d) * T; return e1 > t + 1e-12 ? e1 : (k + 1) * T; } return t + T / 40; }); } });
   def({ id: "SW", name: "Switch (toggle)", cat: "Input", sym: "SW", pins: "1,2", fid: "V", props: [{ k: "on", label: "Closed", def: false, env: true, bool: true }], desc: "Tap it while running. 50 mΩ contact.",
     build(c) { const s = c.add(new C.Switch(c.n("1"), c.n("2"), { Ron: 0.05, on: !!c.p.on })); c.rt.env = () => s.set(!!c.p.on); c.rt.tap = () => { c.p.on = !c.p.on; s.set(!!c.p.on); }; } });
-  def({ id: "BTN", name: "Push button", cat: "Input", sym: "BTN", pins: "1,2", fid: "V", props: [{ k: "bounce", label: "Contact bounce", unit: "ms", def: "2" }], desc: "Momentary: closed while pressed. Real contacts bounce for a few milliseconds: debounce in code or with RC.",
+  def({ id: "BTN", name: "Push button", cat: "Input", sym: "BTN", pins: "1,2", fid: "V", props: [{ k: "bounce", label: "Contact bounce", unit: "ms", def: "2" }, { k: "held", label: "Held down", def: false, env: true, bool: true }], desc: "Momentary: closed while pressed (tap and hold it, or tick 'Held down' to keep it pressed). Real contacts bounce for a few milliseconds: debounce in code or with RC.",
     build(c) { const s = c.add(new C.Switch(c.n("1"), c.n("2"), { Ron: 0.05, on: false })); let want = false, until = 0, seed = 1;
       const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
       c.event((t) => (t < until ? t + 1e-4 * (0.5 + rnd()) : Infinity));
       c.logic((x, t) => { if (t < until) return s.set(rnd() < 0.5 ? want : !want); return s.set(want); });
-      c.rt.press = (on) => { want = on; until = c.sim.t + c.num("bounce", 2) / 1000; c.sim.dirty = true; }; c.rt.isBtn = true; } });
+      c.rt.press = (on) => { want = on; until = c.sim.t + c.num("bounce", 2) / 1000; c.sim.dirty = true; }; c.rt.isBtn = true;
+      const held = () => c.p.held === true || c.p.held === "true"; if (held()) { want = true; s.set(true); } c.rt.env = () => c.rt.press(held()); } });
   def({ id: "SPDT", name: "Switch (SPDT)", cat: "Input", sym: "SPDT", pins: "C,A,B", fid: "V", props: [{ k: "pos", label: "To B", def: false, env: true, bool: true }], desc: "Common C to A or to B.",
     build(c) { const a = c.add(new C.Switch(c.n("C"), c.n("A"), { on: !c.p.pos })), b = c.add(new C.Switch(c.n("C"), c.n("B"), { on: !!c.p.pos })); c.rt.env = () => { a.set(!c.p.pos); b.set(!!c.p.pos); }; c.rt.tap = () => { c.p.pos = !c.p.pos; c.rt.env(); }; } });
 
@@ -173,7 +187,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.rt.draw = { color: L[1] }; c.rt.current = () => d.cur(c.sim); c.rt.bright = () => (burnt ? -1 : clamp(d.cur(c.sim) / 0.02, 0, 1.5)); c.rt.readout = () => [burnt ? "burned out" : `I = ${fmtSI(d.cur(c.sim), "A")}`, `V_F = ${(c.v("A") - c.v("K")).toFixed(2)} V`]; } });
   for (const [k, m] of Object.entries(BJTS)) def({ id: k, name: `${k} ${m.type.toUpperCase()} transistor`, cat: "Semiconductors", sym: m.type === "pnp" ? "PNP" : "NPN", pins: "C,B,E", fid: "V", ds: m.ds, desc: `Ebers–Moll model with Early effect (β_F ${m.Bf}, V_A ${m.Vaf} V); I_C max ${m.Icmax} A, V_CEO ${m.Vceo} V, θ_JA ${m.thetaJA} °C/W.`,
     build(c) { const q = c.add(new C.BJT(c.n("C"), c.n("B"), c.n("E"), m, Object.assign({ id: c.id }, m))); c.rt.readout = () => { const r = q.currents(c.sim); return [`I_C = ${fmtSI(r.ic, "A")}`, `I_B = ${fmtSI(r.ib, "A")}`, `V_CE = ${r.vce.toFixed(2)} V`].concat(q.Tj != null ? [`T_J ≈ ${q.Tj.toFixed(0)} °C`] : []); }; } });
-  def({ id: "TIP120", name: "TIP120 Darlington NPN", cat: "Semiconductors", sym: "NPN", pins: "B,C,E", fid: "D", ds: "https://www.onsemi.com/pdf/datasheet/tip120-d.pdf", desc: "Two transistors (h_FE ≈ 1000, V_BE(on) ≈ 2.5 V max at 3 A, V_CE(sat) ≈ 2 V): a lossy but easy motor switch. Internal 8 kΩ and 120 Ω base resistors; flyback diode C–E.",
+  def({ id: "TIP120", name: "TIP120 Darlington NPN", cat: "Semiconductors", sym: "NPN", pins: "B,C,E", fid: "D", desc: "Two transistors (h_FE ≈ 1000, V_BE(on) ≈ 2.5 V max at 3 A, V_CE(sat) ≈ 2 V): a lossy but easy motor switch. Internal 8 kΩ and 120 Ω base resistors; flyback diode C–E.",
     build(c) { const mid = c.sim.node(c.id + ".e1"); const q1 = c.add(new C.BJT(c.n("C"), c.n("B"), mid, { Is: 1e-13, Bf: 100, Vaf: 100 }, { id: c.id + ".Q1" })), q2 = c.add(new C.BJT(c.n("C"), mid, c.n("E"), { Is: 1e-12, Bf: 30, Vaf: 100 }, { id: c.id, Icmax: 5, Vceo: 60, thetaJA: 62.5, tauTh: 20 }));
       c.add(new C.Resistor(c.n("B"), mid, 8000)); c.add(new C.Resistor(mid, c.n("E"), 120)); c.add(new C.Diode(c.n("E"), c.n("C"), DIODES["1N4007"])); c.rt.readout = () => { const r = q2.currents(c.sim), r1 = q1.currents(c.sim); return [`I_C = ${fmtSI(r.ic + r1.ic, "A")}`, `V_CE = ${r.vce.toFixed(2)} V`, q2.Tj != null ? `T_J ≈ ${q2.Tj.toFixed(0)} °C` : ""]; }; } });
   for (const [k, m] of Object.entries(MOSFETS)) def({ id: k, name: `${k} ${m.type === "n" ? "N" : "P"}-channel MOSFET`, cat: "Semiconductors", sym: m.type === "n" ? "NMOS" : "PMOS", pins: "G,D,S", fid: "V", ds: m.ds, desc: `${m.note}. V_DS max ${m.Vdsmax} V, I_D ${m.Idmax} A, V_GS max ±${m.Vgsmax} V, C_iss ${fmtSI(m.Ciss, "F")}. Body diode included.`,
@@ -197,7 +211,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.rt.readout = () => [`${m.rpm.toFixed(0)} rpm at the output`, `I = ${fmtSI(m.i, "A")}`, `τ = ${fmtSI(p.Kt * m.i * p.G, "N·m")}`]; c.rt.angle = () => m.shaft; c.rt.speed = () => m.shaftW; } });
   const SERVOS = { SG90: { Vmin: 4.0, Vmax: 6.0, spd: 0.1 / 60, stall: 0.176, Istall: 0.65, Iidle: 0.006, Imove: 0.22, pw: [500, 2400], range: 180 }, MG996R: { Vmin: 4.8, Vmax: 7.2, spd: 0.17 / 60, stall: 0.92, Istall: 2.5, Iidle: 0.01, Imove: 0.6, pw: [500, 2500], range: 180 }, "DS3218 (20 kg)": { Vmin: 4.8, Vmax: 6.8, spd: 0.16 / 60, stall: 1.96, Istall: 3, Iidle: 0.005, Imove: 0.8, pw: [500, 2500], range: 270 } };
   def({ id: "SERVO", name: "Hobby servo", cat: "Actuators", sym: "SERVO", pins: "GND,V+,SIG", fid: "D", props: [{ k: "model", label: "Servo", def: "SG90", opts: Object.keys(SERVOS) }, { k: "load", label: "Load torque", unit: "N·m", def: "0", env: true, min: 0, max: 2, step: 0.01 }],
-    desc: "50 Hz pulses: 0.5–2.4 ms (SG90) sets the angle. Internal position loop with the datasheet speed (SG90 0.1 s/60° at 4.8 V) and stall torque (1.8 kg·cm). Draws up to its stall current from V+: power servos from their own 5 V supply, not the 3.3 V pin.",
+    desc: "50 Hz pulses: 0.5–2.4 ms (SG90) sets the angle. Internal position loop with the rated speed (SG90 0.1 s/60° at 4.8 V) and stall torque (1.8 kg·cm). Draws up to its stall current from V+: power servos from their own 5 V supply, not the 3.3 V pin.",
     build(c) { const S = SERVOS[c.p.model] || SERVOS.SG90, sig = c.n("SIG"), vp = c.n("V+"), gn = c.n("GND"); let ang = S.range / 2, tgt = ang, tr = null, pw = 0, lastEdge = -1, vth = 1.3, cur = S.Iidle;
       c.add(new C.Resistor(sig, gn, 50e3)); const load = c.add(new C.ISource(vp, gn, () => cur));
       c.logic((x, t) => { const v = c.sim.v(sig, x) - c.sim.v(gn, x), hi = v > vth; if (hi && tr == null) tr = t; else if (!hi && tr != null) { pw = (t - tr) * 1e6; tr = null; lastEdge = t; if (pw > 300 && pw < 3000) tgt = clamp((pw - S.pw[0]) / (S.pw[1] - S.pw[0]), 0, 1) * S.range; } return false; });
@@ -228,31 +242,34 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.event((t) => { if (Math.abs(w) < 1e-3) return Infinity; return t + Math.PI / 3 / (p * Math.abs(w)) / 4; });
       c.rt.angle = () => th; c.rt.readout = () => [`${(w * 60 / 2 / Math.PI).toFixed(0)} rpm`, `i = ${ph.map((q) => q.i.toFixed(2)).join(", ")} A`]; } });
   def({ id: "BUZZ", name: "Piezo buzzer (passive)", cat: "Output", sym: "BUZZ", pins: "+,-", fid: "D", desc: "Capacitive piezo element (20 nF ∥ 2 kΩ): drive it with tone(). Shows the frequency it hears.",
-    build(c) { c.add(new C.Capacitor(c.n("+"), c.n("-"), 20e-9)); c.add(new C.Resistor(c.n("+"), c.n("-"), 2000)); let last = 0, tl = -1, f = 0; c.logic((x, t) => { const v = c.sim.v(c.n("+"), x) - c.sim.v(c.n("-"), x) > 1.5; if (v && !last) { if (tl > 0) f = 0.8 * f + 0.2 / (t - tl); tl = t; } last = v; return false; }); c.rt.readout = () => [f > 20 && c.sim.t - tl < 0.05 ? `${f.toFixed(0)} Hz tone` : "silent"]; } });
+    build(c) { c.add(new C.Capacitor(c.n("+"), c.n("-"), 20e-9)); c.add(new C.Resistor(c.n("+"), c.n("-"), 2000)); let last = 0, tl = -1, f = 0; c.logic((x, t) => { const v = c.sim.v(c.n("+"), x) - c.sim.v(c.n("-"), x) > 1.5; if (v && !last) { if (tl > 0) f = 0.8 * f + 0.2 / (t - tl); tl = t; } last = v; return false; }); c.rt.sound = () => (f > 20 && c.sim.t - tl < 0.05 ? f : 0); c.rt.readout = () => [f > 20 && c.sim.t - tl < 0.05 ? `${f.toFixed(0)} Hz tone` : "silent"]; } });
   def({ id: "RELAY", name: "Relay 5 V (SRD-05VDC)", cat: "Actuators", sym: "RELAY", pins: "COIL+,COIL-,COM,NO,NC", fid: "D", desc: "Coil 70 Ω (71 mA at 5 V), pulls in above 3.75 V, drops out below 0.5 V. Contacts 10 A. Needs a transistor and a flyback diode: an MCU pin cannot drive 71 mA.",
-    build(c) { const co = c.add(new C.Inductor(c.n("COIL+"), c.n("COIL-"), 0.2, { R: 70 })); const no = c.add(new C.Switch(c.n("COM"), c.n("NO"), { Ron: 0.05 })), nc = c.add(new C.Switch(c.n("COM"), c.n("NC"), { Ron: 0.05, on: true })); let on = false;
-      c.logic(() => { const v = Math.abs(co.in) * 70; if (!on && v > 3.75) on = true; else if (on && v < 0.5) on = false; return no.set(on) | nc.set(!on); }); c.rt.readout = () => [on ? "energised (NO closed)" : "released (NC closed)", `coil ${fmtSI(co.in, "A")}`]; } });
+    build(c) { const co = c.add(new C.Inductor(c.n("COIL+"), c.n("COIL-"), 0.2, { R: 70 })); const no = c.add(new C.Switch(c.n("COM"), c.n("NO"), { Ron: 0.05 })), nc = c.add(new C.Switch(c.n("COM"), c.n("NC"), { Ron: 0.05, on: true })); let on = false; const arm = c.travel(0.01, 0.005);   // armature: ~10 ms to pull in, ~5 ms to drop out; contacts break before make
+      c.logic((x, t) => { const v = Math.abs(co.in) * 70; if (!on && v > 3.75) on = true; else if (on && v < 0.5) on = false; arm.set(on, t); const ps = arm.pos(t); return no.set(ps >= 1) | nc.set(ps <= 0); });
+      c.rt.readout = () => { const ps = arm.pos(); return [ps >= 1 ? "energised (NO closed)" : ps <= 0 ? "released (NC closed)" : `armature moving ${(ps * 100).toFixed(0)} %`, `coil ${fmtSI(co.in, "A")}`]; }; } });
 
   /* ================================================================ Phase 1: logic ICs */
   const powerIC = (c, fam, o = {}) => c.supply(o.vcc || "VCC", o.gnd || "GND", { vmin: FAM[fam].vmin, vmax: FAM[fam].vmax, vop: FAM[fam].vop, iq: o.iq });
   /* combinational gates: groups [[inputs..., output]], f(inputs) -> 0/1 */
-  function gateIC(id, name, fam, pins, groups, f, desc, ds, o = {}) {
-    def({ id, name, cat: "Logic ICs", phase: 1, pins, fid: o.fid || "V", ds, sym: "IC", desc: desc + ` Family ${FAM[fam].name}: V_IH ${fam === "HC" ? "0.7·VCC" : "2.0 V"}, V_IL ${fam === "HC" ? "0.3·VCC" : "0.8 V"}, VCC ${FAM[fam].vmin}–${FAM[fam].vop} V (abs max ${FAM[fam].vmax} V), ±${FAM[fam].imax * 1000} mA per output.`, fam,
+  function gateIC(id, name, fam, pins, groups, f, desc, o = {}) {
+    def({ id, name, cat: "Logic ICs", phase: 1, pins, fid: o.fid || "V", sym: "IC", desc: desc + ` Family ${FAM[fam].name}: V_IH ${fam === "HC" ? "0.7·VCC" : "2.0 V"}, V_IL ${fam === "HC" ? "0.3·VCC" : "0.8 V"}, VCC ${FAM[fam].vmin}–${FAM[fam].vop} V (abs max ${FAM[fam].vmax} V), ±${FAM[fam].imax * 1000} mA per output.`, fam,
       build(c) { const S = powerIC(c, fam); const G = groups.map((g) => ({ ins: g.slice(0, -1).map((p) => c.din(p, fam, S, o.schmitt ? { schmitt: true } : {})), out: c.dout(g[g.length - 1], fam, S) }));
         c.logic((x) => { S.read(x); let ch = false; for (const g of G) { ch = g.out.retune() || ch; const v = f(g.ins.map((i) => i.read(x))); ch = g.out.set(S.ok ? v : "z") || ch; } return ch; });
         if (o.schmitt) G.forEach((g) => c.cross(g.ins[0].n, () => [0.56 * S.vcc, 0.36 * S.vcc])); } });
   }
   const QUAD = [["1A", "1B", "1Y"], ["2A", "2B", "2Y"], ["3A", "3B", "3Y"], ["4A", "4B", "4Y"]], QP = "1A,1B,1Y,2A,2B,2Y,GND,3Y,3A,3B,4Y,4A,4B,VCC";
-  gateIC("74HC00", "74HC00 quad 2-input NAND", "HC", QP, QUAD, (i) => (i[0] && i[1] ? 0 : 1), "Y = NOT(A AND B). t_pd ≈ 8 ns at 5 V.", "https://www.ti.com/lit/ds/symlink/sn74hc00.pdf");
-  gateIC("74HC08", "74HC08 quad 2-input AND", "HC", QP, QUAD, (i) => (i[0] && i[1] ? 1 : 0), "Y = A AND B.", "https://www.ti.com/lit/ds/symlink/sn74hc08.pdf");
-  gateIC("74HC32", "74HC32 quad 2-input OR", "HC", QP, QUAD, (i) => (i[0] || i[1] ? 1 : 0), "Y = A OR B.", "https://www.ti.com/lit/ds/symlink/sn74hc32.pdf");
-  gateIC("74HC86", "74HC86 quad 2-input XOR", "HC", QP, QUAD, (i) => (i[0] ^ i[1] ? 1 : 0), "Y = A XOR B.", "https://www.ti.com/lit/ds/symlink/sn74hc86.pdf");
+  gateIC("74HC00", "74HC00 quad 2-input NAND", "HC", QP, QUAD, (i) => (i[0] && i[1] ? 0 : 1), "Y = NOT(A AND B). t_pd ≈ 8 ns at 5 V.");
+  gateIC("74HC08", "74HC08 quad 2-input AND", "HC", QP, QUAD, (i) => (i[0] && i[1] ? 1 : 0), "Y = A AND B.");
+  gateIC("74HC32", "74HC32 quad 2-input OR", "HC", QP, QUAD, (i) => (i[0] || i[1] ? 1 : 0), "Y = A OR B.");
+  gateIC("74HC86", "74HC86 quad 2-input XOR", "HC", QP, QUAD, (i) => (i[0] ^ i[1] ? 1 : 0), "Y = A XOR B.");
+  gateIC("74HC04", "74HC04 hex inverter (NOT)", "HC", "1A,1Y,2A,2Y,3A,3Y,GND,4Y,4A,5Y,5A,6Y,6A,VCC", [["1A", "1Y"], ["2A", "2Y"], ["3A", "3Y"], ["4A", "4Y"], ["5A", "5Y"], ["6A", "6Y"]], (i) => (i[0] ? 0 : 1), "Y = NOT A. Six inverters; for slow or noisy inputs use the 74HC14 (Schmitt trigger).");
+  gateIC("74HC02", "74HC02 quad 2-input NOR", "HC", "1Y,1A,1B,2Y,2A,2B,GND,3A,3B,3Y,4A,4B,4Y,VCC", [["1A", "1B", "1Y"], ["2A", "2B", "2Y"], ["3A", "3B", "3Y"], ["4A", "4B", "4Y"]], (i) => (i[0] || i[1] ? 0 : 1), "Y = NOT(A OR B). Note the pinout: the outputs come first on this chip. Two NOR gates cross-coupled make an SR latch."),
   gateIC("74HC14", "74HC14 hex Schmitt-trigger inverter", "HC", "1A,1Y,2A,2Y,3A,3Y,GND,4Y,4A,5Y,5A,6Y,6A,VCC", [["1A", "1Y"], ["2A", "2Y"], ["3A", "3Y"], ["4A", "4Y"], ["5A", "5Y"], ["6A", "6Y"]], (i) => (i[0] ? 0 : 1),
-    "Hysteresis: switches high above V_T+ ≈ 0.56·VCC and low below V_T− ≈ 0.36·VCC (2.5 V / 1.6 V at 4.5 V): cleans slow or noisy edges, makes RC oscillators.", "https://www.ti.com/lit/ds/symlink/sn74hc14.pdf", { schmitt: true });
+    "Hysteresis: switches high above V_T+ ≈ 0.56·VCC and low below V_T− ≈ 0.36·VCC (2.5 V / 1.6 V at 4.5 V): cleans slow or noisy edges, makes RC oscillators.", { schmitt: true });
   gateIC("74AHCT125", "74AHCT125 quad buffer, 3-state (3.3 → 5 V shifter)", "AHCT", "1OE,1A,1Y,2OE,2A,2Y,GND,3Y,3A,3OE,4Y,4A,4OE,VCC", [["1OE", "1A", "1Y"], ["2OE", "2A", "2Y"], ["3OE", "3A", "3Y"], ["4OE", "4A", "4Y"]], (i) => (i[0] ? "z" : i[1]),
-    "TTL-level inputs (V_IH 2.0 V) at VCC = 5 V: a 3.3 V signal comes out as a full 5 V one (e.g. for WS2812 LEDs). OE active low.", "https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf");
+    "TTL-level inputs (V_IH 2.0 V) at VCC = 5 V: a 3.3 V signal comes out as a full 5 V one (e.g. for WS2812 LEDs). OE active low.");
   /* 74HC74: dual D flip-flop, rising edge, active-low preset and clear */
-  def({ id: "74HC74", name: "74HC74 dual D flip-flop", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "1CLR,1D,1CLK,1PRE,1Q,1QN,GND,2QN,2Q,2PRE,2CLK,2D,2CLR,VCC", ds: "https://www.ti.com/lit/ds/symlink/sn74hc74.pdf",
+  def({ id: "74HC74", name: "74HC74 dual D flip-flop", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "1CLR,1D,1CLK,1PRE,1Q,1QN,GND,2QN,2Q,2PRE,2CLK,2D,2CLR,VCC",
     desc: "Q takes D on the rising edge of CLK. PRE and CLR are active low and asynchronous (both low: Q = QN = high). Set-up 20 ns, f_max ≈ 50 MHz at 5 V. Connect QN to D to divide by two.",
     build(c) { const S = powerIC(c, "HC"); const ff = [1, 2].map((k) => ({ d: c.din(k + "D", "HC", S), ck: c.din(k + "CLK", "HC", S), pr: c.din(k + "PRE", "HC", S), cl: c.din(k + "CLR", "HC", S), q: c.dout(k + "Q", "HC", S), qn: c.dout(k + "QN", "HC", S), Q: 0, lc: 0 }));
       c.logic((x) => { S.read(x); let ch = false; for (const f of ff) { ch = f.q.retune() | f.qn.retune() || ch; const ck = f.ck.read(x), pr = f.pr.read(x), cl = f.cl.read(x); let q = f.Q, qn;
@@ -260,7 +277,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         f.lc = ck; f.Q = q; if (qn == null) qn = q ? 0 : 1; ch = f.q.set(S.ok ? q : "z") || ch; ch = f.qn.set(S.ok ? qn : "z") || ch; } return ch; });
       c.rt.readout = () => ff.map((f, i) => `FF${i + 1}: Q = ${f.Q}`); } });
   /* 74HC595: serial in, 8-bit shift register + output latch */
-  def({ id: "74HC595", name: "74HC595 8-bit shift register with latch", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "QB,QC,QD,QE,QF,QG,QH,GND,QH',SRCLR,SRCLK,RCLK,OE,SER,QA,VCC", ds: "https://www.ti.com/lit/ds/symlink/sn74hc595.pdf",
+  def({ id: "74HC595", name: "74HC595 8-bit shift register with latch", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "QB,QC,QD,QE,QF,QG,QH,GND,QH',SRCLR,SRCLK,RCLK,OE,SER,QA,VCC",
     desc: "SER shifts in on each SRCLK rising edge (QA first … QH); RCLK rising copies the shift register to the outputs. SRCLR active low clears; OE active low enables QA–QH. QH' chains to the next chip. Outputs ±6 mA (VOH 4.3 V at 6 mA, 5 V); 70 mA total per chip.",
     build(c) { const S = powerIC(c, "HC"); const ser = c.din("SER", "HC", S), sck = c.din("SRCLK", "HC", S), rck = c.din("RCLK", "HC", S), clr = c.din("SRCLR", "HC", S), oe = c.din("OE", "HC", S);
       const Q = ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"].map((p) => c.dout(p, "HC", S)), q7 = c.dout("QH'", "HC", S); let sr = 0, lat = 0, ls = 0, lr = 0;
@@ -268,20 +285,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const en = !oe.read(x); Q.forEach((o, i) => { ch = o.retune() || ch; ch = o.set(!S.ok ? "z" : en ? (lat >> i) & 1 : "z") || ch; }); ch = q7.set(S.ok ? (sr >> 7) & 1 : "z") || ch; return ch; });
       // bit order: the first bit shifted in ends at QH after 8 clocks; the register is kept LSB = QA
       c.rt.readout = () => [`shift ${sr.toString(2).padStart(8, "0")} · out ${lat.toString(2).padStart(8, "0")} (QH…QA)`]; } });
-  def({ id: "74HC165", name: "74HC165 8-bit parallel-in serial-out", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "SH/LD,CLK,E,F,G,H,QHN,GND,QH,SER,A,B,C,D,CLKINH,VCC", ds: "https://www.ti.com/lit/ds/symlink/sn74hc165.pdf",
+  def({ id: "74HC165", name: "74HC165 8-bit parallel-in serial-out", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "SH/LD,CLK,E,F,G,H,QHN,GND,QH,SER,A,B,C,D,CLKINH,VCC",
     desc: "SH/LD low loads A–H; with SH/LD high each CLK rising edge (CLKINH low) shifts towards QH (H first out, SER fills A). Reads 8 buttons with 3 pins.",
     build(c) { const S = powerIC(c, "HC"); const ld = c.din("SH/LD", "HC", S), ck = c.din("CLK", "HC", S), inh = c.din("CLKINH", "HC", S), ser = c.din("SER", "HC", S), D = ["A", "B", "C", "D", "E", "F", "G", "H"].map((p) => c.din(p, "HC", S));
       const qh = c.dout("QH", "HC", S), qhn = c.dout("QHN", "HC", S); let sr = 0, lc = 0;
       c.logic((x) => { S.read(x); const k = ck.read(x) || inh.read(x); if (!ld.read(x)) { sr = 0; D.forEach((d, i) => (sr |= d.read(x) << i)); } else if (k && !lc) sr = ((sr << 1) & 0xff) | ser.read(x); lc = k;
         const h = (sr >> 7) & 1; return qh.retune() | qhn.retune() | qh.set(S.ok ? h : "z") | qhn.set(S.ok ? 1 - h : "z"); }); } });
   /* CD74HC4067: 16-channel analog multiplexer, R_on ~ 70 ohm at 4.5 V */
-  def({ id: "CD74HC4067", name: "CD74HC4067 16-channel analog mux", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "COM,I7,I6,I5,I4,I3,I2,I1,I0,S0,S1,GND,S3,S2,EN,I15,I14,I13,I12,I11,I10,I9,I8,VCC", ds: "https://www.ti.com/lit/ds/symlink/cd74hc4067.pdf",
+  def({ id: "CD74HC4067", name: "CD74HC4067 16-channel analog mux", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "HC", pins: "COM,I7,I6,I5,I4,I3,I2,I1,I0,S0,S1,GND,S3,S2,EN,I15,I14,I13,I12,I11,I10,I9,I8,VCC",
     desc: "Connects COM to channel S3..S0 (bidirectional, analog or digital). R_on ≈ 70 Ω at 4.5 V (≈ 120 Ω at 3.3 V). EN active low. Signals must stay between GND and VCC.",
     build(c) { const S = powerIC(c, "HC"); const sel = ["S0", "S1", "S2", "S3"].map((p) => c.din(p, "HC", S)), en = c.din("EN", "HC", S); const sw = []; for (let i = 0; i < 16; i++) sw.push(c.add(new C.Switch(c.n("COM"), c.n("I" + i), { Ron: 70, Roff: 1e11 }))); let ch0 = -1;
       c.logic((x) => { S.read(x); let k = -1; if (S.ok && !en.read(x)) k = sel.reduce((a, s, i) => a | (s.read(x) << i), 0); const ron = clamp(70 * Math.pow(4.5 / Math.max(S.vcc, 2), 1.5), 50, 500); let ch = false; sw.forEach((s, i) => { s.Ron = ron; ch = s.set(i === k) || ch; }); ch0 = k; return ch; });
       c.rt.readout = () => [ch0 >= 0 ? `COM ↔ I${ch0}` : "all off"]; } });
   /* NE555: internal 5k divider, comparators, flip-flop, discharge transistor, bipolar output stage */
-  def({ id: "NE555", name: "NE555 timer", cat: "Analog ICs", phase: 1, sym: "IC", fid: "V", pins: "GND,TRIG,OUT,RESET,CTRL,THRES,DISCH,VCC", ds: "https://www.ti.com/lit/ds/symlink/ne555.pdf",
+  def({ id: "NE555", name: "NE555 timer", cat: "Analog ICs", phase: 1, sym: "IC", fid: "V", pins: "GND,TRIG,OUT,RESET,CTRL,THRES,DISCH,VCC",
     desc: "Internal 3 × 5 kΩ divider: TRIG < VCC/3 sets, THRES > 2VCC/3 resets, RESET < 0.7 V forces low. Astable: f = 1.44/((R1 + 2R2) C), high time 0.693(R1+R2)C, low 0.693 R2 C. Output: bipolar, ≈ VCC − 1.4 V high at light load (3.3 V at 100 mA from 5 V), ±200 mA: marginal for 5 V CMOS inputs (use the CMOS TLC555 for logic). VCC 4.5–16 V.",
     build(c) { const S = c.supply("VCC", "GND", { vmin: 4.5, vmax: 18, vop: 16, iq: 0.006, vnom: 5 }); const vcc = S.vn, gn = S.gn, ctl = c.n("CTRL"), n13 = c.sim.node(c.id + ".third");
       c.add(new C.Resistor(vcc, ctl, 5000)); c.add(new C.Resistor(ctl, n13, 5000)); c.add(new C.Resistor(n13, gn, 5000));
@@ -292,13 +309,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.cross(th, () => [c.sim.v(ctl) - c.sim.v(gn)]); c.cross(tr, () => [c.sim.v(n13) - c.sim.v(gn)]);
       c.rt.readout = () => [`output ${q ? "high" : "low"}`]; } });
   /* SN74LVC245: octal bus transceiver, DIR, OE (active low), 5 V tolerant I/O */
-  def({ id: "SN74LVC245", name: "SN74LVC245 octal bus transceiver", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "LVC", pins: "DIR,A1,A2,A3,A4,A5,A6,A7,A8,GND,B8,B7,B6,B5,B4,B3,B2,B1,OE,VCC", ds: "https://www.ti.com/lit/ds/symlink/sn74lvc245a.pdf",
+  def({ id: "SN74LVC245", name: "SN74LVC245 octal bus transceiver", cat: "Logic ICs", phase: 1, sym: "IC", fid: "V", fam: "LVC", pins: "DIR,A1,A2,A3,A4,A5,A6,A7,A8,GND,B8,B7,B6,B5,B4,B3,B2,B1,OE,VCC",
     desc: "DIR high: A → B; low: B → A. OE active low. VCC 1.65–3.6 V with 5 V-tolerant inputs: at VCC = 3.3 V it safely turns 5 V signals into 3.3 V ones. ±24 mA outputs.",
     build(c) { const S = powerIC(c, "LVC"); const dir = c.din("DIR", "LVC", S), oe = c.din("OE", "LVC", S); const ch8 = []; for (let i = 1; i <= 8; i++) ch8.push({ ai: c.din("A" + i, "LVC", S, { nc: 0 }), bi: c.din("B" + i, "LVC", S, { nc: 0 }), ao: c.dout("A" + i, "LVC", S, { imax: 0.05 }), bo: c.dout("B" + i, "LVC", S, { imax: 0.05 }) });
       let lvEn = false; c.rt.bridges = () => (lvEn ? Array.from({ length: 8 }, (_, i) => [c.n("A" + (i + 1)), c.n("B" + (i + 1))]) : []);
       c.logic((x) => { S.read(x); const en = (lvEn = S.ok && !oe.read(x)), d = dir.read(x); let ch = false; for (const k of ch8) { ch = k.ao.retune() | k.bo.retune() || ch; if (!en) { ch = k.ao.set("z") || ch; ch = k.bo.set("z") || ch; } else if (d) { ch = k.ao.set("z") || ch; ch = k.bo.set(k.ai.read(x)) || ch; } else { ch = k.bo.set("z") || ch; ch = k.ao.set(k.bi.read(x)) || ch; } } return ch; }); } });
   /* TXS0108E: 8-bit bidirectional auto-direction level translator (pass FET + 10k pull-ups per side) */
-  def({ id: "TXS0108E", name: "TXS0108E 8-bit bidirectional level shifter", cat: "Logic ICs", phase: 1, sym: "IC", fid: "D", pins: "A1,VCCA,A2,A3,A4,A5,A6,A7,A8,OE,GND,B8,B7,B6,B5,B4,B3,B2,VCCB,B1", ds: "https://www.ti.com/lit/ds/symlink/txs0108e.pdf",
+  def({ id: "TXS0108E", name: "TXS0108E 8-bit bidirectional level shifter", cat: "Logic ICs", phase: 1, sym: "IC", fid: "D", pins: "A1,VCCA,A2,A3,A4,A5,A6,A7,A8,OE,GND,B8,B7,B6,B5,B4,B3,B2,VCCB,B1",
     desc: "VCCA 1.2–3.6 V ≤ VCCB 1.65–5.5 V. Each channel: pass transistor plus 10 kΩ pull-ups (when driven high) on both sides, so either side can drive. Edge accelerators are not modelled. Not for loads below 50 kΩ (pull-downs, LEDs): the 10 kΩ pull-up loses.",
     build(c) { const SA = c.supply("VCCA", "GND", { vmin: 1.2, vmax: 4.6, vop: 3.6 }), SB = c.supply("VCCB", "GND", { vmin: 1.65, vmax: 6.5, vop: 5.5 }); const oe = c.n("OE"); const chs = [];
       for (let i = 1; i <= 8; i++) { const a = c.n("A" + i), b = c.n("B" + i), pa = c.add(new C.Switch(a, SA.vn, { Ron: 1e4, Roff: 1e12 })), pb = c.add(new C.Switch(b, SB.vn, { Ron: 1e4, Roff: 1e12 })), pass = c.add(new C.Switch(a, b, { Ron: 1e12, Roff: 1e12 })); chs.push({ a, b, pa, pb, pass }); }
@@ -309,6 +326,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* ================================================================ project -> simulator
      project: { parts: [{ ref, type, props, pins: { pinName: netName } }], settings: { TA, dtMax } }
      A net named GND (or touching a ground symbol) is node 0. Unconnected pins get no node. */
+  /* current flowing INTO each part at each of its nodes, from the elements the part is made of (KCL per part):
+     Map(partRef -> Map(node -> amps)). Used to animate current flow and heating on the schematic. */
+  P.pinCurrents = function (sim) { const m = new Map(), add = (part, n, I) => { if (n == null || !isFinite(I)) return; let pm = m.get(part); if (!pm) m.set(part, (pm = new Map())); pm.set(n, (pm.get(n) || 0) + I); };
+    for (const e of sim.els) { if (!e.part) continue; let pr = null;
+      try { if (e instanceof C.Resistor || e instanceof C.Switch || e instanceof C.DropSwitch) { const I = e.cur(sim); pr = [[e.a, I], [e.b, -I]]; }
+        else if (e instanceof C.Diode) { const I = e.cur(sim); pr = [[e.A != null ? e.A : e.a, I], [e.k, -I]]; }
+        else if (e instanceof C.Capacitor || e instanceof C.Inductor) pr = [[e.a, e.in], [e.b, -e.in]];
+        else if (e instanceof C.DCMotor || e instanceof C.Coil) pr = [[e.a, e.i], [e.b, -e.i]];
+        else if (e instanceof C.VSource) { const o = e.out(sim); pr = [[e.a, -o], [e.b, o]]; }
+        else if (e instanceof C.ISource) { const I = typeof e.Iv === "function" ? e.Iv(sim.t) : e.Iv; pr = [[e.a, I], [e.b, -I]]; }
+        else if (e instanceof C.Drive) { if (e.on) { const I = e.cur(sim); pr = [[e.a, -I], [e.ref, I]]; } }
+        else if (e instanceof C.BJT) { const r = e.currents(sim); pr = [[e.c, r.ic], [e.b, r.ib], [e.e, -(r.ic + r.ib)]]; }
+        else if (e instanceof C.MOSFET) { const I = e.current(sim); pr = [[e.d, I], [e.s, -I]]; } } catch (err) { pr = null; }
+      if (pr) for (const [n, I] of pr) add(e.part, n, I); }
+    return m; };
   P.build = function (project, o = {}) {
     const st = project.settings || {}, sim = new C.Sim({ TA: st.TA != null ? +st.TA : 25, dtMax: st.dtMax ? parseSI(st.dtMax) : 1e-3 });
     const net = new Map(); net.set("GND", 0);
@@ -325,6 +357,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     for (const r of Object.values(rts)) if (r.link) r.link(rts);
     sim.nodeName = []; for (const [k, v] of net) sim.nodeName[v] = sim.nodeName[v] || k;
     sim.netV = (nn, x) => (net.has(nn) ? sim.v(net.get(nn), x) : NaN);
+    sim.pinI = () => P.pinCurrents(sim);
     return sim;
   };
 })(FS);

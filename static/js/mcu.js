@@ -18,7 +18,6 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const F33 = (tol) => ({ name: tol ? "3.3 V CMOS, 5 V tolerant" : "3.3 V CMOS (NOT 5 V tolerant)", vih: () => 2.0, vil: () => 0.8, ron: () => 60, clamp: !tol, tol: tol ? 5.5 : 0, vmax: 3.6, imax: 0.012 });
   const BOARDS = {
     PICO2: { name: "Raspberry Pi Pico 2 (RP2350)", mcu: "RP2350", f: 150e6, vdd: 3.3, logic: 3.3, adcBits: 12, adcRef: 3.3, langs: ["py", "ino", "c"], bod: 2.7, iq: 0.025,
-      ds: "https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf",
       pins: [...range(0, 22).map((i) => "GP" + i), "GP26", "GP27", "GP28", "VBUS", "VSYS", "3V3", "3V3_EN", "RUN", "ADC_VREF", "AGND", "GND"],
       gpio: (n) => { const m = /^GP(\d+)$/.exec(n); return m ? +m[1] : null; }, num: (i) => "GP" + i, led: 25, ft: () => true, adc: { 26: 0, 27: 1, 28: 2 }, drive: 60, imax: 0.012,
       i2c: { 0: { sda: [0, 4, 8, 12, 16, 20], scl: [1, 5, 9, 13, 17, 21] }, 1: { sda: [2, 6, 10, 14, 18, 26], scl: [3, 7, 11, 15, 19, 27] } },
@@ -26,19 +25,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       uart: { 0: { tx: [0, 12, 16, 28], rx: [1, 13, 17] }, 1: { tx: [4, 8, 20], rx: [5, 9, 21] } },
       desc: "RP2350 dual Cortex-M33 at 150 MHz, 520 kB RAM. GPIO 3.3 V, 5 V tolerant while IOVDD is powered (V_IH 2.0 V); default drive 4 mA (up to 12 mA), 50 mA total. ADC: 12-bit on GP26–28 (ADC0–2), reference 3.3 V; read_u16() scales to 16 bits. Power: USB 5 V on VBUS → Schottky → VSYS (1.8–5.5 V) → buck → 3V3 (≤ 300 mA for your circuits). The on-board LED is GP25 (Pin('LED'))." },
     ESP32S3: { name: "ESP32-S3-DevKitC-1", mcu: "ESP32-S3", f: 240e6, vdd: 3.3, logic: 3.3, adcBits: 12, adcRef: 3.1, langs: ["py", "ino", "c"], bod: 2.45, iq: 0.08,
-      ds: "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf",
       pins: [...range(0, 21).map((i) => "IO" + i), ...range(35, 48).map((i) => "IO" + i), "5V", "3V3", "GND", "EN", "TX", "RX"],
       gpio: (n) => { if (n === "TX") return 43; if (n === "RX") return 44; const m = /^IO(\d+)$/.exec(n); return m ? +m[1] : null; }, num: (i) => (i === 43 ? "TX" : i === 44 ? "RX" : "IO" + i), led: 48, ft: () => false,
       adc: Object.fromEntries(range(1, 20).map((i) => [i, i <= 10 ? i - 1 : 10 + i - 11])), drive: 30, imax: 0.04, matrix: true, wire: [8, 9], uart0: [43, 44],
       desc: "Dual-core Xtensa LX7 at 240 MHz. GPIO 3.3 V and NOT 5 V tolerant (V_IH 0.75 VDD = 2.48 V; a 5 V signal drives current into the chip through the ESD diodes: use a divider or level shifter). Default drive 20 mA (up to 40 mA). GPIO matrix: I2C, SPI, UART on any pins (Arduino Wire default SDA 8, SCL 9). ADC1 on GPIO1–10, ADC2 on 11–20 (ADC2 is unavailable while Wi-Fi runs); with 11 dB attenuation the useful range is about 0.1–3.1 V and the curve is nonlinear near both ends. Strapping pins 0, 3, 45, 46." },
     G431: { name: "NUCLEO-G431KB (STM32G431)", mcu: "STM32G431KB", f: 170e6, vdd: 3.3, logic: 3.3, adcBits: 12, adcRef: 3.3, langs: ["py", "ino", "c"], bod: 2.0, iq: 0.03,
-      ds: "https://www.st.com/resource/en/datasheet/stm32g431kb.pdf",
       pins: ["PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7", "PA8", "PA9", "PA10", "PA11", "PA12", "PA15", "PB0", "PB3", "PB4", "PB5", "PB6", "PB7", "PB8", "PF0", "PF1", "5V", "3V3", "VIN", "GND", "NRST"],
       gpio: (n) => { const m = /^P([ABF])(\d+)$/.exec(n); return m ? { A: 0, B: 16, F: 80 }[m[1]] + +m[2] : null; }, num: (i) => "P" + (i >= 80 ? "F" : i >= 16 ? "B" : "A") + (i % 16), led: 24, ft: (i) => ![4, 5].includes(i), matrix: true,
       adc: { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 16: 8, 80: 9, 81: 10 }, drive: 30, imax: 0.02, wire: [23, 22],
       desc: "Cortex-M4F at 170 MHz with maths accelerators, 5 V tolerant (FT) pins except PA4/PA5 (analog TT pins), 20 mA per pin. 12-bit ADCs (0–3.3 V), DACs, comparators, op-amps, FDCAN. The board's LED LD2 is PB8. 5 V from USB; 3V3 from the on-board LDO (500 mA)." },
     UNO: { name: "Arduino Uno R3 (ATmega328P)", mcu: "ATmega328P", f: 16e6, vdd: 5, logic: 5, adcBits: 10, adcRef: 5, langs: ["ino", "c"], bod: 2.7, iq: 0.045, int16: true,
-      ds: "https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf",
       pins: [...range(0, 13).map((i) => "D" + i), ...range(0, 5).map((i) => "A" + i), "5V", "3V3", "VIN", "GND", "AREF", "IOREF", "RESET"],
       gpio: (n) => { let m = /^D(\d+)$/.exec(n); if (m) return +m[1]; m = /^A(\d)$/.exec(n); return m ? 14 + +m[1] : null; }, num: (i) => (i >= 14 ? "A" + (i - 14) : "D" + i), led: 13, ft: () => true,
       adc: { 14: 0, 15: 1, 16: 2, 17: 3, 18: 4, 19: 5 }, drive: 30, imax: 0.02, imaxAbs: 0.04, pwm: { 3: 490, 5: 980, 6: 980, 9: 490, 10: 490, 11: 490 }, ints: { 2: 0, 3: 1 },
@@ -99,7 +95,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         scan() { return this.ok ? B.i2cScan(self.sim, this) : []; } }; }
     spiBus(id, sck, mosi, miso, freq, mode) { const k = this.pin(sck), o = this.pin(mosi), i = miso != null ? this.pin(miso) : null; [k, o].forEach((p) => { p.mode = "out"; p.level = mode >= 2 ? 1 : 0; this.apply(p); }); if (i) { i.mode = "in"; this.apply(i); }
       const self = this; return { sck: k.node, mosi: o.node, miso: i ? i.node : null, freq: freq || 1e6, mode: mode | 0, master: this.c.rt, vhi: this.vdd(),
-        * xfer(bytes) { if (k.node == null || o.node == null) return bytes.map(() => 0xff); while (self.sync()) yield SYNC; const r = B.spi(self.sim, this, Array.from(bytes)); self.clock += r.dur + 1e-6; return r.data; } }; }
+        * xfer(bytes) { if (k.node == null) return bytes.map(() => 0xff); /* MOSI may stay unwired for read-only chips */ while (self.sync()) yield SYNC; const r = B.spi(self.sim, this, Array.from(bytes)); self.clock += r.dur + 1e-6; return r.data; } }; }
     uart(id, tx, rx, baud) { const key = id + ":" + tx; let u = this.uarts[key]; const self = this;
       if (!u) { const pt = tx != null ? this.pin(tx) : null, pr = rx != null ? this.pin(rx) : null; if (pt) { pt.mode = "out"; pt.level = 1; this.apply(pt); } if (pr) { pr.mode = "in"; pr.pull = 1; this.apply(pr); }
         u = this.uarts[key] = { baud: baud || 9600, rx: pr ? pr.node : null, tx: pt ? pt.node : null, q: [], pt, pr,

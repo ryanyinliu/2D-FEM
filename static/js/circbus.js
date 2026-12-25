@@ -80,7 +80,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* ---------------------------------------------------------------- SPI */
   /* master call: bus = { sck, mosi, miso, mode, freq, master }, cs = the node of the chip-select line (a GPIO the program drives);
      bytes out -> bytes in. The device answers if its CS pin is on that net and the net is low. */
-  B.spi = function (sim, bus, out, o = {}) { const sck = B.reach(sim, bus.sck), mosi = B.reach(sim, bus.mosi); const f = bus.freq || 1e6, dur = out.length * 8 / f;
+  B.spi = function (sim, bus, out, o = {}) { const sck = B.reach(sim, bus.sck), mosi = bus.mosi != null ? B.reach(sim, bus.mosi) : new Set(); const f = bus.freq || 1e6, dur = out.length * 8 / f;
     const devs = B.find(sim, "spi", "sck", sck).filter((r) => mosi.has(r.spi.mosi) || r.spi.mosi == null);
     const sel = devs.filter((r) => { const cs = r.spi.cs; return cs != null && sim.v(cs) < 0.8; });
     const ent = B.log(sim, { bus: "SPI", sck: bus.sck, f, mode: bus.mode | 0, mosi: Array.from(out), miso: [], dur, who: bus.master ? bus.master.ref : "" });
@@ -155,7 +155,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* ================================================================ Phase 2 devices */
   const supply33 = (c, o = {}) => c.supply(o.vcc || "VCC", o.gnd || "GND", { vmin: o.vmin || 2.3, vmax: o.vmax || 6, vop: o.vop || 5.5, iq: o.iq || 1e-3, vnom: 3.3 });
   /* --- PCA9685 16-channel 12-bit PWM (servo driver) */
-  def({ id: "PCA9685", name: "PCA9685 16-channel PWM / servo driver", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VCC,GND,SDA,SCL,OE,A0,A1,A2,A3,A4,A5,V+," + Array.from({ length: 16 }, (_, i) => "PWM" + i).join(","), ds: "https://www.nxp.com/docs/en/data-sheet/PCA9685.pdf",
+  def({ id: "PCA9685", name: "PCA9685 16-channel PWM / servo driver", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VCC,GND,SDA,SCL,OE,A0,A1,A2,A3,A4,A5,V+," + Array.from({ length: 16 }, (_, i) => "PWM" + i).join(","),
     desc: "I2C address 0x40 + A5…A0. Internal 25 MHz oscillator: f_PWM = 25 MHz / (4096 (PRE_SCALE + 1)) (PRE_SCALE 0xFE: 121 for 50 Hz servos; writable only while MODE1 SLEEP = 1). Each channel has 12-bit ON and OFF counts (LEDn_ON_L 0x06 + 4n). MODE1 starts with SLEEP set (0x11): clear it and wait 500 µs. AI (auto-increment) bit 5. Outputs totem-pole 25 mA (MODE2 OUTDRV) or open-drain; OE low enables. Breakout boards add 220 Ω series resistors and a V+ servo rail.",
     build(c) { const S = supply33(c, { vmin: 2.3, vmax: 6, iq: 6e-3 }); const regs = new Uint8Array(256); regs[0] = 0x11; regs[1] = 0x04; regs[0xfe] = 0x1e; for (let i = 0; i < 16; i++) regs[0x09 + 4 * i] = 0x10;   // full OFF at reset
       const D = B.i2cRegs(c, S, { addr: B.addrPins(c, 0x40, ["A0", "A1", "A2", "A3", "A4", "A5"]), regs, fam: Object.assign({}, P.FAM.CMOS, { tol: 5.5, clamp: false }), tol: 5.5, fmax: 1e6,
@@ -174,7 +174,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.event((t) => { if (!awake(t)) return wake > t ? wake : Infinity; const T = period(), n = t / T * 4096; let best = Infinity; for (let i = 0; i < 16; i++) { const k = chan(i); if (k.fullOn || k.fullOff) continue; for (const cnt of [k.on, k.off]) { const j = Math.floor((n + 1e-6 - cnt) / 4096) + 1, te = (j * 4096 + cnt) / 4096 * T; best = Math.min(best, te); } } return best; });   // next count edge strictly after now, in absolute counts
       c.rt.readout = () => [`${(1 / period()).toFixed(1)} Hz · ${regs[0] & 0x10 ? "SLEEP" : "running"}`, Array.from({ length: 16 }, (_, i) => chan(i)).map((k, i) => (k.fullOff ? "" : `${i}:${((((k.off - k.on) + 4096) % 4096) / 4096 * period() * 1e6).toFixed(0)}µs`)).filter(Boolean).slice(0, 6).join(" ")]; } });
   /* --- MCP23017 16-bit I/O expander (IOCON.BANK = 0 register map) */
-  def({ id: "MCP23017", name: "MCP23017 16-bit I/O expander", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "GPB0,GPB1,GPB2,GPB3,GPB4,GPB5,GPB6,GPB7,VDD,VSS,NC,SCK,SDA,NC2,A0,A1,A2,RESET,INTB,INTA,GPA0,GPA1,GPA2,GPA3,GPA4,GPA5,GPA6,GPA7", ds: "https://ww1.microchip.com/downloads/en/devicedoc/20001952c.pdf",
+  def({ id: "MCP23017", name: "MCP23017 16-bit I/O expander", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "GPB0,GPB1,GPB2,GPB3,GPB4,GPB5,GPB6,GPB7,VDD,VSS,NC,SCK,SDA,NC2,A0,A1,A2,RESET,INTB,INTA,GPA0,GPA1,GPA2,GPA3,GPA4,GPA5,GPA6,GPA7",
     desc: "Address 0x20 + A2 A1 A0 (the pins must be tied: they are not pulled internally). Registers (BANK 0): IODIRA/B 0x00/0x01 (1 = input, reset 0xFF), IPOLA/B, GPINTENA/B 0x04/05, DEFVAL, INTCON, IOCON 0x0A, GPPUA/B 0x0C/0x0D (100 kΩ pull-ups), INTFA/B 0x0E/0F, INTCAPA/B, GPIOA/B 0x12/0x13, OLATA/B 0x14/0x15. Outputs 25 mA. VDD 1.8–5.5 V. RESET active low (tie high).",
     build(c) { const S = c.supply("VDD", "VSS", { vmin: 1.8, vmax: 6, vop: 5.5, iq: 1e-3, vnom: 3.3 }); const regs = new Uint8Array(0x16); regs[0] = regs[1] = 0xff; let intcap = [0, 0], intf = [0, 0], prev = [0, 0];
       const pins = ["A", "B"].map((p) => Array.from({ length: 8 }, (_, i) => "GP" + p + i)); const ins = pins.map((pp) => pp.map((p) => c.din(p, "CMOS", S, { nc: 0 }))), outs = pins.map((pp) => pp.map((p) => c.dout(p, "CMOS", S, { imax: 0.025 }))), pulls = pins.map((pp) => pp.map((p) => c.add(new C.Switch(c.n(p), S.vn, { Ron: 1e5, Roff: 1e12 }))));
@@ -189,7 +189,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const odr = regs[0x0a] & 0x04, pol = regs[0x0a] & 0x02, act = intf[k] !== 0; ch = ints[k].set(odr ? (act ? 0 : "z") : act ? (pol ? 1 : 0) : pol ? 0 : 1) || ch; } return ch; });
       c.rt.readout = () => [`A dir ${regs[0].toString(2).padStart(8, "0")} out ${regs[0x14].toString(2).padStart(8, "0")} in ${port(0).toString(2).padStart(8, "0")}`, `B dir ${regs[1].toString(2).padStart(8, "0")} out ${regs[0x15].toString(2).padStart(8, "0")} in ${port(1).toString(2).padStart(8, "0")}`]; } });
   /* --- TCA9548A 8-channel I2C mux */
-  def({ id: "TCA9548A", name: "TCA9548A 1-to-8 I2C multiplexer", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "A0,A1,RESET,SD0,SC0,SD1,SC1,SD2,SC2,SD3,SC3,GND,SD4,SC4,SD5,SC5,SD6,SC6,SD7,SC7,A2,SCL,SDA,VCC", ds: "https://www.ti.com/lit/ds/symlink/tca9548a.pdf",
+  def({ id: "TCA9548A", name: "TCA9548A 1-to-8 I2C multiplexer", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "A0,A1,RESET,SD0,SC0,SD1,SC1,SD2,SC2,SD3,SC3,GND,SD4,SC4,SD5,SC5,SD6,SC6,SD7,SC7,A2,SCL,SDA,VCC",
     desc: "Address 0x70 + A2 A1 A0. One control byte: bit n connects downstream channel n (SDn/SCn) to the upstream SDA/SCL (several bits = several channels at once). Used to talk to several sensors with the same fixed address. Every downstream channel needs its own pull-ups; channels may be pulled up to a different voltage (it is also a level translator). Pass-gate: 5 V tolerant.",
     build(c) { const S = c.supply("VCC", "GND", { vmin: 1.65, vmax: 6, vop: 5.5, iq: 20e-6, vnom: 3.3 }); let ctl = 0; const rst = c.has("RESET") ? c.din("RESET", "CMOS", S) : null;
       B.i2cRegs(c, S, { addr: B.addrPins(c, 0x70, ["A0", "A1", "A2"]), fam: Object.assign({}, P.FAM.CMOS, { clamp: false, tol: 5.5 }), tol: 5.5, raw: { write: (b) => { ctl = b[b.length - 1] & 0xff; }, read: (n) => Array(n).fill(ctl) } });
@@ -197,7 +197,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.rt.bridges = () => { const out = []; if (!S.read()) return out; for (let i = 0; i < 8; i++) if ((ctl >> i) & 1) out.push([c.n("SDA"), c.n("SD" + i)], [c.n("SCL"), c.n("SC" + i)]); return out; };
       c.rt.readout = () => [`channels ${ctl.toString(2).padStart(8, "0")}`]; } });
   /* --- ADS1115 16-bit delta-sigma ADC with PGA */
-  def({ id: "ADS1115", name: "ADS1115 16-bit ADC (4 ch, PGA)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "ADDR,ALERT,GND,AIN0,AIN1,AIN2,AIN3,VDD,SDA,SCL", ds: "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
+  def({ id: "ADS1115", name: "ADS1115 16-bit ADC (4 ch, PGA)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "ADDR,ALERT,GND,AIN0,AIN1,AIN2,AIN3,VDD,SDA,SCL",
     desc: "Address 0x48 (ADDR to GND), 0x49 VDD, 0x4A SDA, 0x4B SCL. Pointer register: 0 conversion, 1 config (reset 0x8583: single-shot, AIN0−AIN1, ±2.048 V), 2/3 thresholds. Config bits: OS (start), MUX[14:12], PGA[11:9] (±6.144, 4.096, 2.048, 1.024, 0.512, 0.256 V), MODE, DR[7:5] (8–860 SPS). Result = 32768 × V/FS, 16-bit two's complement. Conversion takes 1/DR. Inputs must stay within GND − 0.3 V and VDD + 0.3 V even when the FS range is larger. Words are big-endian.",
     build(c) { const S = c.supply("VDD", "GND", { vmin: 2, vmax: 5.5, vop: 5.5, iq: 150e-6, vnom: 3.3 }); let cfg = 0x8583, conv = 0, lo = 0x8000, hi = 0x7fff, busyUntil = 0, pend = false;
       const addr = () => { const a = c.sim.v(c.n("ADDR")), vd = S.vcc; if (!c.has("ADDR")) return 0x48; const n = c.n("ADDR"); if (n === c.n("SDA")) return 0x4a; if (n === c.n("SCL")) return 0x4b; return a > vd / 2 ? 0x49 : 0x48; };
@@ -213,7 +213,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.check(() => { for (const p of ["AIN0", "AIN1", "AIN2", "AIN3"]) { const v = c.v(p) - c.v("GND"); if (c.has(p) && (v > c.v("VDD") - c.v("GND") + 0.3 || v < -0.3)) c.warn("rng" + p, `${p} at ${v.toFixed(2)} V is outside GND − 0.3 V … VDD + 0.3 V: the input clamps conduct`, "danger"); } });
       c.rt.readout = () => [`last ${((conv << 16) >> 16)} = ${(((conv << 16) >> 16) / 32768 * FS_[(cfg >> 9) & 7]).toFixed(5)} V`]; } });
   /* --- MCP3008 10-bit SPI ADC */
-  def({ id: "MCP3008", name: "MCP3008 10-bit ADC (8 ch, SPI)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "CH0,CH1,CH2,CH3,CH4,CH5,CH6,CH7,DGND,CS,DIN,DOUT,CLK,AGND,VREF,VDD", ds: "https://ww1.microchip.com/downloads/en/DeviceDoc/21295d.pdf",
+  def({ id: "MCP3008", name: "MCP3008 10-bit ADC (8 ch, SPI)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "CH0,CH1,CH2,CH3,CH4,CH5,CH6,CH7,DGND,CS,DIN,DOUT,CLK,AGND,VREF,VDD",
     desc: "SPI mode 0 or 3. The usual 3-byte frame: send 0x01 (start), then (SGL/DIFF << 7 | channel << 4), then 0x00; the reply's last 10 bits are the result: N = 1024 V_IN / V_REF. Clock 1.35 MHz at 2.7 V, 3.6 MHz at 5 V. VDD 2.7–5.5 V. The input has a 20 pF sample capacitor: a source impedance above ~1 kΩ needs a slower clock.",
     build(c) { const S = c.supply("VDD", "DGND", { vmin: 2.7, vmax: 7, vop: 5.5, iq: 0.5e-3, vnom: 3.3 }); c.add(new C.Resistor(c.n("AGND"), c.n("DGND"), 0.01)); for (let i = 0; i < 8; i++) c.add(new C.Resistor(c.n("CH" + i), S.gn, 1e9));
       let last = 0; B.spiDev(c, S, { cs: "CS", sck: "CLK", mosi: "DIN", miso: "DOUT", fam: P.FAM.CMOS, tol5: false, fmax: 3.6e6, api: { *bitSession() { // bit by bit: start bit, SGL/DIFF, D2 D1 D0, sample, null bit, B9 … B0
@@ -222,7 +222,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             yield 0; for (let k = 9; k >= 0; k--) yield (last >> k) & 1; for (;;) yield 0; } } } });
       c.rt.readout = () => [`last result ${last}`]; } });
   /* --- ADS1256 24-bit ADC */
-  def({ id: "ADS1256", name: "ADS1256 24-bit ADC (8 ch, PGA, SPI)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "D", pins: "AVDD,AGND,VREFN,VREFP,AINCOM,AIN0,AIN1,AIN2,AIN3,AIN4,AIN5,AIN6,AIN7,SYNC,CLKIN,CS,DRDY,DOUT,DIN,SCLK,DVDD,DGND", ds: "https://www.ti.com/lit/ds/symlink/ads1256.pdf",
+  def({ id: "ADS1256", name: "ADS1256 24-bit ADC (8 ch, PGA, SPI)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "D", pins: "AVDD,AGND,VREFN,VREFP,AINCOM,AIN0,AIN1,AIN2,AIN3,AIN4,AIN5,AIN6,AIN7,SYNC,CLKIN,CS,DRDY,DOUT,DIN,SCLK,DVDD,DGND",
     desc: "SPI mode 1, ≤ f_CLKIN/4 (1.92 MHz with 7.68 MHz). Commands: WAKEUP 0x00, RDATA 0x01, RDATAC 0x03, SDATAC 0x0F, RREG 0x1r + count−1, WREG 0x5r + count−1, SELFCAL 0xF0, SYNC 0xFC, RESET 0xFE. Registers: STATUS 0 (ID 3 in bits 7:4), MUX 1 (PSEL << 4 | NSEL, 8 = AINCOM), ADCON 2 (PGA 1–64), DRATE 3 (0xF0 = 30 kSPS … 0x03 = 2.5 SPS). Result = 2^23 × V_IN · PGA / (2 V_REF), 24-bit two's complement, MSB first. DRDY goes low when data is ready. AVDD 5 V, DVDD 1.8–3.6 V.",
     build(c) { const S = c.supply("AVDD", "AGND", { vmin: 4.75, vmax: 5.5, vop: 5.25, iq: 38e-3, vnom: 5 }), SD = c.supply("DVDD", "DGND", { vmin: 1.8, vmax: 3.6, vop: 3.6, iq: 1e-3, vnom: 3.3 });
       const regs = [0x30, 0x01, 0x20, 0xf0, 0, 0, 0, 0, 0, 0, 0]; let data = 0, nextRdy = 0, rdy = false, cont = false; const RATES = { 0xf0: 30000, 0xe0: 15000, 0xd0: 7500, 0xc0: 3750, 0xb0: 2000, 0xa1: 1000, 0x92: 500, 0x82: 100, 0x72: 60, 0x63: 50, 0x53: 30, 0x43: 25, 0x33: 15, 0x23: 10, 0x13: 5, 0x03: 2.5 };
@@ -235,7 +235,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           (io) => { if (cont) { conv(); rdy = false; io.out((data >> 16) & 0xff, (data >> 8) & 0xff, data & 0xff); } }) } });
       c.logic((x, t) => { SD.read(x); if (t >= nextRdy) { nextRdy = t + 1 / (RATES[regs[3]] || 30000); rdy = true; } return drdy.set(rdy ? 0 : 1); }); c.event((t) => (nextRdy > t ? nextRdy : t + 1e-3)); } });
   /* --- MCP4725 12-bit DAC */
-  def({ id: "MCP4725", name: "MCP4725 12-bit DAC (I2C)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VOUT,VSS,VDD,SDA,SCL,A0", ds: "https://ww1.microchip.com/downloads/en/devicedoc/22039d.pdf",
+  def({ id: "MCP4725", name: "MCP4725 12-bit DAC (I2C)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VOUT,VSS,VDD,SDA,SCL,A0",
     desc: "Address 0x60 + A0 (Adafruit/SparkFun boards: 0x62 or 0x60). V_OUT = VDD × D / 4096 (rail-to-rail, 25 mA short-circuit limited, settling 6 µs). Fast write: 2 bytes (PD1 PD0 D11–D8, D7–D0). Write DAC register: 0x40, D11–D4, D3–D0 << 4; 0x60 also stores it in EEPROM (powers up with that value, 50 ms write). Read returns 5 bytes: status, DAC, EEPROM.",
     build(c) { const S = c.supply("VDD", "VSS", { vmin: 2.7, vmax: 6, vop: 5.5, iq: 0.4e-3, vnom: 3.3 }); let d = 0, ee = c.num("ee", 0) | 0, pd = 0, eeBusy = 0; d = ee; const o = c.add(new C.Drive(c.n("VOUT"), S.gn, { Ron: 1, V: 0 }));
       B.i2cRegs(c, S, { addr: B.addrPins(c, 0x60, ["A0"]), fam: P.FAM.CMOS, tol5: true, fmax: 3.4e6, raw: { write: (b) => { if (!b.length) return; const t = b[0] >> 5;
@@ -245,23 +245,23 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.rt.readout = () => [`D = ${d} → ${(S.vcc * d / 4096).toFixed(4)} V`]; } });
   /* --- INA219 / INA226 / INA228 current-power monitors (the breakouts include a shunt between VIN+ and VIN-) */
   function inaDev(id, name, o) {
-    def({ id, name, cat: "Bus ICs", phase: 2, sym: "IC", fid: o.fid || "V", pins: "VIN+,VIN-,VS,GND,SDA,SCL,A0,A1,ALERT", ds: o.ds, props: [{ k: "Rsh", label: "Shunt on the board", unit: "Ω", def: o.rsh }], desc: o.desc,
+    def({ id, name, cat: "Bus ICs", phase: 2, sym: "IC", fid: o.fid || "V", pins: "VIN+,VIN-,VS,GND,SDA,SCL,A0,A1,ALERT", props: [{ k: "Rsh", label: "Shunt on the board", unit: "Ω", def: o.rsh }], desc: o.desc,
       build(c) { const S = c.supply("VS", "GND", { vmin: o.vmin, vmax: 6, vop: 5.5, iq: 1e-3, vnom: 3.3 }); const sh = c.add(new C.Resistor(c.n("VIN+"), c.n("VIN-"), c.num("Rsh", +o.rsh), { P: 2, id: c.id + ".shunt" }));
         const st = { cfg: o.cfg0, cal: 0, alert: 0, lim: 0 }; const meas = () => ({ vsh: c.v("VIN+") - c.v("VIN-"), vbus: c.v("VIN-") - c.v("GND") });
         B.i2cRegs(c, S, Object.assign({ addr: B.addrPins(c, 0x40, ["A0", "A1"]), fam: Object.assign({}, P.FAM.CMOS, { clamp: false, tol: 6 }), tol: 6, fmax: 2.56e6 }, o.map(st, meas, c)));
         c.check(() => { const m = meas(); if (Math.abs(m.vsh) > o.vshMax) c.warn("rng", `shunt voltage ${(m.vsh * 1000).toFixed(1)} mV beyond ±${o.vshMax * 1000} mV: the reading saturates (use a smaller shunt)`, "warn"); if (m.vbus > o.vbusMax) c.warn("ovb", `bus voltage ${m.vbus.toFixed(1)} V above ${o.vbusMax} V`, "danger"); });
         c.rt.readout = () => { const m = meas(); return [`I = ${fmtSI(m.vsh / sh.R, "A")} · V_bus = ${m.vbus.toFixed(3)} V`]; }; } });
   }
-  inaDev("INA219", "INA219 current / power monitor (breakout)", { rsh: "0.1", vmin: 3, vshMax: 0.32, vbusMax: 26, cfg0: 0x399f, ds: "https://www.ti.com/lit/ds/symlink/ina219.pdf",
+  inaDev("INA219", "INA219 current / power monitor (breakout)", { rsh: "0.1", vmin: 3, vshMax: 0.32, vbusMax: 26, cfg0: 0x399f,
     desc: "Address 0x40 + A1 A0. 12-bit ADC. Registers (16-bit, MSB first): 0 config (reset 0x399F: 32 V range, ±320 mV PGA /8, 12-bit, continuous), 1 shunt voltage (10 µV/LSB, signed), 2 bus voltage (bits 15:3 × 4 mV; bit 1 CNVR, bit 0 OVF), 3 power, 4 current, 5 calibration. Current and power read 0 until the calibration register is written: Cal = trunc(0.04096/(Current_LSB · R_shunt)); Current = Shunt × Cal / 4096; Power LSB = 20 × Current_LSB. Breakout shunt 0.1 Ω: ±3.2 A.",
     map: (st, meas) => ({ words: true, rd: (p) => { const m = meas(); const sh = clamp(Math.round(m.vsh / 10e-6), -32000, 32000), bus = clamp(Math.round(m.vbus / 4e-3), 0, 8191); const cur = st.cal ? Math.trunc(sh * st.cal / 4096) : 0, pw = st.cal ? Math.trunc(Math.abs(cur) * bus / 5000) : 0;
       return [st.cfg, sh & 0xffff, (bus << 3) | 2, pw & 0xffff, cur & 0xffff, st.cal][p] != null ? [st.cfg, sh & 0xffff, (bus << 3) | 2, pw & 0xffff, cur & 0xffff, st.cal][p] : 0; }, wr: (p, v) => { if (p === 0) st.cfg = v & 0x8000 ? 0x399f : v; if (p === 5) st.cal = v & 0xfffe; } }) });
-  inaDev("INA226", "INA226 current / power monitor (16-bit)", { rsh: "0.1", vmin: 2.7, vshMax: 0.08192, vbusMax: 36, cfg0: 0x4127, ds: "https://www.ti.com/lit/ds/symlink/ina226.pdf",
+  inaDev("INA226", "INA226 current / power monitor (16-bit)", { rsh: "0.1", vmin: 2.7, vshMax: 0.08192, vbusMax: 36, cfg0: 0x4127,
     desc: "16-bit, shunt LSB 2.5 µV (±81.92 mV), bus LSB 1.25 mV (0–36 V). Registers: 0 config (0x4127), 1 shunt, 2 bus, 3 power (25 × Current_LSB), 4 current, 5 calibration (CAL = 0.00512/(Current_LSB · R)), 6 mask/enable, 7 alert limit, 0xFE manufacturer ID 0x5449 ('TI'), 0xFF die ID 0x2260.",
     map: (st, meas) => ({ words: true, rd: (p) => { const m = meas(), sh = clamp(Math.round(m.vsh / 2.5e-6), -32768, 32767), bus = clamp(Math.round(m.vbus / 1.25e-3), 0, 32767); const cur = st.cal ? Math.trunc(sh * st.cal / 2048) : 0, pw = st.cal ? Math.trunc(Math.abs(cur) * bus / 20000) : 0;
       return p === 0 ? st.cfg : p === 1 ? sh & 0xffff : p === 2 ? bus : p === 3 ? pw & 0xffff : p === 4 ? cur & 0xffff : p === 5 ? st.cal : p === 6 ? st.alert | 0x08 : p === 7 ? st.lim : p === 0xfe ? 0x5449 : p === 0xff ? 0x2260 : 0; },
       wr: (p, v) => { if (p === 0) st.cfg = v & 0x8000 ? 0x4127 : v; if (p === 5) st.cal = v & 0x7fff; if (p === 6) st.alert = v; if (p === 7) st.lim = v; } }) });
-  inaDev("INA228", "INA228 85 V 20-bit current / power / energy monitor", { rsh: "0.015", vmin: 2.7, vshMax: 0.16384, vbusMax: 85, cfg0: 0, fid: "D", ds: "https://www.ti.com/lit/ds/symlink/ina228.pdf",
+  inaDev("INA228", "INA228 85 V 20-bit current / power / energy monitor", { rsh: "0.015", vmin: 2.7, vshMax: 0.16384, vbusMax: 85, cfg0: 0, fid: "D",
     desc: "20-bit delta-sigma. Shunt LSB 312.5 nV (ADCRANGE 0, ±163.84 mV) or 78.125 nV; VBUS LSB 195.3125 µV (0–85 V); DIETEMP 7.8125 m°C. 24-bit registers (left-aligned, value << 4): 0x04 VSHUNT, 0x05 VBUS, 0x07 CURRENT, 0x08 POWER (40 bits? 24-bit, 3.2 × Current_LSB), 0x09 ENERGY (40-bit), 0x02 SHUNT_CAL = 13107.2e6 · Current_LSB · R_shunt, 0x3E MANUFACTURER_ID 0x5449, 0x3F DEVICE_ID 0x2281.",
     map: (st, meas, cc) => { let E = 0, tl = 0; const regBytes = { 0x00: 2, 0x01: 2, 0x02: 2, 0x03: 2, 0x04: 3, 0x05: 3, 0x06: 2, 0x07: 3, 0x08: 3, 0x09: 5, 0x0a: 5, 0x0b: 2, 0x3e: 2, 0x3f: 2 };
       const val = (p) => { const m = meas(), lsb = st.cfg & 0x10 ? 78.125e-9 : 312.5e-9, sh = clamp(Math.round(m.vsh / lsb), -524288, 524287), vb = clamp(Math.round(m.vbus / 195.3125e-6), 0, 524287), cl = st.cal ? st.cal / (13107.2e6 * 1) : 0;
@@ -271,7 +271,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const c_t = () => cc.sim.t; let ptr = 0;
       return { raw: { write: (b) => { ptr = b[0]; if (b.length >= 3) { const v = (b[1] << 8) | b[2]; if (ptr === 0) st.cfg = v; if (ptr === 2) st.cal = v & 0x7fff; } }, read: (n) => { const v = val(ptr), nb = regBytes[ptr] || 2, out = []; for (let k = 0; k < n; k++) out.push(k < nb ? Math.floor(v / Math.pow(256, nb - 1 - k)) & 0xff : 0); return out; } }, ptr: () => 0 }; } });
   /* --- HX711 load-cell ADC: bit-banged over PD_SCK / DOUT (works with digitalWrite / Pin.value toggling) */
-  def({ id: "HX711", name: "HX711 24-bit load-cell ADC", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VCC,GND,E+,E-,A+,A-,B+,B-,DT,SCK", ds: "https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf",
+  def({ id: "HX711", name: "HX711 24-bit load-cell ADC", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VCC,GND,E+,E-,A+,A-,B+,B-,DT,SCK",
     desc: "Module pins: E+/E− excitation (≈ 4.3 V from its regulator with VCC 5 V; ratiometric), A+/A− channel A (gain 128: ±20 mV full scale, or 64), B+/B− channel B (gain 32). DT (DOUT) goes low when a conversion is ready (10 SPS, or 80 SPS with RATE high). Then 24 clock pulses on SCK shift out the result MSB first (two's complement), and 1–3 more pulses pick the next channel/gain: 25 = A/128, 26 = B/32, 27 = A/64. Each SCK high must be < 50 µs; SCK held high > 60 µs powers the chip down.",
     build(c) { const S = c.supply("VCC", "GND", { vmin: 2.6, vmax: 5.5, vop: 5.5, iq: 1.5e-3, vnom: 5 }); const ex = c.add(new C.VSource(c.n("E+"), c.n("E-"), () => (S.vcc > 2.6 ? Math.min(4.3, S.vcc - 0.1) : 0), { R: 2, Ilim: 0.03 }));
       c.add(new C.Resistor(c.n("E-"), S.gn, 0.1)); void ex; const sck = c.din("SCK", "CMOS", S, { nc: 0 }), dt = c.dout("DT", "CMOS", S);
@@ -288,7 +288,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.event((t) => { const e = []; if (!ready && nextConv > t) e.push(nextConv); if (hiSince >= 0) e.push(hiSince + 60.5e-6); return e.length ? Math.min(...e) : Infinity; });
       c.rt.readout = () => [`last ${val} (gain ${gainSel === 2 ? 32 : gainSel === 3 ? 64 : 128})`, ready ? "data ready (DT low)" : "converting"]; } });
   /* --- NAU7802 24-bit I2C load-cell ADC */
-  def({ id: "NAU7802", name: "NAU7802 24-bit load-cell ADC (I2C)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "D", pins: "REFP,VIN1N,VIN1P,VIN2N,VIN2P,VBG,REFN,AVDD,DVDD,SDIO,SCLK,DRDY,AVSS,DVSS", ds: "https://www.nuvoton.com/resource-files/NAU7802%20Data%20Sheet%20V1.7.pdf",
+  def({ id: "NAU7802", name: "NAU7802 24-bit load-cell ADC (I2C)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "D", pins: "REFP,VIN1N,VIN1P,VIN2N,VIN2P,VBG,REFN,AVDD,DVDD,SDIO,SCLK,DRDY,AVSS,DVSS",
     desc: "Fixed address 0x2A. Start-up: write PU_CTRL (0x00) RR = 1 then 0, PUD = 1 (bit 1), wait for PUR (bit 3), PUA = 1 (bit 2); CTRL1 0x01: gain (bits 2:0, 1–128) and VLDO (bits 5:3, 2.4–4.5 V on AVDD); CTRL2 0x02: conversion rate (10–320 SPS) and CALS; result ADCO_B2..B0 at 0x12–0x14 (24-bit two's complement, full scale ±0.5 V_REF / gain), CR (bit 5 of PU_CTRL) = data ready. REVISION_ID 0x1F reads 0x0F.",
     build(c) { const S = c.supply("DVDD", "DVSS", { vmin: 2.7, vmax: 5.5, vop: 5.5, iq: 1e-3, vnom: 3.3 }); const regs = new Uint8Array(0x20); regs[0x1f] = 0x0f; let next = 0, ready = false, pur = 0;
       const vldo = () => [4.5, 4.2, 3.9, 3.6, 3.3, 3.0, 2.7, 2.4][(regs[1] >> 3) & 7]; const ldo = c.add(new C.VSource(c.n("AVDD"), c.n("AVSS"), () => (regs[0] & 0x84) ? vldo() : 0, { R: 1, Ilim: 0.01 })); void ldo;
@@ -298,7 +298,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const rate = () => [10, 20, 40, 80, 80, 80, 80, 320][(regs[2] >> 4) & 7];
       c.logic((x, t) => { S.read(x); if ((regs[0] & 0x16) === 0x16 && t >= next) { sample(); next = t + 1 / rate(); } return drdy.set(ready ? 1 : 0); }); c.event((t) => (next > t ? next : t + 0.01)); } });
   /* --- LS7366R 32-bit quadrature counter */
-  def({ id: "LS7366R", name: "LS7366R 32-bit quadrature counter (SPI)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "fCKO,fCKi,VSS,SS,SCK,MISO,MOSI,DFLAG,LFLAG,INDEX,B,A,CNT_EN,VDD", ds: "https://lsicsi.com/datasheets/LS7366R.pdf",
+  def({ id: "LS7366R", name: "LS7366R 32-bit quadrature counter (SPI)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "fCKO,fCKi,VSS,SS,SCK,MISO,MOSI,DFLAG,LFLAG,INDEX,B,A,CNT_EN,VDD",
     desc: "Counts quadrature A/B edges in hardware (×1, ×2 or ×4 by MDR0 bits 1:0) up to 40 MHz, so the microcontroller does not miss counts. SPI mode 0, IR byte = operation (bits 7:6: 00 CLR, 01 RD, 10 WR, 11 LOAD) | register (bits 5:3: 001 MDR0, 010 MDR1, 011 DTR, 100 CNTR, 101 OTR, 110 STR). E.g. 0x88 write MDR0 (0x03 = ×4), 0x90 write MDR1 (0x00 = 4-byte), 0x20 clear CNTR, 0x60 read CNTR (then 4 bytes), 0xE8 load CNTR into OTR. VDD 3–5.5 V.",
     build(c) { const S = c.supply("VDD", "VSS", { vmin: 3, vmax: 6, vop: 5.5, iq: 1e-3, vnom: 5 }); let mdr0 = 0, mdr1 = 0, dtr = 0, cntr = 0, otr = 0, str = 0, enc = null, base = 0, A = 0, Bq = 0;
       const a = c.din("A", "CMOS", S, { nc: 0 }), b = c.din("B", "CMOS", S, { nc: 0 });
@@ -314,7 +314,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           else if (op === 3) { if (rg === 4) { cntr = dtr; if (enc) base = enc.count(); } if (rg === 5) otr = snap(); } }, 0) } });
       c.rt.readout = () => [`CNTR ${count()} (×${mult()})`]; } });
   /* --- DS3231 RTC */
-  def({ id: "DS3231", name: "DS3231 precision RTC (I2C)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "32KHZ,VCC,INT/SQW,RST,GND,VBAT,SDA,SCL", props: [{ k: "start", label: "Time at simulation start", def: "2026-12-24 09:00:00" }], ds: "https://www.analog.com/media/en/technical-documentation/data-sheets/DS3231.pdf",
+  def({ id: "DS3231", name: "DS3231 precision RTC (I2C)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "32KHZ,VCC,INT/SQW,RST,GND,VBAT,SDA,SCL", props: [{ k: "start", label: "Time at simulation start", def: "2026-12-24 09:00:00" }],
     desc: "Fixed address 0x68. BCD registers: 0 seconds, 1 minutes, 2 hours (bit 6 = 12 h mode), 3 day (1–7), 4 date, 5 month (bit 7 century), 6 year; alarms 7–0xD; 0xE control (INTCN, RS, EOSC), 0xF status (OSF set at first power-up: clear it after setting the time), 0x11–0x12 temperature (°C, 0.25 °C steps, two's complement). Keeps time from VBAT when VCC is off. ±2 ppm.",
     build(c) { const S = c.supply("VCC", "GND", { vmin: 2.3, vmax: 6, vop: 5.5, iq: 0.2e-3, vnom: 3.3 }); const p0 = Date.parse((c.p.start || "2026-12-24 09:00:00").replace(" ", "T") + "Z") || 0; let off = 0, ctl = 0x1c, stat = 0x88, a1 = [0, 0, 0, 0], tset = 0;
       const now = () => new Date(p0 + (c.sim.t + off) * 1000), bcd = (v) => ((v / 10) | 0) << 4 | v % 10, unb = (b) => (b >> 4) * 10 + (b & 15);
@@ -327,7 +327,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       c.logic((x, t) => { S.read(x); const e = (ctl & 0x04) === 0, ph = (t % 1) < 0.5; return sqw.set(e ? (ph ? "z" : 0) : "z"); }); c.event((t) => ((ctl & 4) ? Infinity : Math.floor(t * 2 + 1) / 2));
       c.rt.readout = () => [now().toISOString().replace("T", " ").slice(0, 19)]; void tset; } });
   /* --- W25Q128 16 MB SPI flash */
-  def({ id: "W25Q128", name: "W25Q128JV 128 Mbit SPI flash", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "CS,DO,WP,GND,DI,CLK,HOLD,VCC", ds: "https://www.winbond.com/hq/product/code-storage-flash-memory/serial-nor-flash/?__locale=en&partNo=W25Q128JV",
+  def({ id: "W25Q128", name: "W25Q128JV 128 Mbit SPI flash", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "CS,DO,WP,GND,DI,CLK,HOLD,VCC",
     desc: "SPI mode 0/3, 133 MHz. 0x9F JEDEC ID → EF 40 18. 0x06 write enable (WEL) before every program or erase. 0x03 read (24-bit address), 0x0B fast read (+1 dummy), 0x02 page program (≤ 256 bytes, wraps within the page, 0.7 ms), 0x20 sector erase 4 kB (45 ms), 0xD8 block erase 64 kB (150 ms), 0xC7 chip erase (40 s), 0x05 status register 1 (bit 0 BUSY, bit 1 WEL). Programming can only change 1s into 0s: erase first. Erased bytes read 0xFF. VCC 2.7–3.6 V.",
     build(c) { const S = c.supply("VCC", "GND", { vmin: 2.7, vmax: 4, vop: 3.6, iq: 10e-6, vnom: 3.3 }); const mem = new Map(); let wel = false, busy = 0; const rd = (a) => (mem.has(a >>> 12) ? mem.get(a >>> 12)[a & 4095] : 0xff);
       const page = (a) => { const k = a >>> 12; if (!mem.has(k)) mem.set(k, new Uint8Array(4096).fill(0xff)); return mem.get(k); };

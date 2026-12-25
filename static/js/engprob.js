@@ -108,7 +108,7 @@
     ask: T`What is the output frequency $f$?`, unit: "Hz", tol: 0.02,
     formulas: [{ name: "555 astable", tex: T`t_H = \ln 2\,(R_1 + R_2)C,\quad t_L = \ln 2\,R_2 C,\quad f = \frac{1}{t_H + t_L} = \frac{1}{\ln 2\,(R_1 + 2R_2)\,C}`, vars: [[T`t_H, t_L`, "high and low times", T`\mathrm{s}`]] }],
     steps: [T`$t_H = 0.693 \times 7.8\ \mathrm{k\Omega} \times 100\ \mathrm{nF} = 0.541\ \mathrm{ms}$, $t_L = 0.693 \times 6.8\ \mathrm{k\Omega} \times 100\ \mathrm{nF} = 0.471\ \mathrm{ms}$.`, T`$f = 1 / 1.012\ \mathrm{ms}$.`], result: T`f \approx 988\ \mathrm{Hz},\ \text{duty} \approx 53\,\%`,
-    explain: "ln(2) appears because each half charges or discharges halfway between its start and its target (from 1/3 to 2/3 towards V_cc, or from 2/3 to 1/3 towards 0). The datasheet's 1.44 is 1/ln 2. The duty can never reach 50 % with this circuit because R₁ only charges." });
+    explain: "ln(2) appears because each half charges or discharges halfway between its start and its target (from 1/3 to 2/3 towards V_cc, or from 2/3 to 1/3 towards 0). The usual 1.44 factor is 1/ln 2. The duty can never reach 50 % with this circuit because R₁ only charges." });
 
   const i2cTr = (P) => 0.8473 * P.R * 1e3 * P.Cb * 1e-12 * 1e9;
   V["circ-uni-i2c"] = { params: [par("R", "Pull-up resistor R_p", "kΩ", 4.7, 1, 20, 0.1), par("Cb", "Bus capacitance C_b", "pF", 100, 20, 400, 5), par("lim", "Rise-time limit (400 kHz = 300)", "ns", 300, 120, 1000, 10)], ans: i2cTr,
@@ -148,7 +148,7 @@
     ask: T`What is the junction temperature $T_J$?`, unit: "°C", tol: 0.02,
     formulas: [{ name: "Conduction loss and thermal resistance", tex: T`P_D = I_D^2 R_{DS(on)},\qquad T_J = T_A + P_D\,\theta_{JA}`, vars: [[T`P_D`, "power dissipated", T`\mathrm{W}`], [T`\theta_{JA}`, "thermal resistance", T`^\circ\mathrm{C/W}`]] }],
     steps: [T`$P_D = 5.0^2 \times 0.035 = 0.875\ \mathrm{W}$.`, T`$T_J = 25 + 0.875 \times 62$.`], result: T`T_J \approx 79\ ^\circ\mathrm{C}`,
-    explain: "Well below the 175 °C maximum. R_DS(on) depends on the gate voltage: driven from 3.3 V instead of 5 V the IRLZ44N's resistance roughly doubles, and R_DS(on) also rises about 1.5× when the die is hot, so check the datasheet's curves, not just the headline figure." });
+    explain: "Well below the 175 °C maximum. R_DS(on) depends on the gate voltage: driven from 3.3 V instead of 5 V the IRLZ44N's resistance roughly doubles, and R_DS(on) also rises about 1.5× when the die is hot, so check R_DS(on) at your real gate voltage and temperature, not just the headline figure." });
 
   const motW = (P) => { const i = P.tau * 1e-3 / P.Ke; return (P.V - i * P.R) / P.Ke * 60 / (2 * PI); };
   V["circ-uni-motor"] = { params: [par("V", "Supply V", "V", 12, 3, 24, 0.5), par("R", "Winding resistance R", "Ω", 2.2, 0.3, 10, 0.1), par("Ke", "Motor constant K_e = K_t", "V·s/rad", 0.0115, 0.004, 0.05, 0.0005), par("tau", "Load torque τ", "mN·m", 5, 0, 40, 0.5)], ans: motW,
@@ -157,7 +157,7 @@
     draw(g, W, H, t, P) { bg(g, W, H); const fs = fsz(W), n = motW(P), i = P.tau * 1e-3 / P.Ke, cx = W * 0.25, cy = H * 0.5, r = Math.min(W, H) * 0.22, a = t * Math.max(0, n) / 60 * 2 * PI * 0.02;
       circ(g, cx, cy, r, "rgba(40,60,90,.9)", LINE, 3); for (let k = 0; k < 3; k++) { const b = a + k * 2 * PI / 3; line(g, [[cx, cy], [cx + r * 0.85 * Math.cos(b), cy + r * 0.85 * Math.sin(b)]], C.warm, 4); }
       const gx = W * 0.52, gy = H * 0.16, gw = W * 0.42, gh = H * 0.5, n0 = P.V / P.Ke * 60 / (2 * PI), ts = P.V / P.R * P.Ke * 1e3; line(g, [[gx, gy], [gx, gy + gh], [gx + gw, gy + gh]], LINE, 1.5); line(g, [[gx, gy], [gx + gw, gy + gh]], C.ice, 2);
-      const fx = cl(P.tau / ts, 0, 1); circ(g, gx + gw * fx, gy + gh * fx, 5, C.good); label(g, "speed vs torque", gx + gw / 2, gy - 10, C.dim, fs - 2); txt(g, `no load ${nf(n0, 3)} rpm`, gx + gw * 0.42, gy + 12, C.dim, 10, "left");   // right of the axis, above the falling line txt(g, `stall ${nf(ts, 3)} mN·m`, gx + gw, gy + gh + 12, C.dim, 10, "right");
+      const fx = cl(P.tau / ts, 0, 1); circ(g, gx + gw * fx, gy + gh * fx, 5, C.good); label(g, "speed vs torque", gx + gw / 2, gy - 10, C.dim, fs - 2); txt(g, `no load ${nf(n0, 3)} rpm`, gx + gw, gy + 12, C.dim, 10, "right"); txt(g, `stall ${nf(ts, 3)} mN·m`, gx + gw, gy + gh + 12, C.dim, 10, "right");   // inside the plot's right edge
       label(g, `I = τ/K_t = ${qz(P, nf(i, 3))} A`, W * 0.73, H * 0.76, C.ice, fs - 1); label(g, shown(P, "n", nf(n, 4), "rpm"), W * 0.73, H * 0.9, C.good, fs + 1); },
     readout: (P) => roTex(P, T`\omega = \frac{V - R\,\tau/K_t}{K_e} = \frac{${fmt(P.V)} - ${fmt(P.R)} \times ${fmt(P.tau * 1e-3 / P.Ke, 3)}}{${fmt(P.Ke, 4)}}\ \mathrm{rad/s}\ \to\ n`, fmt(motW(P), 0), T`\mathrm{rpm}`) };
   add({ id: "circ-uni-motor", cat: "circ", level: "uni", title: "A DC motor under load", lab: { circuit: "pid" },
@@ -368,7 +368,7 @@
     fig(g, W, H, P) { bp(g, W, H); const fs = fsz(W), x = W * 0.3, y = H * 0.75; poly(g, [[x - 70, y], [x + 70, y], [x + 70, y + 12], [x - 70, y + 12]], "rgba(120,140,160,.6)", LINE, 2); flame(g, x, y, 130, H * 0.45, 0, 2);
       label(g, `CH₄ + air at φ = ${nf(P.phi)}, T₀ = ${nf(P.T0)} K`, W * 0.7, H * 0.2, GIV, fs); label(g, "no heat lost (adiabatic)", W * 0.7, H * 0.34, GIV, fs); label(g, `c_p ≈ ${nf(P.cp)} kJ/(kg·K)`, W * 0.7, H * 0.48, GIV, fs); label(g, ask("T_ad"), W * 0.7, H * 0.66, ASK, fs + 1); },
     draw(g, W, H, t, P) { bg(g, W, H); const fs = fsz(W), Ts = tadF(P); const eq = memo(`tad${P.phi}:${P.T0}`, (Cb) => { const m = Cb.mix({ fuel: "CH4", phi: P.phi, T: P.T0 }); return Cb.eqHP(m.b, m.h, 101325, 2000).T; }), Te = eq == null ? NaN : eq;
-      const gx = W * 0.08, gy = H * 0.12, gw = W * 0.5, gh = H * 0.7, Tmin = 250, Tmax = 3000, Y = (T) => gy + gh * (1 - (T - Tmin) / (Tmax - Tmin)); line(g, [[gx, gy], [gx, gy + gh], [gx + gw, gy + gh]], LINE, 1.5);
+      const gx = Math.max(W * 0.08, 48), gy = H * 0.12, gw = W * 0.58 - gx, gh = H * 0.7, Tmin = 250, Tmax = 3000, Y = (T) => gy + gh * (1 - (T - Tmin) / (Tmax - Tmin)); line(g, [[gx, gy], [gx, gy + gh], [gx + gw, gy + gh]], LINE, 1.5);
       for (const T of [500, 1000, 1500, 2000, 2500]) { line(g, [[gx, Y(T)], [gx + gw, Y(T)]], "rgba(255,255,255,.06)", 1); txt(g, `${T} K`, gx - 4, Y(T), C.dim, 10, "right"); }
       const bar = (x, T, col, lab) => { if (!isFinite(T)) return; poly(g, [[x, gy + gh], [x + gw * 0.2, gy + gh], [x + gw * 0.2, Y(T)], [x, Y(T)]], col); label(g, lab, x + gw * 0.1, gy + gh + 14, C.dim, fs - 3); label(g, nf(T, 4) + " K", x + gw * 0.1, Y(T) - 10, col, fs - 2); };
       bar(gx + gw * 0.12, Ts, C.warm, "constant c_p"); if (isFinite(Te)) bar(gx + gw * 0.55, Te, C.ice, "equilibrium (CEA)"); flame(g, W * 0.78, H * 0.88, 90, H * 0.22 * (Ts / 2300), t, 2);
