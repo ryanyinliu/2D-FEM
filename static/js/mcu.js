@@ -48,14 +48,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       desc: "Renesas RA4M1 (Cortex-M4F) at 48 MHz, 32 kB RAM, with an ESP32-S3 for Wi-Fi. 5 V logic with CMOS input levels: V_IH = 0.8 VCC = 4.0 V, V_IL = 0.2 VCC = 1.0 V, so a 3.3 V sensor output is NOT a reliable high (read it with analogRead). Only 8 mA per pin. 10-bit ADC by default (analogReadResolution up to 14), 0–5 V. int is 32 bits. VIN 6–24 V through a buck converter to the 5 V rail (1.2 A); USB-C also feeds 5 V. PWM on 3, 5, 6, 9, 10, 11; Serial is the USB port, Serial1 is D0/D1." },
   };
   /* time a library call takes on each board (seconds), measured on real hardware; statement cost from the clock */
-  const PWM_SIM = 2000;
+  const PWM_SIM = 2000, PWM_AVG_MIN = 5000, PWM_LATCH = 10e-6;   // averaged PWM: a new duty applies within 10 us of its write (the LEDC latches it at the end of the 40 us period)
   const COST = { PICO2: { py: 4e-6, c: 25 / 150e6, dw: { py: 6e-6, c: 0.06e-6 }, ar: { py: 15e-6, c: 2e-6 } }, ESP32S3: { py: 3e-6, c: 25 / 240e6, dw: { py: 4e-6, c: 0.05e-6 }, ar: { py: 40e-6, c: 20e-6 } },
     G431: { py: 3.5e-6, c: 25 / 170e6, dw: { py: 5e-6, c: 0.05e-6 }, ar: { py: 12e-6, c: 1.5e-6 } }, UNO: { py: 1, c: 25 / 16e6, dw: { c: 3.4e-6 }, ar: { c: 112e-6 } }, UNOR4: { py: 1, c: 25 / 48e6, dw: { c: 1.2e-6 }, ar: { c: 21e-6 } } };
 
   /* ---------------------------------------------------------------- the runtime */
   class Runtime {
     constructor(c, bd, key) { this.c = c; this.sim = c.sim; this.bd = bd; this.key = key; this.clock = 0; this.lim = 0; this.pins = {}; this.out = ""; this.lines = []; this.irq = []; this.irqs = []; this.timers = []; this.uarts = {}; this.serialIn = [];
-      this.halted = true; this.err = null; this.gens = []; this.waitFn = null; this.waitUntil = 0; this.rng = 12345; this.pwmFast = c.p.pwmAvg !== false && c.p.pwmAvg !== "false"; this.cost = COST[key]; this.inIsr = false; this.stats = { stmts: 0 }; }
+      this.halted = true; this.err = null; this.pwmQ = []; this.PWM_AVG_MIN = PWM_AVG_MIN; this.gens = []; this.waitFn = null; this.waitUntil = 0; this.rng = 12345; this.pwmFast = c.p.pwmAvg !== false && c.p.pwmAvg !== "false"; this.cost = COST[key]; this.inIsr = false; this.stats = { stmts: 0 }; }
     rand() { this.rng = (this.rng * 1103515245 + 12345) & 0x7fffffff; return this.rng / 0x7fffffff; }
     log(s) { this.out += s; const parts = this.out.split("\n"); this.out = parts.pop(); for (const p of parts) this.lines.push(p); if (this.lines.length > 2000) this.lines.splice(0, 500); if (this.onOut) this.onOut(); }
     error(e) { this.err = e; this.halted = true; this.log(`\n${e}\n`); this.c.warn("err", `program stopped: ${String(e).split("\n")[0]}`, "danger"); }
@@ -85,12 +85,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       x = clamp(x + Math.round((this.rand() - 0.5) * 1.6), 0, N - 1); if (v > this.vdd() + 0.3) this.c.warn("adcov" + p.num, `${p.name} at ${v.toFixed(2)} V is above the ${this.vdd().toFixed(1)} V supply: the ADC clamps (and a non-5 V-tolerant pin is damaged)`, "danger"); return x; }
     vdd() { return this.bd.vdd; }
     /* PWM: exact edges (events), or averaged (an RC-filtered DC level) for fast PWM when "fast PWM averaging" is on */
-    pwm(p, f, duty) { if (!f || duty == null) { p.pwm = null; this.apply(p); return; } p.mode = "out"; // fast PWM keeps its duty but switches at most PWM_SIM Hz (real edges, so MOSFETs, H-bridges and LEDs switch fully: averages are right, ripple is larger); "exact PWM" switches at f
+    avgOk(p, f) { return !!(p && this.sim.pwmAvg && f >= PWM_AVG_MIN && p.node != null && this.sim.avgSinks.has(p.node)); }   // other loads (LEDs, MOSFETs) keep real edges: their average is not the response to the average voltage
+    pwmLater(p, f, duty) { this.pwmQ.push({ t: this.clock, p, f, duty }); }
+    flushPwm(t) { if (!this.pwmQ.length || this.pwmQ[0].t > t + PWM_LATCH) return; const keep = []; for (const q of this.pwmQ) { if (q.t <= t + PWM_LATCH) { const c0 = this.clock; this.clock = Math.min(this.clock, Math.max(t, q.t)); this.pwm(q.p, q.f, q.duty); this.clock = c0; } else keep.push(q); } this.pwmQ = keep; }   // writes within 5 us of each other act together (one circuit step for three phases)
+    pwm(p, f, duty) { if (!f || duty == null) { p.pwm = null; if (p.node != null) this.sim.pwmDuty.delete(p.node); this.apply(p); return; } p.mode = "out"; // fast PWM keeps its duty but switches at most PWM_SIM Hz (real edges, so MOSFETs, H-bridges and LEDs switch fully: averages are right, ripple is larger); "exact PWM" switches at f
       const fs = this.pwmFast && f > PWM_SIM ? PWM_SIM : f; if (fs < f) this.c.warn("pwmslow" + p.num, `${p.name}: ${f >= 1000 ? (f / 1000).toFixed(f % 1000 ? 1 : 0) + " kHz" : f + " Hz"} PWM is simulated at ${PWM_SIM / 1000} kHz with the same duty (faster). Turn off "Fast PWM" on the board for exact edges.`, "info");
       const old = p.pwm && !p.pwm.avg ? { f: p.pwm.f, fs: p.pwm.fs, duty: p.pwm.duty, t0: p.pwm.t0 } : { f, fs, duty: p.level ? 1 : 0, t0: -1 }; let t0 = this.clock; if (old.t0 >= 0 && old.t0 <= this.clock && (old.fs || old.f) > 0) { const x = (this.clock - old.t0) * (old.fs || old.f); t0 = this.clock - (x - Math.floor(x)) / fs; }
       else { const q = Object.values(this.pins).find((o) => o !== p && o.pwm && !o.pwm.avg && o.pwm.fs === fs && o.pwm.t0 >= 0 && o.pwm.t0 <= this.clock); if (q) { const x = (this.clock - q.pwm.t0) * fs; t0 = this.clock - (x - Math.floor(x)) / fs; } }   // a new channel at a frequency already running shares that timer (ESP32 LEDC, AVR/RP2040 timers): the periods start together
       // a running timer keeps counting: a new frequency or duty takes effect without restarting the period (so tone() called every loop still sweeps)
-      p.pwm = { f, fs, duty: clamp(duty, 0, 1), t0, avg: false, prev: old }; this.apply(p); this.sim.dirty = true; }
+      const avg = this.avgOk(p, f);   // real-time mode: a fast PWM into a driver that models averaging becomes its average (the driver switches VM x duty)
+      const was = !!(p.pwm && p.pwm.avg); p.pwm = { f, fs, duty: clamp(duty, 0, 1), t0, avg, prev: old }; if (p.node != null) { if (avg) this.sim.pwmDuty.set(p.node, p.pwm.duty); else this.sim.pwmDuty.delete(p.node); } this.apply(p); if (!(avg && was)) this.sim.dirty = true; }   // a new averaged duty changes only right-hand sides
     pwmLevel(p, t) { let w = p.pwm; if (!w) return p.level; if (t < w.t0 - 1e-12 && w.prev) w = w.prev;   // the program runs ahead of circuit time: the old setting holds until the write happens
       if (w.duty <= 0) return 0; if (w.duty >= 1) return 1; const x = (t - w.t0) * (w.fs || w.f); let ph = x - Math.floor(x); if (ph > 1 - 1e-7) ph = 0; return ph < w.duty - 1e-7 ? 1 : 0; }   // tolerance: the event lands on the edge itself, rounding must not put it a hair before
     pwmNext(p, t) { let w = p.pwm; if (w && !w.avg && t < w.t0 - 1e-12) { const q = w.prev; const e0 = q && q.duty > 0 && q.duty < 1 ? this.pwmNext({ pwm: q }, t) : Infinity; return Math.min(w.t0, e0); } if (!w || w.avg || w.duty <= 0 || w.duty >= 1) return Infinity; const fq = w.fs || w.f, x = (t - w.t0) * fq; let ph = x - Math.floor(x); if (ph > 1 - 1e-7) ph = 0; return t + (ph < w.duty - 1e-7 ? w.duty - ph : 1 - ph) / fq; }   // same tolerance as pwmLevel
@@ -139,7 +143,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (r.done) { this.gens.pop(); if (this.inIsr && this.gens.length < this.isrDepth) { this.inIsr = false; const sv = this.isrSave; if (sv) { this.clock = Math.max(this.clock, sv.clock); this.waitFn = sv.waitFn; this.waitUntil = sv.waitUntil; this.isrSave = null; } } if (!this.gens.length) { this.halted = true; this.done = true; } continue; }
         if (++n > 400000 || Date.now() - t0 > 40) { break; } }
       this.stats.n = n; }
-    event(t) { if (this.halted) return Infinity; let e = Infinity; if (this.waitFn) e = this.waitUntil || Infinity; else e = Math.max(this.clock, t + 1e-9);
+    event(t) { const e0 = this.event0(t); if (this.pwmQ.length && this.pwmQ[0].t < e0 - PWM_LATCH) return Math.max(this.pwmQ[0].t, t + 1e-9); return e0; }   // a duty due within PWM_LATCH of the next sync waits for it
+    event0(t) { if (this.halted) return Infinity; let e = Infinity; if (this.waitFn) e = this.waitUntil || Infinity; else e = Math.max(this.clock, t + 1e-9);
       for (const T of this.timers) if (T.period > 0) e = Math.min(e, Math.max(T.next, t + 1e-9));
       for (const p of Object.values(this.pins)) if (p.pwm) e = Math.min(e, this.pwmNext(p, t)); if (this.servoNext) e = Math.min(e, this.servoNext(t)); return e; }
   }
@@ -168,23 +173,23 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const fam = key === "UNO" ? Object.assign({}, P.FAM.CMOS, { name: "ATmega328P 5 V CMOS", vih: (v) => 0.6 * v, vil: (v) => 0.3 * v, imax: bd.imaxAbs }) : key === "UNOR4" ? Object.assign({}, P.FAM.CMOS, { name: "RA4M1 5 V CMOS", vih: (v) => 0.8 * v, vil: (v) => 0.2 * v, imax: bd.imaxAbs }) : null;
         // electrical pins only for connected GPIOs
         for (const pn of bd.pins) { const num = bd.gpio(pn); if (num == null || !c.has(pn)) continue; const n = c.n(pn); const F = fam || F33(bd.ft(num));
-          const din = c.din(pn, F, S, { nc: 0, quiet: () => !(m.pins && Object.values(m.pins).some((q) => q.e && q.e.din === din && q.used && q.mode === "in")) }), dout = c.dout(pn, F, S, { ron: bd.drive, imax: key === "UNO" ? 0.04 : key === "UNOR4" ? 0.012 : bd.imax }), pu = c.add(new C.Switch(n, v3n, { Ron: key === "UNO" || key === "UNOR4" ? 35e3 : 50e3, Roff: 1e12 })), pd = c.add(new C.Switch(n, gn, { Ron: 50e3, Roff: 1e12 }));
+          const din = c.din(pn, F, S, { nc: 0, quiet: () => { const q = m.pins && m.pins[num]; return !(q && q.e && q.e.din === din && q.used && q.mode === "in"); } }), dout = c.dout(pn, F, S, { ron: bd.drive, imax: key === "UNO" ? 0.04 : key === "UNOR4" ? 0.012 : bd.imax }), pu = c.add(new C.Switch(n, v3n, { Ron: key === "UNO" || key === "UNOR4" ? 35e3 : 50e3, Roff: 1e12 })), pd = c.add(new C.Switch(n, gn, { Ron: 50e3, Roff: 1e12 }));
           const avg = c.add(new C.Drive(n, gn, { Ron: bd.drive + 30, V: 0, on: false }));
           const p = m.pin(num); p.node = n; p.e = { din, dout, pu, pd, avg }; p.virt = false; }
         m.powered = false; m.inReset = false; let boots = 0;
-        const boot = () => { boots++; m.clock = c.sim.t; m.halted = false; m.done = false; m.err = null; m.irq = []; m.irqs = []; m.timers = []; m.waitFn = null; m.gens = []; m.uarts = {}; for (const p of Object.values(m.pins)) { p.mode = "in"; p.used = false; p.pull = key === "PICO2" && p.num != null && p.num < 48 ? -1 : 0; p.pwm = null;   /* RP2350 pads reset with the pull-down on; AVR, ESP32 and STM32 pins float (STM32: analog mode) */ p.level = 0; m.apply(p); }
+        const boot = () => { boots++; m.clock = c.sim.t; m.halted = false; m.done = false; m.err = null; m.irq = []; m.irqs = []; m.timers = []; m.waitFn = null; m.gens = []; m.uarts = {}; for (const p of Object.values(m.pins)) { p.mode = "in"; p.used = false; p.pull = key === "PICO2" && p.num != null && p.num < 48 ? -1 : 0; p.pwm = null; if (p.node != null) c.sim.pwmDuty.delete(p.node); m.pwmQ = [];   /* RP2350 pads reset with the pull-down on; AVR, ESP32 and STM32 pins float (STM32: analog mode) */ p.level = 0; m.apply(p); }
           if (boots > 1) m.log(`\n--- reset (${m.resetWhy || "power"}) ---\n`);
           const code = c.p.code || "", lang = c.p.lang || bd.langs[0]; if (!code.trim()) { m.halted = true; return; }
           if (!bd.langs.includes(lang)) { m.error(lang === "py" ? `MicroPython does not run on the ${bd.mcu} (it needs ≥ 256 kB flash and 32 kB RAM): use Arduino C++` : `${lang} is not available for ${bd.mcu}`); return; }
           try { const L = lang === "py" ? FS.MPy : FS.CPP; if (!L) throw new Error("language runtime not loaded"); const prog = L.compile(code, { board: key, bd, lang }); m.prog = prog; m.gens = [prog.start(m)]; }
           catch (e) { m.error(e.pyMsg || e.message || String(e)); } };
         m.reboot = (why) => { m.resetWhy = why; boot(); };
-        c.pre((t) => { const was = m.powered; S.read(); const rst = c.has("RUN") ? c.v("RUN") - c.v("GND") < 0.8 && c.sim.anchored(c.n("RUN")) : c.has("RESET") ? c.v("RESET") - c.v("GND") < 1.5 && c.sim.anchored(c.n("RESET")) : c.has("EN") ? c.v("EN") - c.v("GND") < 0.8 && c.sim.anchored(c.n("EN")) : c.has("NRST") ? c.v("NRST") < 0.8 && c.sim.anchored(c.n("NRST")) : false;
+        c.pre((t) => { m.flushPwm(t); const was = m.powered; S.read(); const rst = c.has("RUN") ? c.v("RUN") - c.v("GND") < 0.8 && c.sim.anchored(c.n("RUN")) : c.has("RESET") ? c.v("RESET") - c.v("GND") < 1.5 && c.sim.anchored(c.n("RESET")) : c.has("EN") ? c.v("EN") - c.v("GND") < 0.8 && c.sim.anchored(c.n("EN")) : c.has("NRST") ? c.v("NRST") < 0.8 && c.sim.anchored(c.n("NRST")) : false;
           m.powered = S.ok && !rst; if (m.powered && !was) { m.resetWhy = rst ? "reset pin" : "power on"; boot(); } if (!m.powered && was) { m.halted = true; m.log(S.ok ? "\n[reset held]\n" : `\n[brown-out: ${S.vcc.toFixed(2)} V < ${bd.bod} V]\n`); for (const p of Object.values(m.pins)) m.apply(p); }
           if (!m.powered) return;
           // timers due, then run the program up to now
           for (const T of m.timers) if (T.period > 0 && T.next <= t + 1e-12) { m.irq.push({ fn: T.fn, t: T.next }); T.next = T.one ? Infinity : T.next + T.period; if (T.one) T.period = 0; }
-          m.run(t); });
+          m.run(t); m.flushPwm(t); });   // duty written within 10 us of now: the LEDC latches it at the next PWM period anyway, so it applies to this step (no extra step)
         c.logic((x, t) => { if (!m.powered) return false; let ch = false; for (const p of Object.values(m.pins)) if (p.pwm && !p.pwm.avg && p.e) { const lv = m.pwmLevel(p, t); if (lv !== p.level) { p.level = lv; } ch = p.e.dout.set(m.powered ? lv : "z") || ch; } return ch; });
         c.accept((x) => { if (!m.powered) return; for (const q of m.irqs) { if (!q.p.e) continue; const lv = q.p.e.din.read(x); if (lv !== q.last) { if ((lv && q.edge & 1) || (!lv && q.edge & 2)) m.irq.push({ fn: () => q.fn(q.p, lv), t: c.sim.t }); q.last = lv; } } });
         c.event((t) => m.event(t));

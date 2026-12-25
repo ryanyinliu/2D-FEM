@@ -48,7 +48,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     /* ================================================================ project */
     const blank = () => ({ format: "fluidsim2d-circuit", version: 1, name: "New circuit", parts: [{ ref: "G1", type: "GND", pins: { G: "GND" }, props: {}, xy: [520, 380] }], probes: [] });
-    function load(pr, keepView) { stop(); if (FS.CircPy) FS.CircPy.adopt(pr); S.proj = JSON.parse(JSON.stringify(pr)); S.proj.parts = S.proj.parts || []; S.probes = (S.proj.probes || []).slice(0, 6); S.sim = null; S.sel = null; S.wire = null; S.err = null; S.hold = null; if (S.proj.scope && S.proj.scope.win > 0) S.win = S.proj.scope.win; S.labRes = null;
+    function load(pr, keepView) { stop(); if (FS.CircPy) FS.CircPy.adopt(pr); S.pwmAsked = false; S.proj = JSON.parse(JSON.stringify(pr)); S.proj.parts = S.proj.parts || []; S.probes = (S.proj.probes || []).slice(0, 6); S.sim = null; S.sel = null; S.wire = null; S.err = null; S.hold = null; if (S.proj.scope && S.proj.scope.win > 0) S.win = S.proj.scope.win; S.labRes = null;
       for (const p of S.proj.parts) { p.props = p.props || {}; p.pins = p.pins || {}; }
       autoLayout(); S.codeRef = (S.proj.parts.find((p) => isMcu(p)) || {}).ref || null; if (!keepView) requestAnimationFrame(fit); renderSide(); renderDock(); draw(); }
     const isMcu = (p) => LIB[p.type] && LIB[p.type].cat === "Microcontrollers";
@@ -172,11 +172,37 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function build() { S.err = null; try { S.sim = P.build(S.proj); } catch (e) { S.sim = null; S.err = e.message; note("Could not build: " + e.message, 5000); return false; }
       X.trace(S.sim, S.probes.filter((n) => S.sim.netNode.has(n)), 40000); if (S.lab && S.lab.demoOn) X.demo(S.sim, S.lab.demo); S.uploaded = true; return true; }
     function stop() { S.run = false; cancelAnimationFrame(S.raf); $(".ck-run").textContent = "▶ Run"; $(".ck-run").classList.remove("on"); }
-    function start() { if (!S.sim && !build()) return; S.run = true; $(".ck-run").textContent = "❚❚ Pause"; $(".ck-run").classList.add("on"); S.tReal = performance.now(); S.raf = requestAnimationFrame(frame); }
+    /* ---- real time or exact PWM: asked on the first Run of a circuit whose board drives a part that can average its PWM inputs */
+    const avgParts = () => S.proj.parts.filter((p) => LIB[p.type] && LIB[p.type].avgPwm);
+    const hasBoard = () => S.proj.parts.some((p) => LIB[p.type] && (LIB[p.type].props || []).some((q) => q.k === "pwmAvg"));
+    function pwmChoice(go) { const st = S.proj.settings || {}, ap = avgParts();
+      if (S.sim || !ap.length || !hasBoard() || st.pwmAsk === "no" || (S.pwmAsked && st.pwm)) return go();
+      const who = ap.map((p) => `${esc(p.ref)} (${esc(LIB[p.type].name.split(" ")[0])})`).join(", ");
+      modal(`<h3>Run in real time?</h3>
+        <p>The board drives ${who} with fast PWM. Simulating every switching edge is accurate but slow; averaging each PWM period lets the circuit run in real time.</p>
+        <div class="ck-pwmopt"><h4>Real time: averaged PWM</h4>
+          <p class="ck-pro">✓ Runs at real speed: turn a knob or press a button and the motor responds as it would on the bench.</p>
+          <p class="ck-pro">✓ Speed, torque, average phase currents, supply voltage, braking and the program's control loop stay correct.</p>
+          <p class="ck-con">✗ The switching itself is not simulated: no PWM ripple on the currents, no switching edges or dead time on the scope, no switching losses in the driver.</p>
+          <p class="ck-con">✗ Only the driver inputs above are averaged. Other PWM pins (LEDs, MOSFETs) keep their real edges.</p></div>
+        <div class="ck-pwmopt"><h4>Exact PWM edges</h4>
+          <p class="ck-pro">✓ Every edge is simulated: current ripple, switching edges and body-diode conduction show on the scope.</p>
+          <p class="ck-con">✗ Much slower, typically 5–10 % of real time for a motor drive: spinning up takes tens of seconds and a knob change takes a while to show.</p></div>
+        <label class="ck-pwmrem"><input type="checkbox" data-rem> Remember for this circuit (change it later in the circuit settings: tap the empty canvas)</label>
+        <div class="rb-row ck-pwmbtns"><button class="btn" data-m="cancel">Cancel</button><button class="btn" data-m="exact">Exact PWM edges</button><button class="btn primary" data-m="avg">Real time</button></div>`,
+        (b, close) => { const rem = root.querySelector(".ck-mbox [data-rem]"), keep = rem && rem.checked; close(); if (b === "cancel") return;
+          S.proj.settings = Object.assign({}, S.proj.settings || {}, { pwm: b }); if (keep) S.proj.settings.pwmAsk = "no"; S.pwmAsked = true; saveAuto(); renderSide(); go(); }); }
+    function start() { return S.sim ? start0() : pwmChoice(start0); }
+    function start0() { if (!S.sim && !build()) return; S.run = true; $(".ck-run").textContent = "❚❚ Pause"; $(".ck-run").classList.add("on"); S.tReal = performance.now(); S.raf = requestAnimationFrame(frame); }
+    /* between frames, while the simulation is behind real time: keep stepping toward this frame's target in short slices (never ahead of it) */
+    const pumpCh = typeof MessageChannel !== "undefined" ? new MessageChannel() : null; if (pumpCh) pumpCh.port1.onmessage = () => pump();
+    function pumpLater() { if (pumpCh && !S.pumpQ) { S.pumpQ = true; pumpCh.port2.postMessage(0); } }
+    function pump() { S.pumpQ = false; const sim = S.sim; if (!S.run || !sim || !S.behind || !(sim.t < S.goalT - 1e-9)) return;
+      try { sim.run(S.goalT, 4); } catch (e) { stop(); S.err = e.message; note("Simulation stopped: " + e.message, 6000); return; } if (sim.t < S.goalT - 1e-9) pumpLater(); }
     function frame(now) { if (!S.run) return; const dtR = Math.min(0.05, (now - S.tReal) / 1000); S.tReal = now; const sim = S.sim;
-      try { const goal = S.speed > 0 ? sim.t + dtR * S.speed : Infinity, ok = sim.run(Math.min(goal, sim.t + (S.speed > 0 ? 1 : 10)), 14); S.lagRatio = S.speed > 0 && dtR > 0 ? Math.min(1, (sim.t - (goal - dtR * S.speed)) / (dtR * S.speed)) : 1; void ok; }
+      try { const goal = S.speed > 0 ? sim.t + dtR * S.speed : Infinity, t0 = performance.now(), drawNext = !S.behind || now - (S.lastDraw || 0) > 45, ok = sim.run(Math.min(goal, sim.t + (S.speed > 0 ? 1 : 10)), S.behind ? Math.max(8, 31 - (drawNext ? S.drawMs || 6 : 0) - (t0 - now)) : 14); S.lagRatio = S.speed > 0 && dtR > 0 ? Math.min(1, (sim.t - (goal - dtR * S.speed)) / (dtR * S.speed)) : 1; S.behind = S.speed > 0 && sim.t < goal - 1e-9; S.goalT = goal; if (S.behind) pumpLater(); void ok; }
       catch (e) { stop(); S.err = e.message; note("Simulation stopped: " + e.message, 6000); }
-      draw(); if (now - S.lastUi > 180) { S.lastUi = now; liveUi(); } if (S.run) S.raf = requestAnimationFrame(frame); }
+      if (!S.behind || !S.run || now - (S.lastDraw || 0) > 45) { S.lastDraw = now; const q = performance.now(); draw(); S.drawMs = 0.8 * (S.drawMs || 6) + 0.2 * (performance.now() - q); }   /* behind real time: redraw about 20 times a second, the rest goes to the simulation */ if (now - S.lastUi > 180) { S.lastUi = now; liveUi(); } if (S.run) S.raf = requestAnimationFrame(frame); }
     function act(a, btn) {
       if (a === "run") { if (S.run) stop(); else start(); liveUi(); }
       else if (a === "step") { stop(); if (!S.sim && !build()) return; try { S.sim.run(S.sim.t + 1e-3); } catch (e) { S.err = e.message; } draw(); liveUi(); }
@@ -227,7 +253,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (S.wire) { const p = S.proj.parts.find((q) => q.ref === S.wire.ref); if (p) { const gg = geo(p), k = gg.pins.findIndex((x) => x.name === S.wire.pin), a = toS(...pinPos(p, gg, k)); g.strokeStyle = "#fb8c00"; g.setLineDash([6, 4]); g.lineWidth = 2; const q0 = gg.pins[k], A = pinEnd({ xy: pinPos(p, gg, k), side: q0.side }), m = S.wire.mx != null ? snap10(toW(S.wire.mx, S.wire.my)) : A, P = handPath(A, q0.side, S.wire.corners || [], m);
           g.beginPath(); g.moveTo(a[0], a[1]); for (const [x, y] of P) { const t = toS(x, y); g.lineTo(t[0], t[1]); } g.stroke(); g.setLineDash([]);
           g.fillStyle = "#fb8c00"; for (const c of S.wire.corners || []) { const t = toS(c[0], c[1]); g.beginPath(); g.arc(t[0], t[1], 3, 0, 7); g.fill(); } } }
-      $(".ck-time").textContent = sim ? `t = ${fmtSI(sim.t, "s")}${S.run && S.speed > 0 && S.lagRatio < 0.9 ? ` · ${(S.lagRatio * 100).toFixed(0)} % of ${S.speed === 1 ? "real time" : "set speed"}` : ""}` : "t = 0 s"; }
+      $(".ck-time").textContent = sim ? `t = ${fmtSI(sim.t, "s")}${sim.pwmAvg && sim.pwmDuty.size ? " · averaged PWM" : ""}${S.run && S.speed > 0 && S.lagRatio < 0.9 ? ` · ${(S.lagRatio * 100).toFixed(0)} % of ${S.speed === 1 ? "real time" : "set speed"}` : ""}` : "t = 0 s"; }
     function drawPart(g, p, sim, dark, ink, mut) { const d = LIB[p.type], gg = geo(p), Z = V.z, [sx, sy] = toS(p.xy[0], p.xy[1]), w = gg.w * Z, h = gg.h * Z, r = sim && sim.parts[p.ref], sel = S.sel && S.sel.ref === p.ref;
       const fs = (px) => Math.max(7, px * Z) + "px system-ui, sans-serif";
       // pins and stubs (pin names go inside the body, drawn after it)
@@ -460,7 +486,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             const v = e.video && /^https:\/\//.test(e.video.url) ? `<p class="rb-about"><a href="${esc(e.video.url)}" target="_blank" rel="noopener">▶ ${esc(e.video.label || "Watch the video")} ↗</a></p>` : "";
             return `<p class="rb-about">${esc(e.desc || "")}</p>${v}`; })()}
           <label class="rb-f">Circuit name<input data-n="name" value="${esc(S.proj.name)}" style="width:220px"></label>
-          <div class="rb-row"><label class="rb-f">Ambient °C<input data-n="TA" value="${esc((S.proj.settings || {}).TA != null ? S.proj.settings.TA : 25)}"></label><label class="rb-f">Max time step<input data-n="dtMax" value="${esc((S.proj.settings || {}).dtMax || "1m")}"></label></div>
+          <div class="rb-row"><label class="rb-f">Ambient °C<input data-n="TA" value="${esc((S.proj.settings || {}).TA != null ? S.proj.settings.TA : 25)}"></label><label class="rb-f">Max time step<input data-n="dtMax" value="${esc((S.proj.settings || {}).dtMax || "1m")}"></label></div>${avgParts().length ? (() => { const st = S.proj.settings || {}, v = st.pwmAsk === "no" ? (st.pwm === "avg" ? "avg" : "exact") : "ask";
+            return `<label class="rb-f">Motor-driver PWM<select data-pwmmode>${[["ask", "Ask when I press Run"], ["avg", "Real time (averaged PWM)"], ["exact", "Exact PWM edges (slow)"]].map(([k, l]) => `<option value="${k}"${k === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>`; })() : ""}
           <p class="rb-tip">Logic levels: 5 V boards (Uno) and 5 V TTL / CMOS parts, 3.3 V boards (Pico 2, ESP32-S3, STM32G431). The simulator warns when a 5 V signal reaches a pin that is not 5 V tolerant, when an input floats, when a part is driven past its rating.</p>`; }
       else if (sel.net) { const v = S.sim ? S.sim.netV(sel.net) : NaN, L = nets().get(sel.net) || []; h = `<h4>Net ${esc(sel.net)}</h4><p>${L.map((q) => esc(q.ref + "." + q.pin)).join(", ")}</p>${S.sim ? `<p>V = <b data-live="netv">${isFinite(v) ? v.toFixed(3) + " V" : "–"}</b></p>` : ""}
           <label class="rb-f">Rename the net<input data-rn="${esc(sel.net)}" value="${esc(sel.net)}"></label><div class="rb-row"><button class="btn" data-probe="${esc(sel.net)}">${S.probes.includes(sel.net) ? "Remove from scope" : "Show on the scope"}</button>${(S.proj.wires || []).some((w) => L.some((q) => q.ref === w.a.ref && q.pin === w.a.pin)) ? `<button class="btn" data-autor="${esc(sel.net)}">Auto-route (drop hand-drawn paths)</button>` : ""}</div>`; }
@@ -487,6 +514,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         h += `<h4>Pins</h4><table class="rb-mat ck-pt"><tr><th>Pin</th><th>Net</th><th>V</th><th></th></tr>${d.pins.map((pn) => { const n = p.pins[pn] || ""; return `<tr><td style="text-align:left">${esc(pn)}</td><td><input data-net="${esc(pn)}" value="${esc(n)}" placeholder="–" aria-label="net of ${esc(pn)}"></td><td data-pinv="${esc(pn)}">–</td><td>${n ? `<button class="ck-mini" data-probe="${esc(n)}" title="scope">${S.probes.includes(n) ? "◉" : "○"}</button><button class="ck-mini" data-unwire="${esc(pn)}" title="disconnect">✕</button>` : ""}</td></tr>`; }).join("")}</table>
           <p class="rb-tip">Type a net name to connect pins by name (pins with the same net name are wired together; GND is ground).</p>`; }
       side.innerHTML = h; liveUi();
+      const pm = side.querySelector("[data-pwmmode]"); if (pm) pm.onchange = () => { S.proj.settings = Object.assign({}, S.proj.settings || {}); if (pm.value === "ask") { delete S.proj.settings.pwmAsk; S.pwmAsked = false; } else { S.proj.settings.pwm = pm.value; S.proj.settings.pwmAsk = "no"; } changed(); saveAuto(); };
       side.querySelectorAll("[data-n]").forEach((i) => (i.onchange = () => { const k = i.dataset.n; if (k === "name") S.proj.name = i.value; else { S.proj.settings = S.proj.settings || {}; S.proj.settings[k] = i.value; changed(); } saveAuto(); }));
       side.querySelectorAll("[data-rn]").forEach((i) => (i.onchange = () => { const v = i.value.trim().replace(/\s+/g, "_"); if (v && v !== i.dataset.rn) { rename(i.dataset.rn, v); S.sel = { net: v }; changed(); } }));
       side.querySelectorAll("[data-autor]").forEach((b) => (b.onclick = () => { const L = nets().get(b.dataset.autor) || []; S.proj.wires = (S.proj.wires || []).filter((w) => !L.some((q) => q.ref === w.a.ref && q.pin === w.a.pin)); note("Net " + b.dataset.autor + " is auto-routed again"); changed(); }));

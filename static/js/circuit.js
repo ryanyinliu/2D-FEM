@@ -27,7 +27,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* ================================================================ simulator */
   /* dense LU with partial pivoting; circuit matrices are sparse, so each pivot row updates only its non-zero columns (same arithmetic, far fewer operations) */
-  function luFactor(A, LU, p, N, nzc) { LU.set(A.length === N * N ? A : A.subarray(0, N * N)); let sing = false;
+  function luFactor(A, LU, p, N, nzc) { LU.sp = null; LU.set(A.length === N * N ? A : A.subarray(0, N * N)); let sing = false;
     for (let i = 0; i < N; i++) p[i] = i;
     for (let c = 0; c < N; c++) { const cN0 = c * N; let m = c, mv = Math.abs(LU[cN0 + c]); for (let r = c + 1; r < N; r++) { const v = Math.abs(LU[r * N + c]); if (v > mv) { mv = v; m = r; } }
       if (mv < 1e-300) { LU[cN0 + c] = 1e-18; sing = true; }
@@ -35,7 +35,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const d = LU[cN0 + c]; let nn = 0; for (let k = c + 1; k < N; k++) if (LU[cN0 + k] !== 0) nzc[nn++] = k;
       for (let r = c + 1; r < N; r++) { const rN = r * N, f = LU[rN + c] / d; if (f === 0) continue; LU[rN + c] = f; for (let q = 0; q < nn; q++) { const k = nzc[q]; LU[rN + k] -= f * LU[cN0 + k]; } } }
     return sing; }
-  function luSolve(LU, p, N, b, x) { for (let i = 0; i < N; i++) x[i] = b[p[i]];
+  /* the factors' non-zeros row by row (built once per factorisation): a solve then touches only them */
+  function luSparse(LU, N) { const Lp = new Int32Array(N + 1), Up = new Int32Array(N + 1), Li = [], Lv = [], Ui = [], Uv = [], D = new Float64Array(N);
+    for (let i = 0; i < N; i++) { const iN = i * N; Lp[i] = Li.length; for (let k = 0; k < i; k++) { const v = LU[iN + k]; if (v !== 0) { Li.push(k); Lv.push(v); } } Up[i] = Ui.length; for (let k = i + 1; k < N; k++) { const v = LU[iN + k]; if (v !== 0) { Ui.push(k); Uv.push(v); } } D[i] = LU[iN + i]; }
+    Lp[N] = Li.length; Up[N] = Ui.length; LU.sp = { Lp, Li: Int32Array.from(Li), Lv: Float64Array.from(Lv), Up, Ui: Int32Array.from(Ui), Uv: Float64Array.from(Uv), D }; }
+  function luSolve(LU, p, N, b, x) { const q = LU.sp; if (q) { const { Lp, Li, Lv, Up, Ui, Uv, D } = q; for (let i = 0; i < N; i++) x[i] = b[p[i]];
+      for (let i = 0; i < N; i++) { let s = x[i]; for (let j = Lp[i], e = Lp[i + 1]; j < e; j++) s -= Lv[j] * x[Li[j]]; x[i] = s; }
+      for (let i = N - 1; i >= 0; i--) { let s = x[i]; for (let j = Up[i], e = Up[i + 1]; j < e; j++) s -= Uv[j] * x[Ui[j]]; x[i] = s / D[i]; } return; }
+    for (let i = 0; i < N; i++) x[i] = b[p[i]];
     for (let i = 0; i < N; i++) { const iN = i * N; let s = x[i]; for (let k = 0; k < i; k++) s -= LU[iN + k] * x[k]; x[i] = s; }
     for (let i = N - 1; i >= 0; i--) { const iN = i * N; let s = x[i]; for (let k = i + 1; k < N; k++) s -= LU[iN + k] * x[k]; x[i] = s / LU[iN + i]; } }
   class Sim {
@@ -43,6 +50,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.nNodes = 1; this.nBr = 0; this.els = []; this.t = 0; this.TA = o.TA != null ? o.TA : 25;
       this.dtMax = o.dtMax || 1e-3; this.dtMin = o.dtMin || 1e-9; this.dt = o.dt0 || 1e-6; this.gmin = 1e-9;
       this.method = "tr"; this.beNext = true; this.dirty = true; this.warnings = new Map(); this.stats = { steps: 0, newton: 0, lu: 0, rejected: 0 };
+      this.pwmAvg = !!o.pwmAvg; this.pwmDuty = new Map(); this.avgSinks = new Set(); this.nlVer = 0;   /* avgSinks: nodes whose part models an averaged PWM input */   // averaged-PWM mode: fast PWM pins publish their duty by node; drivers that support it output the average
       this.names = []; this.lastX = null; this.maxDelta = 12; this.listeners = []; this.drv = {}; this.ver = 0; this.anc = null; this.ancVer = -1;
     }
     /* is node n tied (through resistors, closed switches, sources, conducting parts) to ground? A floating net is not */
@@ -53,11 +61,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return !!this.anc[n]; }
     node(name) { const n = this.nNodes++; this.names[n] = name || "n" + n; return n; }
     branch() { return this.nBr++; }
-    add(e) { e.sim = this; this.els.push(e); if (e.init) e.init(this); return e; }
+    add(e) { e.sim = this; this.els.push(e); this.__puRes = this.__brParts = this.__puParts = this.swEls = this.luc = null; if (e.init) e.init(this); return e; }
     bi(br) { return this.nNodes - 1 + br; }
     finalize() {
       const N = this.N = this.nNodes - 1 + this.nBr; this.A = new Float64Array(N * N); this.A0 = new Float64Array(N * N); this.b = new Float64Array(N); this.b0 = new Float64Array(N);
-      this.x = new Float64Array(N); this.xp = new Float64Array(N); this.xs = new Float64Array(N); this.perm = new Int32Array(N); this.LU = new Float64Array(N * N); this.luOK = false;
+      this.x = new Float64Array(N); this.xp = new Float64Array(N); this.xs = new Float64Array(N); this.perm = this.perm0 = new Int32Array(N); this.LU = this.LU0 = new Float64Array(N * N); this.luOK = false;
       this.nl = this.els.filter((e) => e.nl); this.dig = this.els.filter((e) => e.logic); this.st = this.els.filter((e) => e.accept); this.ev = this.els.filter((e) => e.nextEvent); this.rh = this.els.filter((e) => e.rhs);
       this.pre = this.els.filter((e) => e.pre); this.chk = this.els.filter((e) => e.check);
       for (const e of this.els) if (e.ready) e.ready(this);
@@ -77,7 +85,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     NLs(n, I, J, V) { const A = this.M, N = this.N, r = this.r; for (let k = 0; k < n.length; k++) { const nk = n[k]; if (!nk) continue; let s = I[k]; for (let j = 0; j < n.length; j++) { const nj = n[j]; s -= J[k][j] * V[j]; if (nj) A[(nk - 1) * N + nj - 1] += J[k][j]; } r[nk - 1] -= s; } }
     warn(key, text, level = "warn", part) { const w = this.warnings.get(key); if (w) { w.t1 = this.t; w.text = text; w.n++; } else this.warnings.set(key, { key, text, level, part, t0: this.t, t1: this.t, n: 1 }); }
     /* ---- dense LU with partial pivoting */
-    factor() { const N = this.N; this.stats.lu++; if (!this.nzc || this.nzc.length < N) this.nzc = new Int32Array(N); if (luFactor(this.A, this.LU, this.perm, N, this.nzc)) this.warn("singular", "The circuit has a part of it that is not connected to anything that sets its voltage (check ground and supplies).", "warn"); }
+    factor() { const N = this.N, e = this.lcE; if (!this.nzc || this.nzc.length < N) this.nzc = new Int32Array(N);
+      if (e) { this.LU = e.LU; this.perm = e.perm; if (e.Af) { const A = this.A, B = e.Af; let same = true; for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) { same = false; break; } if (same) return; } else e.Af = new Float64Array(this.A.length); e.Af.set(this.A); }
+      else if (this.LU0) { this.LU = this.LU0; this.perm = this.perm0; }
+      this.stats.lu++; const sing = luFactor(this.A, this.LU, this.perm, N, this.nzc); luSparse(this.LU, N); if (sing) this.warn("singular", "The circuit has a part of it that is not connected to anything that sets its voltage (check ground and supplies).", "warn"); }
     solveLU(b, x) { luSolve(this.LU, this.perm, this.N, b, x); }
     /* ---- the linear part of the matrix (changes with dt and switch states) */
     buildA0() { const N = this.N; if (this.dirty || !this.anc) this.ver++; /* ver (connectivity) changes with switch states, not with the step size */ this.A0.fill(0); this.M = this.A0; for (let i = 0; i < this.nNodes - 1; i++) this.A0[i * N + i] += this.gmin;
@@ -85,13 +96,27 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* one Newton solve at t + dt from the accepted state; returns iterations or -1 */
     newton(dt) {
       const N = this.N, x = this.x, xs = this.xs; this.h = dt; this.tn = this.t + dt;
-      if (this.dirty || this.lastDt !== dt || this.lastMethod !== this.curMethod) { this.buildA0(); this.lastDt = dt; this.lastMethod = this.curMethod; }
+      if (this.dirty || this.lastDt !== dt || this.lastMethod !== this.curMethod) {
+        if (this.pwmAvg) {   /* real-time mode: keep the matrices (and their LU) per switch state and step size, so states and steps that repeat are not factored again.
+                               A switch change rebuilds the matrix and checks it against the stored one: if a value changed (a pot, an edit) the whole store is dropped */
+          const was = this.dirty; if (!this.luc) this.luc = new Map(); if (was || this.sig == null) { if (!this.swEls) this.swEls = this.els.filter((e) => typeof e.on === "boolean"); let g = ""; for (const e of this.swEls) g += e.on ? "1" : "0"; this.sig = g; }
+          const key = this.sig + (this.curMethod === "be" ? "b" : "t") + dt; let e = this.luc.get(key);
+          if (e && !was) { this.A0.set(e.A0); this.luOK = false; }
+          else { this.buildA0(); if (e) { const A = this.A0, B = e.A0; for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) { this.luc.clear(); e = null; break; } }
+            if (!e) { const cap = Math.max(8, Math.min(160, Math.floor(4e6 / (N * N)))); if (this.luc.size >= cap) { let k = cap >> 2; for (const q of this.luc.keys()) { this.luc.delete(q); if (--k <= 0) break; } }   /* about 4e6 numbers per kind at most: drop the oldest quarter */ e = { A0: Float64Array.from(this.A0), Af: null, LU: new Float64Array(N * N), perm: new Int32Array(N) }; this.luc.set(key, e);
+              const L = this.lucDt || (this.lucDt = []); if (!L.includes(dt)) { if (L.length >= 64) L.shift(); L.push(dt); } } }
+          this.dirty = false; this.lcE = e; } else { this.lcE = null; this.buildA0(); }
+        this.lastDt = dt; this.lastMethod = this.curMethod; }
       this.b0.fill(0); this.r = this.b0; this.M = null; for (const e of this.rh) e.rhs(this);
       const maxIt = this.nl.length ? 60 : 1;
       for (let it = 0; it < maxIt; it++) {
-        if (this.nl.length) { this.A.set(this.A0); this.b.set(this.b0); this.M = this.A; this.r = this.b; let same = it > 0; for (const e of this.nl) { e.nlStamp(this, x); if (!e.same) same = false; }
+        if (this.nl.length && it > 0) { let q = true; for (const e of this.nl) if (!(e.nlSame && e.nlSame(this, x))) { q = false; break; } if (q) { this.stats.newton++; return it + 1; } }   // nothing nonlinear moved: converged without restamping
+        const ce = this.lcE;
+        if (this.nl.length && it === 0 && ce && ce.bNl && ce.nlVer === this.nlVer && this.nl.every((e) => e.nlSame && e.nlSame(this, x))) {   // real-time mode: no diode restamped since this step size was factored: reuse it as is
+          this.LU = ce.LU; this.perm = ce.perm; this.b.set(this.b0); const b = this.b, q = ce.bNl; for (let i = 0; i < N; i++) b[i] += q[i]; }
+        else if (this.nl.length) { this.A.set(this.A0); this.b.set(this.b0); this.M = this.A; this.r = this.b; let same = it > 0; for (const e of this.nl) { e.nlStamp(this, x); if (!e.same) same = false; }
           if (same) { this.stats.newton++; return it + 1; }   // every nonlinear part stamped exactly what it did last iteration: the system is the one just solved, so x is its solution
-          this.factor(); }
+          this.factor(); if (ce) { if (!ce.bNl) ce.bNl = new Float64Array(N); for (let i = 0; i < N; i++) ce.bNl[i] = this.b[i] - this.b0[i]; ce.nlVer = this.nlVer; } }
         else { if (!this.luOK) { this.A.set(this.A0); this.factor(); this.luOK = true; } this.b.set(this.b0); }
         this.solveLU(this.b, xs); this.stats.newton++;
         let ok = true; for (let i = 0; i < N; i++) { const d = Math.abs(xs[i] - x[i]); if (d > 1e-6 + 1e-4 * Math.abs(xs[i])) { ok = false; break; } }
@@ -110,6 +135,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const edge = this.dirty; this.dirty = this.dirty || dirty0;
       const tEv = this.nextEventTime();                         // after the code ran: it may need the circuit sooner (an interrupt reading a pin)
       let dt = Math.max(this.dtMin, Math.min(dtTry, tEv - this.t > 1e-15 ? tEv - this.t : dtTry));
+      if (this.lucDt) for (const d0 of this.lucDt) if (d0 !== dt && Math.abs(dt - d0) <= 1e-9 * dt) { dt = d0; break; }   // real-time mode: a step within 1e-9 of one already factored reuses it
       if (edge && this.pre.length) dt = Math.min(dt, Math.max(this.dtMin, 1e-7));   // the code changed a pin now: other parts see the edge within 100 ns, not at the end of a long step
       const cut = dt < dtTry * 0.999, atEv = isFinite(tEv) && Math.abs(this.t + dt - tEv) <= 1e-12 + 1e-9 * dt;
       if (this.dirty) this.beNext = true; const jump = this.beNext;
@@ -198,6 +224,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   class Switch { links() { return this.on && this.Ron < 1e8 ? [[this.a, this.b]] : []; } constructor(a, b, o = {}) { this.a = a; this.b = b; this.Ron = o.Ron || 0.01; this.Roff = o.Roff || 1e9; this.on = !!o.on; this.id = o.id; }
     lin(s) { s.G(this.a, this.b, 1 / (this.on ? this.Ron : this.Roff)); } set(on) { if (on !== this.on) { this.on = on; this.sim.dirty = true; return true; } return false; }
     cur(s) { return (s.v(this.a) - s.v(this.b)) / (this.on ? this.Ron : this.Roff); } }
+  /* averaged half bridge (real-time mode): OUT = GND + d (VM - GND) behind R, and VM supplies d x the output current (power balance).
+     d and VM come from the controller's duty and the last solution (VM is held by the supply and its capacitor), so the matrix does not
+     change with the duty. Branch current I flows from OUT into the bridge. Inactive: I = 0 (the real switches and diodes take over). */
+  class AvgBridge { links() { return this.on ? [[this.o, this.g]] : []; } constructor(o, vm, g, R, inp) { this.o = o; this.vm = vm; this.g = g; this.R = R; this.inp = inp; this.d = 0; this.on = false; }
+    init(s) { this.br = s.branch(); }
+    lin(s) { const k = s.bi(this.br); if (!this.on) { s.a(k, k, 1); return; } if (this.o) { s.a(this.o - 1, k, 1); s.a(k, this.o - 1, 1); } if (this.g) { s.a(this.g - 1, k, -1); s.a(k, this.g - 1, -1); } s.a(k, k, -this.R); }
+    rhs(s) { if (!this.on) return; const d = this.d = Math.min(1, Math.max(0, s.pwmDuty.get(this.inp) || 0)), x = s.lastAcc || s.x; s.rr(s.bi(this.br), d * (s.v(this.vm, x) - s.v(this.g, x))); s.I(this.vm, this.g, -d * s.i(this.br, x)); }
+    set(on) { if (on !== this.on) { this.on = on; this.sim.dirty = true; return true; } return false; }
+    cur(s) { return this.on ? -s.i(this.br) : 0; } }   // current out of OUT into the load
   /* Thevenin source to ground or between nodes: a target voltage behind Ron (driven outputs). target may change: call setV */
   class Drive { links() { return this.on ? [[this.a, this.ref]] : []; } constructor(a, ref, o = {}) { this.a = a; this.ref = ref || 0; this.Ron = o.Ron || 50; this.V = o.V || 0; this.on = o.on != null ? o.on : true; this.id = o.id; }
     lin(s) { if (this.on) s.G(this.a, this.ref, 1 / this.Ron); } rhs(s) { if (this.on) s.I(this.ref, this.a, this.V / this.Ron); }
@@ -212,8 +247,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return [i, g + 1e-12]; }
     nlStamp(s, x) { let v = s.v(this.a, x) - s.v(this.k, x); const vl = pnjlim(v, this.vd, this.nvt, this.vcrit); this.limited = Math.abs(vl - v) > 1e-9; v = vl; if (this.m.BV > 0 && v < -this.m.BV) { const vb = -v - this.m.BV, vo = -this.vd - this.m.BV; const lim = pnjlim(vb, vo, this.m.nBV * VT0, 0.6); if (Math.abs(lim - vb) > 1e-9) { this.limited = true; v = -(lim + this.m.BV); } }
       this.vd = v;
-      const dv = v - this.vl; if (!this.limited && 0.5 * this.gl * dv * dv < 1e-12 * this.nvt) { this.same = true; s.G(this.a, this.k, this.gl); s.I(this.a, this.k, this.il); return; }   // the last linearisation is within 1 pA here (curvature g/nVt): keep the stamp
-      const [i, g] = this.iv(v); this.same = false; this.vl = v; this.gl = g; this.il = i - g * v; s.G(this.a, this.k, g); s.I(this.a, this.k, this.il); }
+      if (v < -10 * this.nvt && !(this.m.BV > 0 && v < -this.m.BV + 50 * this.m.nBV * VT0)) {   // cut off: i = -Is + 1e-12 v (within 5e-5 Is of Shockley), the same stamp for any reverse voltage
+        this.same = this.cut === true; if (!this.same) { s.nlVer = (s.nlVer || 0) + 1; this.cut = true; this.vl = v; this.gl = 1e-12; this.il = -this.m.Is; } s.G(this.a, this.k, 1e-12); s.I(this.a, this.k, -this.m.Is); return; }
+      this.cut = false; const dv = v - this.vl; if (!this.limited && 0.5 * this.gl * dv * dv < 1e-12 * this.nvt) { this.same = true; s.G(this.a, this.k, this.gl); s.I(this.a, this.k, this.il); return; }   // the last linearisation is within 1 pA here (curvature g/nVt): keep the stamp
+      const [i, g] = this.iv(v); this.same = false; s.nlVer = (s.nlVer || 0) + 1; this.vl = v; this.gl = g; this.il = i - g * v; s.G(this.a, this.k, g); s.I(this.a, this.k, this.il); }
+    nlSame(s, x) { const v = s.v(this.a, x) - s.v(this.k, x); if (this.cut) return v < -10 * this.nvt && !(this.m.BV > 0 && v < -this.m.BV + 50 * this.m.nBV * VT0); if (this.m.BV > 0 && this.vl < -this.m.BV + 1) return false; const dv = v - this.vl; return Math.abs(dv) < this.nvt && 0.5 * this.gl * dv * dv < 1e-12 * this.nvt; }   // the stamp nlStamp would make is the last one
     cur(s) { return this.iv(s.v(this.a) - s.v(this.k))[0]; }
     check(s) { const i = this.cur(s), v = s.v(this.A) - s.v(this.K); if (i > this.Imax) s.warn("I" + this.id, `${this.id}: ${(i * 1000).toFixed(0)} mA is more than its ${(this.Imax * 1000).toFixed(0)} mA rating`, "danger", this.id);
       if (-v > this.Vrmax && !(this.m.BV > 0)) s.warn("Vr" + this.id, `${this.id}: reverse voltage ${(-v).toFixed(1)} V exceeds ${this.Vrmax} V`, "danger", this.id);
@@ -307,6 +345,6 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     init(s) { this.br = s.branch(); } lin(s) { s.VB(this.a, this.b, this.br, this.R + this.L / s.h); } rhs(s) { s.rr(s.bi(this.br), -this.L / s.h * this.i + this.e); }
     accept(s, x) { this.i = x[s.bi(this.br)]; } acceptDC(s, x) { this.i = x[s.bi(this.br)]; } }
 
-  FS.Circuit = { Sim, Resistor, Capacitor, Inductor, VSource, ISource, Switch, Drive, Diode, BJT, MOSFET, VCVS, VCCS, Nullor, DropSwitch, DCMotor, Coil, VT0, pnjlim };
+  FS.Circuit = { Sim, Resistor, Capacitor, Inductor, VSource, ISource, Switch, Drive, AvgBridge, Diode, BJT, MOSFET, VCVS, VCCS, Nullor, DropSwitch, DCMotor, Coil, VT0, pnjlim };
 })(FS);
 if (typeof module !== "undefined") module.exports = FS;

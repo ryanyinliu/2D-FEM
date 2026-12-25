@@ -17,11 +17,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* ---------------------------------------------------------------- nets reachable through pass-through parts */
   /* a part may declare rt.bridges() -> [[nodeA, nodeB], ...] (level shifters, I2C muxes, transceivers when enabled) */
-  B.reach = function (sim, n) { const out = new Set([n]), st = [n]; const br = []; for (const r of Object.values(sim.parts)) if (r.bridges) for (const p of r.bridges()) br.push(p);
+  B.reach = function (sim, n) { const out = new Set([n]), st = [n]; const br = []; if (!sim.__brParts) sim.__brParts = Object.values(sim.parts).filter((r) => r.bridges); for (const r of sim.__brParts) for (const p of r.bridges()) br.push(p);
+    if (!br.length) return out;
     while (st.length) { const a = st.pop(); for (const [x, y] of br) { if (x === a && !out.has(y)) { out.add(y); st.push(y); } if (y === a && !out.has(x)) { out.add(x); st.push(x); } } } return out; };
   /* resistance of the pull-ups on a node: resistors from it to a node above 1.5 V (parallel), plus internal pull-ups */
-  B.pullup = function (sim, n, extra) { let g = 0, vhi = 0; for (const e of sim.els) { if (!(e instanceof C.Resistor) || e.R > 2e6 || (e.id || "").endsWith(".nc")) continue; let o = -1; if (e.a === n) o = e.b; else if (e.b === n) o = e.a; if (o < 0) continue; const vo = sim.v(o); if (vo > 1.5 && (!sim.drv[o] || true)) { g += 1 / e.R; vhi = Math.max(vhi, vo); } }
-    for (const r of Object.values(sim.parts || {})) if (r.pullups) for (const k of r.pullups()) if (k.n === n) { g += 1 / k.R; vhi = Math.max(vhi, k.V); }   // pull-ups inside parts (level shifters, breakouts)
+  B.pullup = function (sim, n, extra) { let g = 0, vhi = 0; const rc = sim.__puRes || (sim.__puRes = new Map()); let rs = rc.get(n);   // the resistors on a node do not change after the build (their values can)
+    if (!rs) { rs = sim.els.filter((e) => e instanceof C.Resistor && !(e.id || "").endsWith(".nc") && (e.a === n || e.b === n)); rc.set(n, rs); }
+    for (const e of rs) { if (e.R > 2e6) continue; const o = e.a === n ? e.b : e.a; const vo = sim.v(o); if (vo > 1.5 && (!sim.drv[o] || true)) { g += 1 / e.R; vhi = Math.max(vhi, vo); } }
+    if (!sim.__puParts) sim.__puParts = Object.values(sim.parts || {}).filter((r) => r.pullups); for (const r of sim.__puParts) for (const k of r.pullups()) if (k.n === n) { g += 1 / k.R; vhi = Math.max(vhi, k.V); }   // pull-ups inside parts (level shifters, breakouts)
     if (extra) for (const k of extra) { g += 1 / k.R; vhi = Math.max(vhi, k.V); } return { R: g > 0 ? 1 / g : Infinity, V: vhi }; };
   /* every device runtime with a given bus interface whose pin node is in a set */
   B.find = function (sim, kind, pin, nodes) { const out = []; for (const r of Object.values(sim.parts)) { const k = r[kind]; if (!k) continue; const pn = typeof pin === "function" ? pin(k) : k[pin]; if (pn != null && nodes.has(pn)) out.push(r); } return out; };

@@ -41,7 +41,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     c.has = (pin) => nodeOf(pin) != null;
     c.add = (e) => { e.id = e.id || c.id; e.part = c.id; return sim.add(e); };
     c.v = (pin, x) => sim.v(typeof pin === "number" ? pin : c.n(pin), x);
-    c.num = (k, d) => { const v = c.p[k]; if (v == null || v === "") return d; const x = parseSI(v); return isFinite(x) ? x : d; };
+    const numMemo = {}; c.num = (k, d) => { const v = c.p[k]; if (v == null || v === "") return d; const m = numMemo[k]; let x; if (m && m[0] === v) x = m[1]; else { x = parseSI(v); numMemo[k] = [v, x]; } return isFinite(x) ? x : d; };   // parse once per value (parts read their settings every step)
     /* live(k, fn): the value of setting k can change while the simulation runs; fn(value) updates the element
        (the solver re-stamps its matrix and takes a backward-Euler step, so stored charge and current carry over) */
     c.live = (k, fn) => { (c.rt.live || (c.rt.live = {}))[k] = (v) => { if (fn) fn(v); sim.dirty = true; }; };
@@ -350,7 +350,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (pr) for (const [n, I] of pr) add(e.part, n, I); }
     return m; };
   P.build = function (project, o = {}) {
-    const st = project.settings || {}, sim = new C.Sim({ TA: st.TA != null ? +st.TA : 25, dtMax: st.dtMax ? parseSI(st.dtMax) : 1e-3 });
+    const st = project.settings || {}, sim = new C.Sim({ TA: st.TA != null ? +st.TA : 25, dtMax: st.dtMax ? parseSI(st.dtMax) : 1e-3, pwmAvg: st.pwm === "avg" });
     const net = new Map(); net.set("GND", 0);
     for (const pt of project.parts) if (pt.type === "GND") for (const nn of Object.values(pt.pins || {})) if (nn) net.set(nn, 0);
     const nodeOfNet = (nn) => { if (nn == null || nn === "") return null; if (!net.has(nn)) net.set(nn, sim.node(nn)); return net.get(nn); };
