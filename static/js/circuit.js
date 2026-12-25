@@ -102,29 +102,37 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     }
     /* advance by up to dtTry (lands on the next event); returns the dt used */
     step(dtTry) {
-      dtTry = Math.min(dtTry || this.dt, this.dtMax);
+      dtTry = Math.min(dtTry || this.dt, this.dtMax); if (this.microNext) { this.microNext = false; dtTry = Math.min(dtTry, Math.max(this.dtMin, 1e-9)); }   // a switch flipped at the end of the last step: settle the logic in a 1 ns step
       const dirty0 = this.dirty; this.dirty = false;
       for (const e of this.pre) e.pre(this, this.t);            // code that runs at the start of the step (microcontrollers)
       const edge = this.dirty; this.dirty = this.dirty || dirty0;
       const tEv = this.nextEventTime();                         // after the code ran: it may need the circuit sooner (an interrupt reading a pin)
       let dt = Math.max(this.dtMin, Math.min(dtTry, tEv - this.t > 1e-15 ? tEv - this.t : dtTry));
       if (edge && this.pre.length) dt = Math.min(dt, Math.max(this.dtMin, 1e-7));   // the code changed a pin now: other parts see the edge within 100 ns, not at the end of a long step
-      const cut = dt < dtTry * 0.999;
+      const cut = dt < dtTry * 0.999, atEv = isFinite(tEv) && Math.abs(this.t + dt - tEv) <= 1e-12 + 1e-9 * dt;
       if (this.dirty) this.beNext = true; const jump = this.beNext;
       for (let rej = 0; rej < 30; rej++) {
         this.curMethod = this.beNext ? "be" : this.method; this.xp.set(this.x);
         let it = -1, delta = 0;
         for (delta = 0; delta < this.maxDelta; delta++) {
           it = this.newton(dt); if (it < 0) break;
-          let ch = false; for (const e of this.dig) if (e.logic(this, this.x, this.t + dt)) ch = true;
-          if (!ch) break; this.dirty = true;
+          // At a scheduled edge at the end of the step (a PWM edge, a timer), first settle the parts that follow the solution (diodes, current limits):
+          // their state must be right over the whole step. Then the parts whose event falls here switch: that acts from t + dt on, so the step's
+          // solution stands and the logic settles in a 1 ns step next. Re-solving the whole step with the new states would apply them over all of it:
+          // an inductor would see the new voltage for the full step (a 2 µs PWM pulse after a 16 µs step acting like 16 µs).
+          const split = atEv && dt > 2e-9, own = (e) => split && e.id != null && this.evIds.has(e.id);
+          let ch = false; for (const e of this.dig) if (!own(e) && e.logic(this, this.x, this.t + dt)) ch = true;
+          if (ch) { this.dirty = true; continue; }
+          if (!split) break;
+          for (const e of this.dig) if (own(e) && e.logic(this, this.x, this.t + dt)) ch = true;
+          if (ch) { this.dirty = true; this.microNext = true; } break;
         }
         if (delta >= this.maxDelta) this.warn("osc", "Some logic keeps switching at the same instant (an oscillating loop with no delay).", "info");
         if (it < 0 && rej < 29) { this.x.set(this.xp); this.stats.rejected++; dt *= 0.25; this.beNext = true; this.dirty = true; if (dt < this.dtMin) { dt = this.dtMin; this.warn("conv", "The solver could not converge here; results near this time may be inaccurate.", "warn"); } continue; }
         // accept: states move forward
         let dmax = 0; this.anchored(1); for (let i = 0; i < this.nNodes - 1; i++) if (this.anc[i + 1]) dmax = Math.max(dmax, Math.abs(this.x[i] - this.xp[i]));   // floating nodes do not set the step
         this.t += dt; for (const e of this.st) e.accept(this, this.x, dt); this.stats.steps++;
-        if (this.stats.steps % 4 === 0 || dt > 1e-5) for (const e of this.chk) e.check(this, this.x, dt);
+        if (!this.microNext && (this.stats.steps % 4 === 0 || dt > 1e-5)) for (const e of this.chk) e.check(this, this.x, dt);   // not on a step whose switches already moved on (its currents mix old and new)
         // next step size: grow while the solution moves little and Newton is easy, shrink when it moves a lot
         // a step cut short by an event, or the jump right after a switching event, does not set the step size (it returns to the natural step)
         const grow = dmax < 0.05 && it <= 4 ? 2 : dmax > 0.5 && !jump ? 0.5 : 1;
@@ -135,7 +143,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       }
       return dt;
     }
-    nextEventTime() { let t = Infinity; for (const e of this.ev) { const te = e.nextEvent(this.t); if (te > this.t + 1e-15 && te < t) t = te; } return t; }
+    nextEventTime() { let t = Infinity; const ids = this.evIds || (this.evIds = new Set()); ids.clear();
+      for (const e of this.ev) { const te = e.nextEvent(this.t); if (!(te > this.t + 1e-15)) continue; if (te < t - 1e-12) { t = te; ids.clear(); } if (te <= t + 1e-12) { ids.add(e.id); if (te < t) t = te; } }
+      return t; }   // evIds: the parts whose event falls at t (their logic may switch exactly there)
     /* run until time tEnd (or a wall-clock budget in ms) */
     run(tEnd, budgetMs) { const t0 = Date.now(); while (this.t < tEnd - 1e-15) { this.step(Math.min(this.dt, tEnd - this.t)); if (budgetMs && Date.now() - t0 > budgetMs) return false; } return true; }
     /* DC operating point: capacitors open, inductors shorted - by ramping all sources (source stepping) through a long BE step */
@@ -168,17 +178,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     acceptDC(s, x) { this.in = x[s.bi(this.br)]; this.vn = this.R * this.in; }
     cur(s) { return s.x[s.bi(this.br)]; } }
   /* voltage source: V may be a number or a function of t; R internal resistance; Ilim: current limit (bench supply CC mode) */
-  class VSource { links() { return [[this.a, this.b]]; } constructor(a, b, V, o = {}) { this.a = a; this.b = b; this.V = V; this.R = o.R || 0; this.id = o.id; this.Ilim = o.Ilim || Infinity; this.cc = false; this.Imax = o.Imax || Infinity; }
+  class VSource { links() { return [[this.a, this.b]]; } constructor(a, b, V, o = {}) { this.a = a; this.b = b; this.V = V; this.R = o.R || 0; this.id = o.id; this.Ilim = o.Ilim || Infinity; this.cc = false; this.Imax = o.Imax || Infinity; this.sink = o.sink != null ? o.sink : Infinity; }
     init(s) { this.br = s.branch(); }
     val(t) { return (typeof this.V === "function" ? this.V(t) : this.V) * (this.sim.srcScale != null ? this.sim.srcScale : 1); }
     lin(s) { if (this.cc) { const k = s.bi(this.br); s.a(k, k, 1); if (this.a) s.a(this.a - 1, k, 1); if (this.b) s.a(this.b - 1, k, -1); } else s.VB(this.a, this.b, this.br, this.R); }
-    rhs(s) { const k = s.bi(this.br); s.rr(k, this.cc ? -Math.sign(this.ccDir || 1) * this.Ilim : this.val(s.tn)); }
+    rhs(s) { const k = s.bi(this.br); s.rr(k, this.cc ? -Math.sign(this.ccDir || 1) * (this.ccDir < 0 ? this.sink : this.Ilim) : this.val(s.tn)); }
     out(s) { return -s.x[s.bi(this.br)]; }   // current delivered out of the + terminal
-    logic(s, x) { if (!isFinite(this.Ilim)) return false; const io = -x[s.bi(this.br)];
-      if (!this.cc && Math.abs(io) > this.Ilim) { this.cc = true; this.ccDir = Math.sign(io); return true; }
-      if (this.cc && s.v(this.a, x) - s.v(this.b, x) > this.val(s.tn) + 1e-6) { this.cc = false; return true; } return false; }
+    logic(s, x) { if (!isFinite(this.Ilim) && !isFinite(this.sink)) return false; const io = -x[s.bi(this.br)], lim = io < 0 ? this.sink : this.Ilim;   // reverse current: unlimited (an ideal sink, as before) unless the supply cannot sink
+      if (!this.cc && (Math.abs(io) > lim + 1e-9)) { this.cc = true; this.ccDir = Math.sign(io); return true; }
+      const vv = s.v(this.a, x) - s.v(this.b, x); if (this.cc && (this.ccDir < 0 ? vv < this.val(s.tn) - 1e-6 : vv > this.val(s.tn) + 1e-6)) { this.cc = false; return true; } return false; }
     check(s) { const io = this.out(s); if (!this.cc) this.ccT = null; else if (this.ccT == null) this.ccT = s.t;   // a capacitor charging at switch-on hits the limit for microseconds: the supply's own output capacitors cover that
-      if (this.cc && s.t - this.ccT > 2e-3) s.warn("CC" + this.id, `${this.id}: current limit ${this.Ilim} A reached (constant-current mode): check for a short`, "warn", this.id);
+      if (this.cc && this.ccDir < 0) { const vv = s.v(this.a) - s.v(this.b); if (vv > this.val(s.t) * 1.05) s.warn("RV" + this.id, `${this.id} cannot absorb current: energy fed back (a motor braking) has raised the rail to ${vv.toFixed(1)} V`, "warn", this.id); }
+      else if (this.cc && s.t - this.ccT > 2e-3) s.warn("CC" + this.id, `${this.id}: current limit ${this.Ilim} A reached (constant-current mode): check for a short`, "warn", this.id);
       if (Math.abs(io) > this.Imax) s.warn("SC" + this.id, `${this.id}: ${Math.abs(io).toPrecision(3)} A drawn: short circuit or overload (rated ${this.Imax} A)`, "danger", this.id); } }
   class ISource { constructor(a, b, I, o = {}) { this.a = a; this.b = b; this.Iv = I; this.id = o.id; } rhs(s) { const I = typeof this.Iv === "function" ? this.Iv(s.tn) : this.Iv; s.I(this.a, this.b, I); } }
   /* switch: on/off conductance; set .on and call sim.dirty = true */

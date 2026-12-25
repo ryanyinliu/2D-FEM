@@ -274,6 +274,197 @@ while True:
     time.sleep_ms(20)
 `;
 
+  const FOC_ESP = `// Field-oriented control (FOC) of a BLDC motor: ESP32-S3 + DRV8313 + AS5600
+// Motor: StepperOnline 42BSB81-48-01 (48 V, 60 W, 4 pole pairs, 4.03 ohm per phase)
+// Flash with the Arduino IDE (board "ESP32S3 Dev Module", arduino-esp32 core 3.x). No libraries
+// besides Wire: every step of FOC is below. Serial 115200: "s 1500" = 1500 rpm, "s 0" = stop,
+// "i 1.0" = current limit 1.0 A, "d" = demo on/off, "r" = clear a driver fault.
+//
+// Voltage-mode FOC: the winding is 4 ohm, so the firmware sets the current through Ohm's law,
+//   u_q = R i_q + K_e w      (resistor drop + back-EMF)
+//   u_d = -w_e L i_q          (cancels the inductance's cross-coupling)
+// No current sensors are needed. Torque = 1.5 K_e i_q.
+#include <Wire.h>
+
+// ---- pins (ESP32-S3-DevKitC-1)
+const int PIN_U = 4, PIN_V = 5, PIN_W = 6;  // DRV8313 IN1, IN2, IN3: PWM
+const int PIN_EN = 7;        // DRV8313 EN1 + EN2 + EN3 (tied together)
+const int PIN_NRESET = 11;   // DRV8313 nRESET: a low pulse clears a fault
+const int PIN_NFAULT = 12;   // DRV8313 nFAULT: open drain, 10k pull-up to 3.3 V
+const int PIN_VBUS = 1;      // VM through 100k / 5.1k: 48 V -> 2.33 V
+const int PIN_SDA = 8, PIN_SCL = 9;   // AS5600 (DIR tied to GND)
+
+// ---- motor (R and poles from the datasheet, K_e from the 4100 rpm no-load speed at 48 V)
+const int   POLE_PAIRS = 4;
+const float R_PH = 4.03;     // ohm per phase (multimeter: line-to-line / 2)
+const float L_PH = 0.003;    // H per phase (typical; an LCR meter gives yours)
+const float KE   = 0.0645;   // V per rad/s, peak phase back-EMF
+
+// ---- limits
+float I_LIMIT = 1.5;             // A peak. DRV8313 trips at 3 A; motor rated 0.19 N.m = 1.96 A
+const float I_BRAKE = 0.3;       // A: most braking current (energy goes back into the supply)
+const float VBUS_BRAKE = 52.0;   // V: no braking above this (the supply cannot absorb it)
+const float VBUS_TRIP = 57.0;    // V: switch off. DRV8313: 60 V max, 65 V absolute maximum
+const float VBUS_MIN = 20.0;     // V: below this the supply is missing or sagging
+const float V_ALIGN = 3.0;       // V for the alignment (0.74 A)
+const float ACCEL = 300.0;       // rad/s^2 speed ramp (about 2900 rpm per second)
+const float KP = 0.015;          // A per rad/s (speed loop; raise for a heavier load)
+const float KI = 0.3;            // A per rad
+const int PWM_FREQ = 25000, PWM_BITS = 11, PWM_TOP = 2047;   // 25 kHz: inaudible
+
+float vbus = 48.0, zeroEl = 0.0, dirS = 1.0;
+float angPrev = 0.0, wFilt = 0.0, target = 0.0, wRef = 0.0, integ = 0.0, iq = 0.0;
+unsigned long tPrev = 0, tSlow = 0, tPrint = 0, tDemo = 0;
+bool running = false, demo = true;
+int demoStep = 0;
+
+int readRaw() {                 // AS5600 RAW ANGLE, registers 0x0C-0x0D, 12 bits
+  Wire.beginTransmission(0x36);
+  Wire.write(0x0C);
+  if (Wire.endTransmission(false) != 0) return -1;
+  if (Wire.requestFrom(0x36, 2) != 2) return -1;
+  int hi = Wire.read();
+  int lo = Wire.read();
+  return ((hi << 8) | lo) & 0x0FFF;
+}
+float mechAngle() { int r = readRaw(); if (r < 0) return angPrev; return r * (2.0 * PI / 4096.0); }
+float wrapPi(float a) { while (a > PI) a -= 2.0 * PI; while (a < -PI) a += 2.0 * PI; return a; }
+float elAngle(float m) { return wrapPi(dirS * POLE_PAIRS * m - zeroEl); }
+
+void setPwm(float a, float b, float c) {     // duties 0..1
+  ledcWrite(PIN_U, (int)(constrain(a, 0.0, 1.0) * PWM_TOP));
+  ledcWrite(PIN_V, (int)(constrain(b, 0.0, 1.0) * PWM_TOP));
+  ledcWrite(PIN_W, (int)(constrain(c, 0.0, 1.0) * PWM_TOP));
+}
+
+// Voltage vector (u_d, u_q) in rotor axes at electrical angle el -> three duties (space-vector PWM)
+void setPhaseVoltage(float uq, float ud, float el) {
+  float umax = 0.96 * vbus / sqrt(3.0);          // largest sine (phase peak) SVPWM can make
+  float mag = sqrt(uq * uq + ud * ud);
+  if (mag > umax) { uq *= umax / mag; ud *= umax / mag; }
+  float c = cos(el), s = sin(el);
+  float ua = ud * c - uq * s;                    // inverse Park: rotor axes -> stator (alpha, beta)
+  float ub = ud * s + uq * c;
+  float va = ua;                                 // inverse Clarke: (alpha, beta) -> phases U, V, W
+  float vb = -0.5 * ua + 0.8660254 * ub;
+  float vc = -0.5 * ua - 0.8660254 * ub;
+  float mid = (max(va, max(vb, vc)) + min(va, min(vb, vc))) / 2.0;   // min-max injection = SVPWM
+  setPwm(0.5 + (va - mid) / vbus, 0.5 + (vb - mid) / vbus, 0.5 + (vc - mid) / vbus);
+}
+
+void driverOn(bool on) { digitalWrite(PIN_EN, on ? HIGH : LOW); if (!on) setPwm(0.5, 0.5, 0.5); running = on; }
+
+float readVbus() { return analogReadMilliVolts(PIN_VBUS) * (105.1 / 5.1) / 1000.0; }
+
+// Find where electrical angle 0 is on the sensor, which way it counts, and check the pole pairs
+bool align() {
+  driverOn(true);
+  for (int k = 1; k <= 20; k++) { setPhaseVoltage(0, V_ALIGN * k / 20, 0); delay(10); }   // hold the field on phase U
+  delay(150);
+  float m0 = mechAngle();
+  for (int k = 0; k <= 60; k++) { setPhaseVoltage(0, V_ALIGN, 2.0 * PI * k / 60); delay(4); }   // one electrical turn forwards
+  float m1 = mechAngle();
+  for (int k = 60; k >= 0; k--) { setPhaseVoltage(0, V_ALIGN, 2.0 * PI * k / 60); delay(4); }   // and back
+  delay(150);
+  float m2 = mechAngle();
+  float moved = wrapPi(m1 - m0);
+  if (fabs(moved) < 0.05) { Serial.println("ALIGN FAILED: the rotor did not move. Check VM, the phase wires and EN."); driverOn(false); return false; }
+  dirS = moved > 0 ? 1.0 : -1.0;
+  Serial.print("sensor direction "); Serial.print(dirS > 0 ? "+" : "-");
+  Serial.print(", pole pairs measured "); Serial.println(2.0 * PI / fabs(moved), 2);
+  dirS = moved > 0 ? 1.0 : -1.0;
+  zeroEl = wrapPi(dirS * POLE_PAIRS * m2);
+  setPhaseVoltage(0, 0, 0);
+  angPrev = m2;
+  return true;
+}
+
+void serialCommands() {
+  if (Serial.available() <= 0) return;
+  char c = Serial.read();
+  if (c == 's') { target = Serial.parseFloat() * 2.0 * PI / 60.0; demo = false; Serial.print("target rpm "); Serial.println(target * 60.0 / (2.0 * PI), 0); }
+  else if (c == 'i') { I_LIMIT = constrain(Serial.parseFloat(), 0.0, 2.5); Serial.print("current limit A "); Serial.println(I_LIMIT, 2); }
+  else if (c == 'd') { demo = !demo; Serial.println(demo ? "demo on" : "demo off"); }
+  else if (c == 'r') { digitalWrite(PIN_NRESET, LOW); delay(1); digitalWrite(PIN_NRESET, HIGH); Serial.println("driver reset"); driverOn(true); }
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_EN, OUTPUT); digitalWrite(PIN_EN, LOW);
+  pinMode(PIN_NRESET, OUTPUT); digitalWrite(PIN_NRESET, HIGH);
+  pinMode(PIN_NFAULT, INPUT);
+  ledcAttach(PIN_U, PWM_FREQ, PWM_BITS);
+  ledcAttach(PIN_V, PWM_FREQ, PWM_BITS);
+  ledcAttach(PIN_W, PWM_FREQ, PWM_BITS);
+  setPwm(0.5, 0.5, 0.5);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  Wire.setClock(400000);
+  delay(50);
+  vbus = readVbus();
+  Serial.print("VM = "); Serial.print(vbus, 1); Serial.println(" V");
+  if (readRaw() < 0) { Serial.println("AS5600 not found: check SDA/SCL, 3.3 V and the pull-ups"); while (true) delay(1000); }
+  if (vbus < VBUS_MIN || vbus > VBUS_TRIP) { Serial.println("VM out of range: not starting"); while (true) delay(1000); }
+  if (!align()) { while (true) delay(1000); }
+  tPrev = micros(); tSlow = tPrev; tDemo = millis();
+  Serial.println("rpm_target rpm i_q_A vbus_V");
+}
+
+void loop() {
+  unsigned long now = micros();
+  float dt = (now - tPrev) * 1e-6;
+  tPrev = now;
+  if (dt <= 0 || dt > 0.01) dt = 1e-4;
+
+  // 1. rotor angle and speed
+  float m = mechAngle();
+  float w = dirS * wrapPi(m - angPrev) / dt;      // mechanical rad/s
+  angPrev = m;
+  wFilt += (w - wFilt) * min(1.0, dt / 0.004);    // 4 ms low-pass: the angle steps are 1.5 mrad
+
+  // 2. every millisecond: protection, speed ramp, speed PI -> i_q
+  if (now - tSlow >= 1000) {
+    float dts = (now - tSlow) * 1e-6;
+    tSlow = now;
+    vbus = 0.8 * vbus + 0.2 * readVbus();
+    if (running && digitalRead(PIN_NFAULT) == LOW) { driverOn(false); Serial.println("DRIVER FAULT (over-current): send r to reset"); }
+    if (running && (vbus > VBUS_TRIP || vbus < VBUS_MIN)) { driverOn(false); Serial.print("VM out of range, stopped: "); Serial.println(vbus, 1); }
+    serialCommands();
+    float step = ACCEL * dts;
+    wRef += constrain(target - wRef, -step, step);
+    float e = wRef - wFilt;
+    integ += KI * e * dts;
+    float lo = -I_LIMIT, hi = I_LIMIT;
+    float brake = vbus > VBUS_BRAKE ? 0.0 : I_BRAKE;   // braking pumps energy into the supply
+    if (wFilt > 10) lo = -brake;
+    if (wFilt < -10) hi = brake;
+    float want = KP * e + integ;
+    iq = constrain(want, lo, hi);
+    if (want != iq) integ = iq - KP * e;              // anti-windup: hold the integrator at the limit
+    if (!running) { integ = 0; iq = 0; }
+  }
+
+  // 3. FOC: voltages in rotor axes, rotated to the rotor's electrical angle
+  float we = POLE_PAIRS * wFilt;                     // electrical rad/s
+  float el = elAngle(m) + we * (0.5 * dt + 0.0001);  // the angle was read ~0.1 ms ago and this voltage holds for one loop (dt): aim at its middle
+  if (running) setPhaseVoltage(R_PH * iq + KE * wFilt, -we * L_PH * iq, el);
+
+  // 4. demo: 1000 rpm, 2500 rpm, then stop
+  if (demo && millis() - tDemo > 400) {
+    tDemo = millis();
+    const float rpm[] = {1000, 1000, 2500, 2500, 0, 0};
+    target = rpm[demoStep % 6] * 2.0 * PI / 60.0;
+    demoStep++;
+  }
+  if (millis() - tPrint > 50) {
+    tPrint = millis();
+    Serial.print(wRef * 60.0 / (2.0 * PI), 0); Serial.print(" ");
+    Serial.print(wFilt * 60.0 / (2.0 * PI), 0); Serial.print(" ");
+    Serial.print(iq, 3); Serial.print(" ");
+    Serial.println(vbus, 1);
+  }
+}
+`;
+
   /* ------------------------------------------------------------ examples */
   ex("blink", { title: "Blink an LED (Uno, Arduino)", lvl: "Start here", desc: "Digital output, current-limiting resistor: I = (5 V − V_F) / R ≈ (5 − 2) / 330 ≈ 9 mA.",
     parts: [pt("U1", "UNO", { D13: "LED_A", GND: "GND" }, { lang: "ino", code: BLINK_UNO }, [0, 0]), pt("R1", "R", { 1: "LED_A", 2: "LED_R" }, { R: "330" }, [2, 0]), pt("D1", "LED", { A: "LED_R", K: "GND" }, { color: "red" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 1])], probes: ["LED_A"] });
@@ -665,6 +856,17 @@ void loop() {
   }
 }
 `;
+  ex("foc", { title: "FOC brushless motor: ESP32-S3 + DRV8313 + AS5600", lvl: "Motors", desc: "Field-oriented control of a 48 V BLDC (42BSB81-48-01, 4 pole pairs, 4.03 Ω). The AS5600 reads the rotor angle over I2C; the code aligns the sensor, then every loop turns (u_d, u_q) into three 25 kHz PWM duties with inverse Park, inverse Clarke and space-vector PWM. With a 4 Ω winding the current follows from u_q = R i_q + K_e ω, so no current sensors are needed. A 1 ms PI loop sets i_q (limit 1.5 A; the DRV8313 trips at 3 A); braking is limited because the supply cannot absorb energy. Built exactly like this it runs on the bench: see the FOC lessons. Every 25 kHz PWM edge is simulated, so it runs at a few % of real time: alignment takes about 1 s of simulated time, then the demo goes 1000 → 2500 → 0 rpm (Serial shows rpm and i_q; type s 1500 to set a speed).",
+    parts: [Object.assign(pt("U1", "ESP32S3", { IO4: "IN1", IO5: "IN2", IO6: "IN3", IO7: "EN", IO11: "NRST", IO12: "NFLT", IO1: "VSNS", IO8: "SDA", IO9: "SCL", "3V3": "V33", GND: "GND" }, { lang: "ino", code: FOC_ESP, pwmAvg: false }, [0, 0]), { xy: [420, 250] }),
+      Object.assign(pt("U2", "DRV8313", { EN1: "EN", EN2: "EN", EN3: "EN", IN1: "IN1", IN2: "IN2", IN3: "IN3", nRESET: "NRST", nSLEEP: "V33", nFAULT: "NFLT", OUT1: "PU", OUT2: "PV", OUT3: "PW", VM: "VM", GND: "GND" }, {}, [2, 0]), { xy: [420, 20] }),
+      Object.assign(pt("M1", "BLDC", { U: "PU", V: "PV", W: "PW" }, { model: "42BSB81-48-01 (48 V, 60 W, 4 pole pairs)", Jl: "1e-5", load: "0" }, [4, 0]), { xy: [720, 20] }),
+      Object.assign(pt("U3", "AS5600", { VDD5V: "V33", VDD3V3: "V33", GND: "GND", SDA: "SDA", SCL: "SCL", DIR: "GND" }, { shaft: "M1", gap: "1.5" }, [4, 2]), { xy: [150, 410] }),
+      Object.assign(pt("R1", "R", { 1: "V33", 2: "SDA" }, { R: "2.2k" }, [3, 2]), { xy: [200, 290] }), Object.assign(pt("R2", "R", { 1: "V33", 2: "SCL" }, { R: "2.2k" }, [3, 3]), { xy: [200, 340] }),
+      Object.assign(pt("R3", "R", { 1: "V33", 2: "NFLT" }, { R: "10k" }, [3, 4]), { xy: [620, -60] }),
+      Object.assign(pt("R4", "R", { 1: "VM", 2: "VSNS" }, { R: "100k" }, [1, 4]), { xy: [200, -60] }), Object.assign(pt("R5", "R", { 1: "GND", 2: "VSNS" }, { R: "5.1k" }, [1, 5]), { xy: [200, -10] }),
+      Object.assign(pt("C1", "C", { 1: "VM", 2: "GND" }, { C: "470u", V: "63" }, [2, 4]), { xy: [640, 190] }),
+      Object.assign(pt("B1", "PSU", { "+": "VM", "-": "GND" }, { V: "48", I: "3", sink: "no" }, [2, 5]), { xy: [640, 280] }), Object.assign(pt("G1", "GND", { G: "GND" }, {}, [3, 5]), { xy: [780, 330] })],
+    probes: ["VM", "PU"] });
   ex("dirtythief", { title: "Dirty Thief coin game (UNO R4 WiFi, Arduino)", lvl: "Projects", video: { url: "https://drive.google.com/drive/folders/1cKvNeSg6ZImXC56Dsyl_K7aIUk0FvsTJ", label: "Watch the system tour video of the real machine" }, desc: "A guard sweeps its head (SG90) over a gold coin. Drop a coin in the slot (U-gate: 'Drop a coin'), then lift the prize coin (hold the pedestal) while the head is turned away past 100°: WIN. Caught (head ≤ 100°): the N20 arm swings down to pot 730 and the buzzer screams 600→3200 Hz, then the arm homes to 900. Wave at the PIR (tick 'Someone moving') to make the head sweep 1.5× faster. The PIR is ignored for the first 10 s. Serial: w, b, s, ?.",
     parts: [Object.assign(pt("U1", "UNOR4", { VIN: "V8", "5V": "V5", GND: "GND", A0: "POT", A1: "GATE", A2: "PED", A3: "PIR", D6: "BZB", D7: "IN1", D8: "IN2", D9: "ENA", D10: "SRV" }, { lang: "ino", code: DIRTY_THIEF, pwmAvg: false }, [0, 0]), { xy: [330, 60] }),
       Object.assign(pt("B1", "PSU", { "+": "V8", "-": "GND" }, { V: "8", I: "1.5" }, [0, 0]), { xy: [80, 220] }),
