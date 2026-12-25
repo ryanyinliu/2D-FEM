@@ -47,11 +47,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     return [x1 + c.num("hx", 0), y2 + c.num("hy", 0), z2 + c.num("hz", 0)]; }
   /* supply: bare chip, or a breakout board (LDO from VIN, pull-ups to its 3.3 V) */
   function power(c, o) { const brk = c.p.brk === true || c.p.brk === "true"; if (!brk) return { S: c.supply(o.vcc || "VCC", "GND", { vmin: o.vmin, vmax: o.vmax, vop: o.vop, iq: o.iq, vnom: 3.3 }), brk };
-    const S = c.supply(o.vcc || "VCC", "GND", { vmin: 3.0, vmax: 6, vop: 5.5, iq: (o.iq || 1e-3) + 0.1e-3, vnom: 5 }); const v3 = c.sim.node(c.id + ".3v3"), gn = c.n("GND");
+    const S = c.supply(o.vcc || "VCC", "GND", { board: true, vmin: 3.0, vmax: 6, vop: 5.5, iq: (o.iq || 1e-3) + 0.1e-3, vnom: 5 }); const v3 = c.sim.node(c.id + ".3v3"), gn = c.n("GND");
     c.add(new C.VSource(v3, gn, () => { const v = c.v(o.vcc || "VCC") - c.v("GND"); return v > 3.5 ? 3.3 : Math.max(0, v - 0.2); }, { R: 0.5, id: c.id + ".ldo" }));
     for (const p of o.pulls || ["SDA", "SCL"]) if (c.has(p)) c.add(new C.Resistor(c.n(p), v3, 10e3, { id: c.id + "." + p + ".pu" }));
     return { S: Object.assign(S, { brk3v3: v3 }), brk }; }
-  const noiseOf = (c) => rng(c.id + ":" + (c.p.model || ""));
+  const noiseOf = (c) => { const r = rng(c.id + ":" + (c.p.model || "")), k = c.g("nz", 100, "Noise, relative to a typical part", "%") / 100; return k === 1 ? r : () => k * r(); };
   // a readout line for IMUs
   const imuReadout = (mo) => { const a = mo.acc(), g = mo.gyro(); return [`a = (${a.map((v) => v.toFixed(2)).join(", ")}) g`, `ω = (${g.map((v) => v.toFixed(1)).join(", ")}) °/s`]; };
 
@@ -165,7 +165,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       let lr = null, ls = null;   // reading the high byte latches the 12-bit value, so a two-byte read never mixes two samples
       B.i2cRegs(c, S, { addr: 0x36, fam: P.FAM.CMOS33, tol5: true, fmax: 1e6, size: 256, rd: (p) => { const B_ = fieldMT(c.num("gap", 1.5)); switch (p) { case 0x0b: return st(); case 0x0c: lr = raw(); return lr >> 8; case 0x0d: return (lr != null ? lr : raw()) & 0xff; case 0x0e: ls = scaled(); return ls >> 8; case 0x0f: return (ls != null ? ls : scaled()) & 0xff; case 0x1a: return clamp(Math.round(128 - (B_ - 60) * 1.5), 0, 255); case 0x1b: return (clamp(Math.round(B_ * 40), 0, 4095)) >> 8; case 0x1c: return clamp(Math.round(B_ * 40), 0, 4095) & 0xff; default: return R[p]; } },
         wr: (p, v) => { if (p <= 0x09) R[p] = v; } });
-      const out = c.has("OUT") ? c.add(new C.Drive(c.n("OUT"), S5.gn, { Ron: 50, V: 0 })) : null; if (out) c.accept((x) => { S5.read(x); out.V = S5.ok && (st() & 0x20) ? S5.vcc * scaled() / 4096 : 0; });
+      const out = c.has("OUT") ? c.add(new C.Drive(c.n("OUT"), S5.gn, { Ron: c.g("Ro", 50, "Analog output resistance", "Ω"), V: 0 })) : null; if (out) c.accept((x) => { S5.read(x); out.V = S5.ok && (st() & 0x20) ? S5.vcc * scaled() / 4096 : 0; });
       c.rt.readout = () => [`${(th() / D2R).toFixed(1)}° · raw ${raw()}`, (st() & 0x20) && !(st() & 0x18) ? "magnet OK" : st() & 0x10 ? "magnet too weak (closer)" : "magnet too strong (farther)"]; c.rt.angle = () => th(); } });
 
   def({ id: "AS5048A", name: "AS5048A 14-bit magnetic angle sensor (SPI)", cat: "Sensors", phase: 4, sym: "IC", fid: "V", pins: "VDD5V,VDD3V,GND,CSN,CLK,MOSI,MISO,PWM", props: ENCP,
@@ -183,7 +183,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       B.i2cRegs(c, S, { addr: 0x06, fam: P.FAM.CMOS33, tol5: true, fmax: 1e6, size: 256, rd: (p) => (p === 3 ? code() >> 6 : p === 4 ? (code() & 0x3f) << 2 : 0), wr: () => {} });
       const O = ["A", "B", "Z"].filter((p) => c.has(p)).map((p) => [p, c.dout(p, "CMOS", S, {})]); const ppr = () => clamp(Math.round(c.num("ppr", 1024)), 1, 1024);
       if (O.length) { c.logic((x, t) => { S.read(x); const q = Math.floor(th() / (2 * Math.PI) * ppr() * 4), ph = ((q % 4) + 4) % 4; let ch = false; for (const [p, d] of O) ch = d.set(p === "A" ? (ph === 1 || ph === 2 ? 1 : 0) : p === "B" ? (ph >= 2 ? 1 : 0) : ((q % (4 * ppr())) + 4 * ppr()) % (4 * ppr()) === 0 ? 1 : 0) || ch; return ch; }); c.event((t) => { const w = Math.abs(th.speed()); return w > 1e-6 ? t + Math.min(1e-3, 0.25 * 2 * Math.PI / (ppr() * 4) / w) : Infinity; }); }
-      const out = c.has("OUT") ? c.add(new C.Drive(c.n("OUT"), S.gn, { Ron: 100, V: 0 })) : null; if (out) c.accept((x) => { S.read(x); out.V = S.ok ? S.vcc * code() / 16384 : 0; });
+      const out = c.has("OUT") ? c.add(new C.Drive(c.n("OUT"), S.gn, { Ron: c.g("Ro", 100, "Analog output resistance", "Ω"), V: 0 })) : null; if (out) c.accept((x) => { S.read(x); out.V = S.ok ? S.vcc * code() / 16384 : 0; });
       c.rt.readout = () => [`${(th() / D2R).toFixed(2)}° · ${code()} of 16384`]; c.rt.angle = () => th(); } });
 
   /* ================================================================ time-of-flight distance */
@@ -286,13 +286,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const crc8 = (a) => { let crc = 0; for (const b0 of a) { let b = b0; for (let i = 0; i < 8; i++) { const mix = (crc ^ b) & 1; crc >>= 1; if (mix) crc ^= 0x8c; b >>= 1; } } return crc; }; B.crc8 = crc8;
   def({ id: "DS18B20", name: "DS18B20 1-Wire temperature sensor", cat: "Sensors", phase: 4, sym: "IC", fid: "V", pins: "GND,DQ,VDD", props: [{ k: "T", label: "Temperature", unit: "°C", def: "21.5", env: true, min: -55, max: 125, step: 0.0625 }, { k: "serial", label: "Serial number (48-bit, hex)", def: "" }],
     desc: "1-Wire: needs a 4.7 kΩ pull-up from DQ to VDD. ROM: family 0x28, 48-bit serial, CRC-8. Reset, then 0xCC (skip ROM) or 0x55 + 8 ROM bytes (match), then 0x44 to convert (93.75 / 187.5 / 375 / 750 ms at 9 / 10 / 11 / 12 bits; the bus reads 0 until done) and 0xBE to read the 9-byte scratchpad: temperature LSB, MSB (1/16 °C, two's complement), TH, TL, configuration (bits 6:5 resolution), FF, 0C, 10, CRC. 0x4E writes TH, TL, config. Reads 85.0 °C (0x0550) until the first conversion after power-up - a classic first bug. Parasite power (VDD to GND): the pull-up must supply ~1.5 mA during the conversion (strong pull-up), otherwise the result is wrong. VDD 3.0–5.5 V.",
-    build(c) { const dq = c.n("DQ"), vdd = c.has("VDD") ? c.n("VDD") : null; const S = { ok: true, vcc: 3.3, read() { const v = vdd != null ? c.v("VDD") - c.v("GND") : 0; this.para = v < 2.5; this.vcc = this.para ? c.v("DQ") - c.v("GND") : v; this.ok = this.vcc > 2.8 || (this.para && c.v("DQ") > 2.8); return this.ok; } };
+    build(c) { const Vmn = c.g("Vmn", 2.8, "Minimum supply", "V"), tC = c.g("tC", 0.75, "Conversion time at 12 bits", "s") / 0.75; const dq = c.n("DQ"), vdd = c.has("VDD") ? c.n("VDD") : null; const S = { ok: true, vcc: 3.3, read() { const v = vdd != null ? c.v("VDD") - c.v("GND") : 0; this.para = v < 2.5; this.vcc = this.para ? c.v("DQ") - c.v("GND") : v; this.ok = this.vcc > Vmn || (this.para && c.v("DQ") > Vmn); return this.ok; } };
       if (c.has("DQ")) c.add(new C.Resistor(dq, c.n("GND"), 2e6, { id: c.id + ".leak" }));
       let ser = (c.p.serial || "").replace(/[^0-9a-f]/gi, ""); if (!ser) { let h = 0; for (const ch of c.id) h = (h * 131 + ch.charCodeAt(0)) >>> 0; ser = (h.toString(16) + "a5b6c7d8e9f0").slice(0, 12); }
       const sn = []; for (let k = 0; k < 6; k++) sn.push(parseInt(ser.slice(10 - 2 * k, 12 - 2 * k) || "0", 16) & 0xff); const rom = [0x28, ...sn]; rom.push(crc8(rom));
       const sp = [0x50, 0x05, 0x4b, 0x46, 0x7f, 0xff, 0x0c, 0x10, 0]; const fix = () => { sp[8] = crc8(sp.slice(0, 8)); }; fix();
       let st = "idle", out = [], inBuf = [], cmd = 0, convEnd = -1, selected = false;
-      const conv = () => { const res = ((sp[4] >> 5) & 3) + 9, dt = [0.09375, 0.1875, 0.375, 0.75][res - 9]; convEnd = c.sim.t + dt; S.read(); if (S.para) { const pu = B.pullup(c.sim, dq); if (pu.R > 1500) { c.warn("para", `parasite power: the ${fmtSI(pu.R, "Ω")} pull-up cannot supply the conversion current (needs a strong pull-up, e.g. a MOSFET to VDD, or power VDD): the reading is wrong`, "warn"); convEnd = -2; return; } }
+      const conv = () => { const res = ((sp[4] >> 5) & 3) + 9, dt = tC * [0.09375, 0.1875, 0.375, 0.75][res - 9]; convEnd = c.sim.t + dt; S.read(); if (S.para) { const pu = B.pullup(c.sim, dq); if (pu.R > 1500) { c.warn("para", `parasite power: the ${fmtSI(pu.R, "Ω")} pull-up cannot supply the conversion current (needs a strong pull-up, e.g. a MOSFET to VDD, or power VDD): the reading is wrong`, "warn"); convEnd = -2; return; } }
         const T = c.num("T", 21.5); const q = Math.round(T * 16) & ~((1 << (12 - res)) - 1); const v = q & 0xffff; sp[0] = v & 0xff; sp[1] = v >> 8; fix(); };
       c.rt.ow = { dq, rom, reset() { S.read(); if (!S.ok) return false; st = "rom"; out = []; inBuf = []; selected = false; return true; },
         write(b) { if (st === "rom") { if (b === 0xcc) { selected = true; st = "fn"; } else if (b === 0x33) { out = rom.slice(); st = "fn"; selected = true; } else if (b === 0x55) { st = "match"; inBuf = []; } else if (b === 0xec) { st = "fn"; selected = false; } return; }

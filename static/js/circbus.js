@@ -69,7 +69,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const pin = (p) => c.n(p);
     c.rt.S = S; c.rt.fam = o.fam || P.FAM.CMOS33; c.rt.tol5 = !!o.tol5; c.rt.tol = o.tol;
     if (c.has(o.sda || "SDA")) c.din(o.sda || "SDA", c.rt.fam, S, { nc: 1 }); if (c.has(o.scl || "SCL")) c.din(o.scl || "SCL", c.rt.fam, S, { nc: 1 });
-    c.rt.i2c = { sda: pin(o.sda || "SDA"), scl: pin(o.scl || "SCL"), fmax: o.fmax || 400e3, addr: typeof o.addr === "function" ? o.addr : () => o.addr,
+    c.rt.i2c = { sda: pin(o.sda || "SDA"), scl: pin(o.scl || "SCL"), fmax: c.g("fi2c", o.fmax || 400e3, "Max I2C clock", "Hz"), addr: typeof o.addr === "function" ? o.addr : () => o.addr,
       write(b, restart) { let i = 0; if (o.raw) return o.raw.write(b, restart); if (o.a16) { D.ptr = (b[0] << 8) | b[1]; i = 2; } else { D.ptr = b[0]; i = 1; } if (o.ptr) o.ptr(D.ptr);
         if (o.words) { for (; i + 1 < b.length; i += 2) { const v = (b[i] << 8) | b[i + 1]; if (o.wr) o.wr(D.ptr, v); else D.w[D.ptr] = v; } return; }
         for (; i < b.length; i++) { const p = o.msbInc ? D.ptr & 0x7f : D.ptr; if (o.wr) o.wr(p, b[i]); else regs[p] = b[i]; D.ptr = o.msbInc ? (D.ptr & 0x80 ? (D.ptr & 0x80) | ((p + 1) & 0x7f) : p) : (o.a16 ? (D.ptr + 1) & 0xffff : (D.ptr + 1) & 0xff); } },
@@ -103,7 +103,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   B.spiDev = (c, S, o) => { c.rt.S = S; c.rt.fam = o.fam || P.FAM.CMOS33; c.rt.tol5 = !!o.tol5; ["SCK", "SDI", "SDO", "CS"].forEach(() => 0);
     const pin = (p) => (p && c.has(p) ? c.n(p) : null); const csn = o.cs || "CS";
     if (c.has(csn)) { const d = c.din(csn, c.rt.fam, S, { nc: 1 }); let last = 1; c.logic((x) => { const v = d.read(x); if (v && !last) { const sp = c.rt.spi; if (sp._g) { try { sp._g.return(); } catch (e) { void e; } sp._g = null; } if (sp.end) sp.end(); } last = v; return false; }); }
-    c.rt.spi = Object.assign({ sck: pin(o.sck || "SCK"), mosi: pin(o.mosi || "SDI"), miso: pin(o.miso || "SDO"), cs: pin(csn), modes: o.modes || [0, 3], fmax: o.fmax || 10e6 }, o.api); return c.rt.spi; };
+    c.rt.spi = Object.assign({ sck: pin(o.sck || "SCK"), mosi: pin(o.mosi || "SDI"), miso: pin(o.miso || "SDO"), cs: pin(csn), modes: o.modes || [0, 3], fmax: c.g("fspi", o.fmax || 10e6, "Max SPI clock", "Hz") }, o.api); return c.rt.spi; };
   /* streaming SPI devices. A device's spi.session is a generator started when CS falls and closed when CS rises:
      each `yield v` puts v on MISO for the next byte and returns the MOSI byte clocked in with it, so code that sends one
      byte per SPI.transfer() call and code that sends a whole buffer behave the same, as on the real chip.
@@ -180,7 +180,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   def({ id: "MCP23017", name: "MCP23017 16-bit I/O expander", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "GPB0,GPB1,GPB2,GPB3,GPB4,GPB5,GPB6,GPB7,VDD,VSS,NC,SCK,SDA,NC2,A0,A1,A2,RESET,INTB,INTA,GPA0,GPA1,GPA2,GPA3,GPA4,GPA5,GPA6,GPA7",
     desc: "Address 0x20 + A2 A1 A0 (the pins must be tied: they are not pulled internally). Registers (BANK 0): IODIRA/B 0x00/0x01 (1 = input, reset 0xFF), IPOLA/B, GPINTENA/B 0x04/05, DEFVAL, INTCON, IOCON 0x0A, GPPUA/B 0x0C/0x0D (100 kΩ pull-ups), INTFA/B 0x0E/0F, INTCAPA/B, GPIOA/B 0x12/0x13, OLATA/B 0x14/0x15. Outputs 25 mA. VDD 1.8–5.5 V. RESET active low (tie high).",
     build(c) { const S = c.supply("VDD", "VSS", { vmin: 1.8, vmax: 6, vop: 5.5, iq: 1e-3, vnom: 3.3 }); const regs = new Uint8Array(0x16); regs[0] = regs[1] = 0xff; let intcap = [0, 0], intf = [0, 0], prev = [0, 0];
-      const pins = ["A", "B"].map((p) => Array.from({ length: 8 }, (_, i) => "GP" + p + i)); const ins = pins.map((pp) => pp.map((p) => c.din(p, "CMOS", S, { nc: 0 }))), outs = pins.map((pp) => pp.map((p) => c.dout(p, "CMOS", S, { imax: 0.025 }))), pulls = pins.map((pp) => pp.map((p) => c.add(new C.Switch(c.n(p), S.vn, { Ron: 1e5, Roff: 1e12 }))));
+      const pins = ["A", "B"].map((p) => Array.from({ length: 8 }, (_, i) => "GP" + p + i)); const ins = pins.map((pp) => pp.map((p) => c.din(p, "CMOS", S, { nc: 0 }))), outs = pins.map((pp) => pp.map((p) => c.dout(p, "CMOS", S, { imax: 0.025 }))), pulls = pins.map((pp) => pp.map((p) => c.add(new C.Switch(c.n(p), S.vn, { Ron: c.g("Rpu", 1e5, "Internal pull-up", "Ω"), Roff: 1e12 }))));
       const rst = c.has("RESET") ? c.din("RESET", "CMOS", S) : null; const ints = [c.dout("INTA", "CMOS", S), c.dout("INTB", "CMOS", S)];
       const port = (k) => { let v = 0; for (let i = 0; i < 8; i++) if (ins[k][i].st) v |= 1 << i; return v; };
       B.i2cRegs(c, S, { addr: B.addrPins(c, 0x20, ["A0", "A1", "A2"]), regs, fam: P.FAM.CMOS, tol5: true, fmax: 1.7e6, scl: "SCK",
@@ -206,7 +206,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const addr = () => { const a = c.sim.v(c.n("ADDR")), vd = S.vcc; if (!c.has("ADDR")) return 0x48; const n = c.n("ADDR"); if (n === c.n("SDA")) return 0x4a; if (n === c.n("SCL")) return 0x4b; return a > vd / 2 ? 0x49 : 0x48; };
       const FS_ = [6.144, 4.096, 2.048, 1.024, 0.512, 0.256, 0.256, 0.256], DR = [8, 16, 32, 64, 128, 250, 475, 860];
       const MUX = [["AIN0", "AIN1"], ["AIN0", "AIN3"], ["AIN1", "AIN3"], ["AIN2", "AIN3"], ["AIN0", null], ["AIN1", null], ["AIN2", null], ["AIN3", null]];
-      ["AIN0", "AIN1", "AIN2", "AIN3"].forEach((p) => c.add(new C.Resistor(c.n(p), S.gn, 10e6)));
+      ["AIN0", "AIN1", "AIN2", "AIN3"].forEach((p) => c.add(new C.Resistor(c.n(p), S.gn, c.g("Rin", 10e6, "Analog input resistance", "Ω"))));
       const measure = () => { const [p, n] = MUX[(cfg >> 12) & 7], fs = FS_[(cfg >> 9) & 7]; const v = c.v(p) - (n ? c.v(n) : c.v("GND")); conv = clamp(Math.round(v / fs * 32768), -32768, 32767) & 0xffff; };
       const al = c.dout("ALERT", "CMOS", S, { od: true });
       B.i2cRegs(c, S, { addr, words: true, fam: P.FAM.CMOS, fmax: 3.4e6, rd: (p) => (p & 3) === 0 ? (c.sim.t >= busyUntil && pend ? (measure(), pend = false, conv) : conv) : (p & 3) === 1 ? (cfg & 0x7fff) | (c.sim.t >= busyUntil ? 0x8000 : 0) : (p & 3) === 2 ? lo : hi,
@@ -218,7 +218,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* --- MCP3008 10-bit SPI ADC */
   def({ id: "MCP3008", name: "MCP3008 10-bit ADC (8 ch, SPI)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "CH0,CH1,CH2,CH3,CH4,CH5,CH6,CH7,DGND,CS,DIN,DOUT,CLK,AGND,VREF,VDD",
     desc: "SPI mode 0 or 3. The usual 3-byte frame: send 0x01 (start), then (SGL/DIFF << 7 | channel << 4), then 0x00; the reply's last 10 bits are the result: N = 1024 V_IN / V_REF. Clock 1.35 MHz at 2.7 V, 3.6 MHz at 5 V. VDD 2.7–5.5 V. The input has a 20 pF sample capacitor: a source impedance above ~1 kΩ needs a slower clock.",
-    build(c) { const S = c.supply("VDD", "DGND", { vmin: 2.7, vmax: 7, vop: 5.5, iq: 0.5e-3, vnom: 3.3 }); c.add(new C.Resistor(c.n("AGND"), c.n("DGND"), 0.01)); for (let i = 0; i < 8; i++) c.add(new C.Resistor(c.n("CH" + i), S.gn, 1e9));
+    build(c) { const S = c.supply("VDD", "DGND", { vmin: 2.7, vmax: 7, vop: 5.5, iq: 0.5e-3, vnom: 3.3 }); c.add(new C.Resistor(c.n("AGND"), c.n("DGND"), 0.01)); for (let i = 0; i < 8; i++) c.add(new C.Resistor(c.n("CH" + i), S.gn, c.g("Rin", 1e9, "Analog input resistance", "Ω")));
       let last = 0; B.spiDev(c, S, { cs: "CS", sck: "CLK", mosi: "DIN", miso: "DOUT", fam: P.FAM.CMOS, tol5: false, fmax: 3.6e6, api: { *bitSession() { // bit by bit: start bit, SGL/DIFF, D2 D1 D0, sample, null bit, B9 … B0
           for (;;) { let b; do { b = yield 0; } while (!b); const sgl = yield 0, d2 = yield 0, d1 = yield 0, d0 = yield 0; const ch = (d2 << 2) | (d1 << 1) | d0; const vref = c.v("VREF") - c.v("AGND");
             const v = sgl ? c.v("CH" + ch) - c.v("AGND") : c.v("CH" + (ch & 6 | (ch & 1))) - c.v("CH" + (ch & 6 | (1 - (ch & 1)))); last = clamp(Math.floor(1024 * v / Math.max(vref, 0.25)), 0, 1023);
@@ -240,16 +240,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* --- MCP4725 12-bit DAC */
   def({ id: "MCP4725", name: "MCP4725 12-bit DAC (I2C)", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VOUT,VSS,VDD,SDA,SCL,A0",
     desc: "Address 0x60 + A0 (Adafruit/SparkFun boards: 0x62 or 0x60). V_OUT = VDD × D / 4096 (rail-to-rail, 25 mA short-circuit limited, settling 6 µs). Fast write: 2 bytes (PD1 PD0 D11–D8, D7–D0). Write DAC register: 0x40, D11–D4, D3–D0 << 4; 0x60 also stores it in EEPROM (powers up with that value, 50 ms write). Read returns 5 bytes: status, DAC, EEPROM.",
-    build(c) { const S = c.supply("VDD", "VSS", { vmin: 2.7, vmax: 6, vop: 5.5, iq: 0.4e-3, vnom: 3.3 }); let d = 0, ee = c.num("ee", 0) | 0, pd = 0, eeBusy = 0; d = ee; const o = c.add(new C.Drive(c.n("VOUT"), S.gn, { Ron: 1, V: 0 }));
+    build(c) { const S = c.supply("VDD", "VSS", { vmin: 2.7, vmax: 6, vop: 5.5, iq: 0.4e-3, vnom: 3.3 }); let d = 0, ee = c.num("ee", 0) | 0, pd = 0, eeBusy = 0; d = ee; const o = c.add(new C.Drive(c.n("VOUT"), S.gn, { Ron: 1, V: 0 })), Rop = c.g("Ro", 1, "Output resistance", "Ω"), tEe = c.g("tEe", 0.05, "EEPROM write time", "s");
       B.i2cRegs(c, S, { addr: B.addrPins(c, 0x60, ["A0"]), fam: P.FAM.CMOS, tol5: true, fmax: 3.4e6, raw: { write: (b) => { if (!b.length) return; const t = b[0] >> 5;
-            if ((b[0] & 0xc0) === 0x00) { pd = (b[0] >> 4) & 3; d = ((b[0] & 15) << 8) | (b[1] || 0); } else if (t === 2 || t === 3) { pd = (b[0] >> 1) & 3; d = ((b[1] || 0) << 4) | ((b[2] || 0) >> 4); if (t === 3) { ee = d; eeBusy = c.sim.t + 0.05; } } },
+            if ((b[0] & 0xc0) === 0x00) { pd = (b[0] >> 4) & 3; d = ((b[0] & 15) << 8) | (b[1] || 0); } else if (t === 2 || t === 3) { pd = (b[0] >> 1) & 3; d = ((b[1] || 0) << 4) | ((b[2] || 0) >> 4); if (t === 3) { ee = d; eeBusy = c.sim.t + tEe; } } },
           read: (n) => [((c.sim.t >= eeBusy) << 7) | (pd << 1), d >> 4, (d & 15) << 4, (pd << 5) | (ee >> 8), ee & 0xff].slice(0, n) } });
-      c.accept(() => { S.read(); o.V = pd ? 0 : S.vcc * d / 4096; o.Ron = pd === 1 ? 1000 : pd ? 1e5 : 1; });
+      c.accept(() => { S.read(); o.V = pd ? 0 : S.vcc * d / 4096; o.Ron = pd === 1 ? 1000 : pd ? 1e5 : Rop; });
       c.rt.readout = () => [`D = ${d} → ${(S.vcc * d / 4096).toFixed(4)} V`]; } });
   /* --- INA219 / INA226 / INA228 current-power monitors (the breakouts include a shunt between VIN+ and VIN-) */
-  function inaDev(id, name, o) {
+  function inaDev(id, name, o0) { const o = o0;
     def({ id, name, cat: "Bus ICs", phase: 2, sym: "IC", fid: o.fid || "V", pins: "VIN+,VIN-,VS,GND,SDA,SCL,A0,A1,ALERT", props: [{ k: "Rsh", label: "Shunt on the board", unit: "Ω", def: o.rsh }], desc: o.desc,
-      build(c) { const S = c.supply("VS", "GND", { vmin: o.vmin, vmax: 6, vop: 5.5, iq: 1e-3, vnom: 3.3 }); const sh = c.add(new C.Resistor(c.n("VIN+"), c.n("VIN-"), c.num("Rsh", +o.rsh), { P: 2, id: c.id + ".shunt" }));
+      build(c) { const o = c.gm(o0, { vshMax: ["Shunt voltage range (±)", "V"], vbusMax: ["Max bus voltage", "V"] }); const S = c.supply("VS", "GND", { vmin: o.vmin, vmax: 6, vop: 5.5, iq: 1e-3, vnom: 3.3 }); const sh = c.add(new C.Resistor(c.n("VIN+"), c.n("VIN-"), c.num("Rsh", +o.rsh), { P: 2, id: c.id + ".shunt" }));
         const st = { cfg: o.cfg0, cal: 0, alert: 0, lim: 0 }; const meas = () => ({ vsh: c.v("VIN+") - c.v("VIN-"), vbus: c.v("VIN-") - c.v("GND") });
         B.i2cRegs(c, S, Object.assign({ addr: B.addrPins(c, 0x40, ["A0", "A1"]), fam: Object.assign({}, P.FAM.CMOS, { clamp: false, tol: 6 }), tol: 6, fmax: 2.56e6 }, o.map(st, meas, c)));
         c.check(() => { const m = meas(); if (Math.abs(m.vsh) > o.vshMax) c.warn("rng", `shunt voltage ${(m.vsh * 1000).toFixed(1)} mV beyond ±${o.vshMax * 1000} mV: the reading saturates (use a smaller shunt)`, "warn"); if (m.vbus > o.vbusMax) c.warn("ovb", `bus voltage ${m.vbus.toFixed(1)} V above ${o.vbusMax} V`, "danger"); });
@@ -276,7 +276,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* --- HX711 load-cell ADC: bit-banged over PD_SCK / DOUT (works with digitalWrite / Pin.value toggling) */
   def({ id: "HX711", name: "HX711 24-bit load-cell ADC", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "VCC,GND,E+,E-,A+,A-,B+,B-,DT,SCK",
     desc: "Module pins: E+/E− excitation (≈ 4.3 V from its regulator with VCC 5 V; ratiometric), A+/A− channel A (gain 128: ±20 mV full scale, or 64), B+/B− channel B (gain 32). DT (DOUT) goes low when a conversion is ready (10 SPS, or 80 SPS with RATE high). Then 24 clock pulses on SCK shift out the result MSB first (two's complement), and 1–3 more pulses pick the next channel/gain: 25 = A/128, 26 = B/32, 27 = A/64. Each SCK high must be < 50 µs; SCK held high > 60 µs powers the chip down.",
-    build(c) { const S = c.supply("VCC", "GND", { vmin: 2.6, vmax: 5.5, vop: 5.5, iq: 1.5e-3, vnom: 5 }); const ex = c.add(new C.VSource(c.n("E+"), c.n("E-"), () => (S.vcc > 2.6 ? Math.min(4.3, S.vcc - 0.1) : 0), { R: 2, Ilim: 0.03 }));
+    build(c) { const S = c.supply("VCC", "GND", { vmin: 2.6, vmax: 5.5, vop: 5.5, iq: 1.5e-3, vnom: 5 }); const Vex = c.g("Vex", 4.3, "Bridge excitation voltage", "V"), Iex = c.g("Iex", 0.03, "Max excitation current", "A"); const ex = c.add(new C.VSource(c.n("E+"), c.n("E-"), () => (S.vcc > 2.6 ? Math.min(Vex, S.vcc - 0.1) : 0), { R: 2, Ilim: Iex }));
       c.add(new C.Resistor(c.n("E-"), S.gn, 0.1)); void ex; const sck = c.din("SCK", "CMOS", S, { nc: 0 }), dt = c.dout("DT", "CMOS", S);
       let pulses = 0, gainSel = 1, word = 0, ready = false, nextConv = 0.1, last = 0, hiSince = -1, down = false, bit = 1, val = 0;
       const sample = () => { const exv = c.v("E+") - c.v("E-"), g = gainSel === 2 ? 32 : gainSel === 3 ? 64 : 128; const v = gainSel === 2 ? c.v("B+") - c.v("B-") : c.v("A+") - c.v("A-");
@@ -332,15 +332,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* --- W25Q128 16 MB SPI flash */
   def({ id: "W25Q128", name: "W25Q128JV 128 Mbit SPI flash", cat: "Bus ICs", phase: 2, sym: "IC", fid: "V", pins: "CS,DO,WP,GND,DI,CLK,HOLD,VCC",
     desc: "SPI mode 0/3, 133 MHz. 0x9F JEDEC ID → EF 40 18. 0x06 write enable (WEL) before every program or erase. 0x03 read (24-bit address), 0x0B fast read (+1 dummy), 0x02 page program (≤ 256 bytes, wraps within the page, 0.7 ms), 0x20 sector erase 4 kB (45 ms), 0xD8 block erase 64 kB (150 ms), 0xC7 chip erase (40 s), 0x05 status register 1 (bit 0 BUSY, bit 1 WEL). Programming can only change 1s into 0s: erase first. Erased bytes read 0xFF. VCC 2.7–3.6 V.",
-    build(c) { const S = c.supply("VCC", "GND", { vmin: 2.7, vmax: 4, vop: 3.6, iq: 10e-6, vnom: 3.3 }); const mem = new Map(); let wel = false, busy = 0; const rd = (a) => (mem.has(a >>> 12) ? mem.get(a >>> 12)[a & 4095] : 0xff);
+    build(c) { const S = c.supply("VCC", "GND", { vmin: 2.7, vmax: 4, vop: 3.6, iq: 10e-6, vnom: 3.3 }); const tPP = c.g("tPP", 0.7e-3, "Page program time", "s"), tSE = c.g("tSE", 0.045, "4 kB sector erase time", "s"), tBE = c.g("tBE", 0.15, "64 kB block erase time", "s"), tCE = c.g("tCE", 40, "Chip erase time", "s"); const mem = new Map(); let wel = false, busy = 0; const rd = (a) => (mem.has(a >>> 12) ? mem.get(a >>> 12)[a & 4095] : 0xff);
       const page = (a) => { const k = a >>> 12; if (!mem.has(k)) mem.set(k, new Uint8Array(4096).fill(0xff)); return mem.get(k); };
       B.spiDev(c, S, { cs: "CS", sck: "CLK", mosi: "DI", miso: "DO", fmax: 133e6, api: { session: B.cmdSpi((op, io) => { const t = c.sim.t;
           if (t < busy && op !== 0x05) { c.warn("busy", "command sent while the flash is busy (poll status register BUSY first): ignored", "warn"); io.absorb(() => 0); return; }
           if (op === 0x9f) io.out(0xef, 0x40, 0x18); else if (op === 0x05) io.stream(() => (c.sim.t < busy ? 1 : 0) | (wel ? 2 : 0)); else if (op === 0x06) wel = true; else if (op === 0x04) wel = false;
           else if (op === 0x03 || op === 0x0b) io.need(op === 0x0b ? 4 : 3, (d) => { let A = ((d[0] << 16) | (d[1] << 8) | d[2]) & 0xffffff; io.stream(() => rd(A++ & 0xffffff)); });
-          else if (op === 0x02) io.need(3, (d) => { const A = ((d[0] << 16) | (d[1] << 8) | d[2]) & 0xffffff; if (!wel) { c.warn("wel", "page program without write enable (0x06): ignored", "warn"); io.absorb(() => 0); return; } let i = 0; io.absorb((v) => { const a = (A & ~0xff) | ((A + i++) & 0xff); page(a)[a & 4095] &= v; }); io.end = () => { wel = false; busy = c.sim.t + 0.7e-3; }; });
-          else if (op === 0x20 || op === 0xd8) io.need(3, (d) => { const A = ((d[0] << 16) | (d[1] << 8) | d[2]) & 0xffffff; if (!wel) { c.warn("wel", "erase without write enable (0x06): ignored", "warn"); return; } if (op === 0x20) mem.delete(A >>> 12); else for (let k = 0; k < 16; k++) mem.delete(((A >>> 16) << 4) + k); wel = false; busy = c.sim.t + (op === 0x20 ? 0.045 : 0.15); });
-          else if (op === 0xc7 || op === 0x60) { if (!wel) { c.warn("wel", "erase without write enable (0x06): ignored", "warn"); return; } mem.clear(); wel = false; busy = t + 40; }
+          else if (op === 0x02) io.need(3, (d) => { const A = ((d[0] << 16) | (d[1] << 8) | d[2]) & 0xffffff; if (!wel) { c.warn("wel", "page program without write enable (0x06): ignored", "warn"); io.absorb(() => 0); return; } let i = 0; io.absorb((v) => { const a = (A & ~0xff) | ((A + i++) & 0xff); page(a)[a & 4095] &= v; }); io.end = () => { wel = false; busy = c.sim.t + tPP; }; });
+          else if (op === 0x20 || op === 0xd8) io.need(3, (d) => { const A = ((d[0] << 16) | (d[1] << 8) | d[2]) & 0xffffff; if (!wel) { c.warn("wel", "erase without write enable (0x06): ignored", "warn"); return; } if (op === 0x20) mem.delete(A >>> 12); else for (let k = 0; k < 16; k++) mem.delete(((A >>> 16) << 4) + k); wel = false; busy = c.sim.t + (op === 0x20 ? tSE : tBE); });
+          else if (op === 0xc7 || op === 0x60) { if (!wel) { c.warn("wel", "erase without write enable (0x06): ignored", "warn"); return; } mem.clear(); wel = false; busy = t + tCE; }
           else if (op === 0x4b) { io.out(0, 0, 0, 0); let i = 0; io.stream(() => [0xd2, 0x63, 0x1a, 0x54, 0x7b, 0x2f, 0x11, 0x08][i++ & 7]); } }, 0xff) } });
       c.rt.readout = () => [`${mem.size} sectors written · ${c.sim.t < busy ? "BUSY" : "ready"}`]; } });
 })(FS);

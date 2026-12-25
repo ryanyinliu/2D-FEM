@@ -897,3 +897,20 @@ body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d
 .ck-pybody .btn { min-height: 44px; font-size: 14px; }
 .ck-pyhelp { font-size: 14px; line-height: 1.45; } .ck-pyhelp summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
 .ck-pyhelp table { width: 100%; font-size: 13px; } .ck-pyhelp td { text-align: left; vertical-align: top; padding: 4px 8px; } .ck-pyhelp code { font-size: 13px; overflow-wrap: anywhere; }
+/* generic components: library toggle, blank value fields, the dialog that lists the blanks */
+.ck-gentog { width: 100%; margin-bottom: 8px; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ck-gentog b { font-size: 13px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--field-border); }
+.ck-gentog.on b { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+.ck-gentip { margin: 0 0 8px; }
+.ck-item.gen { border-style: dashed; }
+.ck-blank { border: 1px solid var(--soft-line); border-radius: 10px; padding: 8px; margin: 8px 0; background: var(--surface); font-size: 14px; }
+.ck-blank label, .ck-brow label { display: block; color: var(--ink); } .ck-blank label i, .ck-brow label i { font-style: normal; color: var(--mut); }
+.ck-blank.need { border-color: #ef6c00; border-left-width: 4px; }
+.ck-blank .ck-vr { margin-top: 4px; } .ck-blank .ck-vr .btn { flex: 0 0 auto; }
+.ck-blank input::placeholder, .ck-brow input::placeholder { color: var(--mut); font-style: italic; opacity: 1; }
+.ck-bhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; } .ck-bhead h4 { margin: 0; flex: 1 1 200px; font-size: 15px; } .ck-bhead .btn { min-height: 44px; }
+.ck-brow { display: grid; grid-template-columns: minmax(0, 1fr) 150px 112px; gap: 4px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--soft-line); }
+.ck-brow input { min-width: 0; width: 100%; min-height: 44px; box-sizing: border-box; font: 16px ui-monospace, Menlo, monospace; padding: 8px; border: 1px solid var(--field-border); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.ck-brow input.need { border-color: #ef6c00; } .ck-brow .btn { min-height: 44px; } .ck-brow .ck-verr { grid-column: 1 / -1; }
+.ck-blanks .btn.off { opacity: .55; }
+@media (max-width: 520px) { .ck-brow { grid-template-columns: minmax(0, 1fr) 112px; } .ck-brow label { grid-column: 1 / -1; } }
