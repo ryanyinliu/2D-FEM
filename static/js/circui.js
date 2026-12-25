@@ -86,6 +86,61 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function disconnect(ref, pin) { const p = S.proj.parts.find((q) => q.ref === ref); if (p) { delete p.pins[pin]; changed(); } }
     function nets() { const m = new Map(); for (const p of S.proj.parts) { const g = geo(p); g.pins.forEach((pn, k) => { const n = p.pins[pn.name]; if (!n) return; if (!m.has(n)) m.set(n, []); m.get(n).push({ ref: p.ref, pin: pn.name, xy: pinPos(p, g, k), side: pn.side }); }); } return m; }
 
+
+    /* ================================================================ wire router: right-angle paths that never pass under a part */
+    // Each net is a minimum spanning tree over its pin ends; each tree edge is routed with A* on a grid of lanes
+    // (every 20 px plus lanes just outside each part and through every pin end). Part bodies, their pins and labels are walls;
+    // a lane another net already uses costs a lot (wires of different nets must not lie on top of each other) and another net's pin end is never crossed.
+    const RT = { key: "", routes: null };
+    const pinEnd = (q) => { const o = q.side === "l" ? [-8, 0] : q.side === "r" ? [8, 0] : [0, -8]; return [q.xy[0] + o[0], q.xy[1] + o[1]]; };
+    function wireRoutes(NM) {
+      const key = S.proj.parts.map((p) => p.ref + ":" + (p.xy || []).join(",") + ":" + p.type + ":" + JSON.stringify(p.pins) + ":" + (p.props.size || "") + ":" + (p.props.n || "")).join("|");
+      if (RT.key === key && RT.routes) return RT.routes;
+      const ob = [], XS = [], YS = []; let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
+      const ext = {};   // how far each side's pins and net names reach out of the box: wires stay clear of them and leave a pin straight out past its name
+      for (const p of S.proj.parts) { if (!p.xy) continue; const gg = geo(p), top = gg.pins.some((q) => q.side === "t"), e = { l: 4, r: 4 };
+        for (const q of gg.pins) { if (q.side === "t") continue; const n = p.pins[q.name], lab = n && !/^N\d+$/.test(n) ? 10 + n.length * 5 : 0; e[q.side] = Math.max(e[q.side], 14 + lab); }
+        ext[p.ref] = e; const r = [p.xy[0] - e.l, p.xy[1] - (top ? 4 : 13), p.xy[0] + gg.w + e.r, p.xy[1] + gg.h + 13]; ob.push(r);
+        XS.push(r[0] - 10, r[2] + 10); YS.push(r[1] - 8, r[3] + 8); X0 = Math.min(X0, r[0]); Y0 = Math.min(Y0, r[1]); X1 = Math.max(X1, r[2]); Y1 = Math.max(Y1, r[3]); }
+      const esc = (q) => { const e = ext[q.ref]; if (!e || q.side === "t") return pinEnd(q); return q.side === "l" ? [q.xy[0] + 12 - e.l - 6, q.xy[1]] : [q.xy[0] - 12 + e.r + 6, q.xy[1]]; };
+      const E = new Map(), PE = new Map(); for (const [n, L] of NM) { E.set(n, L.map(esc)); PE.set(n, L.map(pinEnd)); }
+      for (const L of E.values()) for (const [x, y] of L) { XS.push(x); YS.push(y); X0 = Math.min(X0, x); Y0 = Math.min(Y0, y); X1 = Math.max(X1, x); Y1 = Math.max(Y1, y); }
+      if (!isFinite(X0)) return (RT.routes = new Map());
+      X0 -= 60; Y0 -= 60; X1 += 60; Y1 += 60; for (let x = Math.floor(X0 / 20) * 20; x <= X1; x += 20) XS.push(x); for (let y = Math.floor(Y0 / 20) * 20; y <= Y1; y += 20) YS.push(y);
+      const uniq = (A) => { const B = [...new Set(A.map((v) => Math.round(v * 2) / 2))].sort((a, b) => a - b); return B; }, xs = uniq(XS), ys = uniq(YS), nx = xs.length, ny = ys.length, N = nx * ny;
+      const xi = new Map(xs.map((v, i) => [v, i])), yi = new Map(ys.map((v, i) => [v, i])), id = (x, y) => { const i = xi.get(Math.round(x * 2) / 2), j = yi.get(Math.round(y * 2) / 2); return i == null || j == null ? -1 : i * ny + j; };
+      const bad = new Uint8Array(N), hB = new Uint8Array(N), vB = new Uint8Array(N);   // node inside a wall; edge to the right (i+1) / downward (j+1) crosses a wall
+      for (const r of ob) { const i0 = xs.findIndex((v) => v > r[0]), j0 = ys.findIndex((v) => v > r[1]);
+        for (let i = Math.max(0, i0 - 1); i < nx && xs[i] <= r[2]; i++) for (let j = Math.max(0, j0 - 1); j < ny && ys[j] <= r[3]; j++) { const x = xs[i], y = ys[j], k = i * ny + j;
+          if (x > r[0] && x < r[2] && y > r[1] && y < r[3]) bad[k] = 1;
+          if (i + 1 < nx && y > r[1] && y < r[3] && xs[i + 1] > r[0] && x < r[2]) hB[k] = 1;
+          if (j + 1 < ny && x > r[0] && x < r[2] && ys[j + 1] > r[1] && y < r[3]) vB[k] = 1; } }
+      const owner = new Map(); for (const [n, L] of E) for (const [x, y] of L) owner.set(id(x, y), n);
+      const used = new Map();   // edge (node*2+axis) → net
+      const edges = []; for (const [n, L] of E) { if (L.length < 2) continue; const inT = [0], rest = L.map((_, i) => i).slice(1);
+        while (rest.length) { let bi = 0, bj = 0, bd = Infinity; for (const i of inT) rest.forEach((j, k) => { const d = Math.abs(L[i][0] - L[j][0]) + Math.abs(L[i][1] - L[j][1]); if (d < bd) { bd = d; bi = i; bj = k; } }); const j = rest.splice(bj, 1)[0]; inT.push(j); edges.push({ n, a: bi, b: j, d: bd }); } }
+      edges.sort((p, q) => p.d - q.d);
+      const G = new Float64Array(N * 2), from = new Int32Array(N * 2), seen = new Uint8Array(N * 2);
+      const route = (n, A, B) => { const s0 = id(A[0], A[1]), t = id(B[0], B[1]); if (s0 < 0 || t < 0 || bad[s0] || bad[t]) return null; if (s0 === t) return [A, B];
+        G.fill(Infinity); seen.fill(0); const ti = Math.floor(t / ny), tj = t % ny, H = [], push = (st, f) => { H.push([f, st]); let c = H.length - 1; while (c > 0) { const pp = (c - 1) >> 1; if (H[pp][0] <= H[c][0]) break; [H[pp], H[c]] = [H[c], H[pp]]; c = pp; } },
+          pop = () => { const top = H[0], last = H.pop(); if (H.length) { H[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < H.length && H[l][0] < H[m][0]) m = l; if (r < H.length && H[r][0] < H[m][0]) m = r; if (m === c) break; [H[m], H[c]] = [H[c], H[m]]; c = m; } } return top; },
+          hh = (k) => Math.abs(xs[Math.floor(k / ny)] - xs[ti]) + Math.abs(ys[k % ny] - ys[tj]);
+        for (const dir of [0, 1]) { G[s0 * 2 + dir] = 0; from[s0 * 2 + dir] = -1; push(s0 * 2 + dir, hh(s0)); }
+        let end = -1, guard = 0; while (H.length && guard++ < 400000) { const [, st] = pop(); if (seen[st]) continue; seen[st] = 1; const k = st >> 1, dir = st & 1; if (k === t) { end = st; break; }
+          const i = Math.floor(k / ny), j = k % ny;
+          for (const [dk, ax, eid, blk] of [[ny, 0, k * 2, hB[k]], [-ny, 0, (k - ny) * 2, i > 0 ? hB[k - ny] : 1], [1, 1, k * 2 + 1, vB[k]], [-1, 1, (k - 1) * 2 + 1, j > 0 ? vB[k - 1] : 1]]) {
+            if (blk) continue; if ((dk === ny && i + 1 >= nx) || (dk === 1 && j + 1 >= ny)) continue; const k2 = k + dk; if (bad[k2]) continue; const ow = owner.get(k2); if (ow != null && ow !== n) continue;
+            const len = ax ? Math.abs(ys[k2 % ny] - ys[j]) : Math.abs(xs[Math.floor(k2 / ny)] - xs[i]), u = used.get(eid);
+            const c = G[st] + (u == null ? len : u === n ? len * 0.4 : len * 6 + 60) + (from[st] !== -1 && dir !== ax ? 18 : 0), s2 = k2 * 2 + ax;
+            if (c < G[s2]) { G[s2] = c; from[s2] = st; push(s2, c + hh(k2)); } } }
+        if (end < 0) return null; const P = []; let eids = []; for (let st = end; st !== -1; st = from[st]) { const k = st >> 1; P.push([xs[Math.floor(k / ny)], ys[k % ny]]); const pv = from[st]; if (pv !== -1) { const k0 = pv >> 1, ax = st & 1; eids.push(ax ? Math.min(k, k0) * 2 + 1 : Math.min(k, k0) * 2); } }
+        for (const e of eids) if (!used.has(e)) used.set(e, n); P.reverse(); const Q = [P[0]]; for (let m = 1; m < P.length - 1; m++) { const a = Q[Q.length - 1], b = P[m], c = P[m + 1]; if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue; Q.push(b); } Q.push(P[P.length - 1]); return Q; };
+      const tidy = (P) => { const D = P.filter((p, m) => !m || p[0] !== P[m - 1][0] || p[1] !== P[m - 1][1]), Q = [D[0]]; for (let m = 1; m < D.length - 1; m++) { const a = Q[Q.length - 1], b = D[m], c = D[m + 1]; if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue; Q.push(b); } if (D.length > 1) Q.push(D[D.length - 1]); return Q; };
+      const out = new Map(); for (const e of edges) { const L = E.get(e.n), A = L[e.a], B = L[e.b], pa = PE.get(e.n)[e.a], pb = PE.get(e.n)[e.b]; let P = route(e.n, A, B);
+        P = P ? tidy([pa, ...P, pb]) : (() => { const mx = (pa[0] + pb[0]) / 2; return [pa, [mx, pa[1]], [mx, pb[1]], pb]; })();   // parts overlap a pin end: plain elbow
+        if (!out.has(e.n)) out.set(e.n, []); out.get(e.n).push({ a: e.a, b: e.b, P }); }
+      RT.key = key; RT.routes = out; return out; }
+
     /* ================================================================ simulation */
     function build() { S.err = null; try { S.sim = P.build(S.proj); } catch (e) { S.sim = null; S.err = e.message; note("Could not build: " + e.message, 5000); return false; }
       X.trace(S.sim, S.probes.filter((n) => S.sim.netNode.has(n)), 40000); if (S.lab && S.lab.demoOn) X.demo(S.sim, S.lab.demo); S.uploaded = true; return true; }
@@ -108,6 +163,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* ================================================================ drawing */
     const V = S.view, toS = (x, y) => [(x - V.x) * V.z, (y - V.y) * V.z], toW = (sx, sy) => [sx / V.z + V.x, sy / V.z + V.y];
     function fit() { if (!S.proj.parts.length) return; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of S.proj.parts) { const g = geo(p); x0 = Math.min(x0, p.xy[0] - 40); y0 = Math.min(y0, p.xy[1] - 40); x1 = Math.max(x1, p.xy[0] + g.w + 60); y1 = Math.max(y1, p.xy[1] + g.h + 50); }
+      for (const L of wireRoutes(nets()).values()) for (const e of L) for (const [x, y] of e.P) { x0 = Math.min(x0, x - 20); y0 = Math.min(y0, y - 20); x1 = Math.max(x1, x + 20); y1 = Math.max(y1, y + 20); }   // wires routed around the outside stay in view
       const W = cv.clientWidth || 600, H = cv.clientHeight || 400; V.z = Math.max(0.3, Math.min(1.6, Math.min(W / (x1 - x0), H / (y1 - y0)))); V.x = (x0 + x1) / 2 - W / 2 / V.z; V.y = (y0 + y1) / 2 - H / 2 / V.z; draw(); }
     /* moving dots along a path: current I (A) in the direction of the path; speed grows with log |I|, stops when paused */
     function flow(g, pts, I, Z) { const a = Math.abs(I); if (!(a > 2e-5) || !S.sim) return; const sp = Math.min(150, 22 + 24 * Math.log10(a / 2e-5)) * Math.max(0.6, Math.min(1.6, Z)), gap = 12 * Math.max(0.7, Math.min(1.4, Z));
@@ -120,7 +176,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       g.fillStyle = dark ? "#0e1620" : "#f8fafc"; g.fillRect(0, 0, W, H);
       // dot grid
       const st = 20 * V.z; if (st > 7) { g.fillStyle = dark ? "#1c2a38" : "#dfe5ec"; const ox = -((V.x * V.z) % st), oy = -((V.y * V.z) % st); for (let x = ox; x < W; x += st) for (let y = oy; y < H; y += st) g.fillRect(x, y, 1.2, 1.2); }
-      if (!S.proj) return; const sim = S.sim, Z = V.z, NM = nets();
+      if (!S.proj) return; const sim = S.sim, Z = V.z, NM = nets(), WR = wireRoutes(NM);
       const tnow = performance.now(); if (S.run) S.animT = (S.animT || 0) + Math.min(0.1, (tnow - (S.animLast || tnow)) / 1000); S.animLast = tnow;
       const PC = sim && sim.pinI ? (() => { try { return sim.pinI(); } catch (e) { return null; } })() : null, typeOf = {}; for (const p of S.proj.parts) typeOf[p.ref] = p.type;
       S.pinCur = (ref, net) => { if (!PC || !net) return NaN; const pm = PC.get(ref), nd = sim.netNode.get(net); if (!pm || nd == null) return NaN; const I = pm.get(nd); return I == null ? NaN : I; };   // current INTO the part
@@ -130,10 +186,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const inj = PC ? pts.map((q) => { const I = S.pinCur(q.ref, n); return isFinite(I) ? -I : 0; }) : null, par = {}, segs = [];   // current each pin pushes into the net
         const v = sim ? sim.netV(n) : NaN, gnd = n === "GND"; g.strokeStyle = sim ? vcol(v) : gnd ? (dark ? "#7f8c8d" : "#455a64") : (dark ? "#64b5f6" : "#1565c0"); g.lineWidth = Math.max(1.2, 2 * Z);
         if (S.sel && S.sel.net === n) { g.lineWidth = Math.max(2.5, 4 * Z); }
-        const ends = pts.map((q) => { const o = q.side === "l" ? [-8, 0] : q.side === "r" ? [8, 0] : [0, -8]; return [q.xy[0] + o[0], q.xy[1] + o[1]]; });
-        if (pts.length >= 2) { const inT = [0], rest = ends.map((_, i) => i).slice(1); while (rest.length) { let bi = 0, bj = 0, bd = Infinity; for (const i of inT) rest.forEach((j, k) => { const d = Math.abs(ends[i][0] - ends[j][0]) + Math.abs(ends[i][1] - ends[j][1]); if (d < bd) { bd = d; bi = i; bj = k; } }); const j = rest.splice(bj, 1)[0];
-            const a = toS(ends[bi][0], ends[bi][1]), b = toS(ends[j][0], ends[j][1]); g.beginPath(); g.moveTo(a[0], a[1]); const mx = (a[0] + b[0]) / 2; g.lineTo(mx, a[1]); g.lineTo(mx, b[1]); g.lineTo(b[0], b[1]); g.stroke(); inT.push(j); par[j] = bi; segs.push([j, [a, [mx, a[1]], [mx, b[1]], b]]); }
-          if (inj) { const sub = inj.slice(); for (let k = inT.length - 1; k >= 1; k--) sub[par[inT[k]]] += sub[inT[k]]; for (const [j, path] of segs) flow(g, path, -sub[j], Z); } }   // Kirchhoff on the wire tree: each segment carries its subtree's current
+        const ends = pts.map(pinEnd);   // routes index the net's pins in nets() order; pts may put the ground pin first
+        if (pts.length >= 2) { const R = (WR.get(n) || []).map((e) => ({ a: pts.indexOf(pts0[e.a]), b: pts.indexOf(pts0[e.b]), P: e.P }));
+          // orient the tree from pin 0 so each edge's current is the sum over the pins beyond it (Kirchhoff on the wire tree)
+          const adj = pts.map(() => []); R.forEach((e, k) => { adj[e.a].push([e.b, k, false]); adj[e.b].push([e.a, k, true]); });
+          const inT = [0], vis = new Set([0]); for (let h = 0; h < inT.length; h++) for (const [v, k, rev] of adj[inT[h]]) if (!vis.has(v)) { vis.add(v); inT.push(v); par[v] = inT[h]; const P = rev ? R[k].P.slice().reverse() : R[k].P; segs.push([v, P.map(([x, y]) => toS(x, y))]); }
+          for (const [, path] of segs) { g.beginPath(); path.forEach(([x, y], m) => (m ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
+          if (inj) { const sub = inj.slice(); for (let k = inT.length - 1; k >= 1; k--) if (par[inT[k]] != null) sub[par[inT[k]]] += sub[inT[k]]; for (const [j, path] of segs) flow(g, path, -sub[j], Z); } }
         pts.forEach((q, i) => { const a = toS(ends[i][0], ends[i][1]), b = toS(q.xy[0], q.xy[1]); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); if (pts.length > 2) { g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(a[0], a[1], Math.max(2, 2.6 * Z), 0, 7); g.fill(); } if (inj) flow(g, [a, b], -inj[i], Z); }); }
       // parts
       for (const p of S.proj.parts) drawPart(g, p, sim, dark, ink, mut);
