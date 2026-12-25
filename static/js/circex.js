@@ -312,6 +312,64 @@ while True:
   ex("uart", { title: "UART to a PC terminal (Pico 2 + CP2102N)", lvl: "Buses", desc: "TX of one side goes to RX of the other. Type in the CP2102N's terminal field (U2 → 'Type in the PC terminal'); the Pico echoes it back.",
     parts: [pt("U1", "PICO2", { GP0: "TX", GP1: "RX", GND: "GND" }, { lang: "py", code: UART_PICO }, [0, 0]), pt("U2", "CP2102N", { TXD: "RX", RXD: "TX", GND: "GND" }, {}, [2, 0]), pt("G1", "GND", { G: "GND" }, {}, [2, 1])] });
 
+  const LCD_UNO = `// 16×2 LCD with an I2C backpack (PCF8574 at 0x27)
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);   // address, columns, rows
+byte degree[8] = {0b01100, 0b10010, 0b10010, 0b01100, 0, 0, 0, 0};
+
+void setup() {
+  lcd.init();              // starts Wire and wakes the HD44780 in 4-bit mode
+  lcd.backlight();
+  lcd.createChar(0, degree);
+  lcd.setCursor(0, 0);
+  lcd.print("Hello, Circuit!");
+}
+
+void loop() {
+  int raw = analogRead(A0);              // the pot: 0..1023
+  float t = raw * 40.0 / 1023.0;         // pretend it is 0..40 degrees
+  lcd.setCursor(0, 1);
+  lcd.print("T = ");
+  lcd.print(t, 1);
+  lcd.write(0);                          // the custom degree sign
+  lcd.print("C    ");                    // spaces wipe old digits
+  delay(200);
+}
+`;
+  const NEO_PICO = `# NeoPixel rainbow on 12 LEDs (WS2812B, GRB) from GP0
+import machine, neopixel, time
+
+N = 12
+np = neopixel.NeoPixel(machine.Pin(0), N)
+
+def wheel(h):              # 0..255 -> (r, g, b) around the colour wheel
+    h = h % 256
+    if h < 85:
+        return (255 - h * 3, h * 3, 0)
+    if h < 170:
+        h -= 85
+        return (0, 255 - h * 3, h * 3)
+    h -= 170
+    return (h * 3, 0, 255 - h * 3)
+
+step = 0
+while True:
+    for i in range(N):
+        r, g, b = wheel(i * 256 // N + step)
+        np[i] = (r // 4, g // 4, b // 4)   # quarter brightness: about 0.2 A
+    np.write()
+    step += 8
+    time.sleep_ms(50)
+`;
+  ex("lcd", { title: "16×2 LCD over I2C (Uno, Arduino)", lvl: "Displays", desc: "The backpack's PCF8574 drives the LCD's RS, E, backlight and four data lines; LiquidCrystal_I2C sends each character as two 4-bit halves, each latched by a pulse on E. Turn R1 to change the reading; change the contrast pot on the LCD (inspector) if the text is faint. Wrong address (0x3F)? The status bar says so.",
+    parts: [pt("U1", "UNO", { A4: "SDA", A5: "SCL", A0: "POT", "5V": "V5", GND: "GND" }, { lang: "ino", code: LCD_UNO }, [0, 0]), pt("D1", "LCD_I2C", { VCC: "V5", GND: "GND", SDA: "SDA", SCL: "SCL" }, {}, [2, 0]),
+      pt("R1", "POT", { 1: "V5", W: "POT", 3: "GND" }, { R: "10k", pos: 55 }, [2, 2]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+  ex("neopixel", { title: "NeoPixel rainbow (Pico 2, MicroPython)", lvl: "Displays", desc: "Each LED takes 24 bits (green, red, blue) and passes the rest on. 12 LEDs at full white would draw 12 × 60 mA = 0.72 A, so the strip has its own 5 V supply sharing GND with the Pico, and a 330 Ω resistor in the data line. The Pico's 3.3 V high is just under the strip's 3.5 V threshold: the note says how to fix it.",
+    parts: [pt("U1", "PICO2", { GP0: "D0", GND: "GND" }, { lang: "py", code: NEO_PICO }, [0, 0]), pt("R1", "R", { 1: "D0", 2: "DIN" }, { R: "330" }, [1, 1]), pt("S1", "NEOSTRIP", { "5V": "V5", DIN: "DIN", GND: "GND" }, { n: "12" }, [2, 0]),
+      pt("B1", "PSU", { "+": "V5", "-": "GND" }, { V: "5", I: "2" }, [2, 2]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
+
   /* ------------------------------------------------------------ guided labs */
   // h: { sim, out(ref), part(ref), v(net), freq(net), warns(), bus(kind), t }
   const lab = (o) => X.labs.push(o);

@@ -540,7 +540,40 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const Servo = cls("Servo", Object.assign((o, pin, ...a) => { const kw = kwOf(a); const p = pinOf(pin); const n = { p, min: kw.min_us != null ? num(kw.min_us) : 500, max: kw.max_us != null ? num(kw.max_us) : 2500, deg: kw.angle != null ? num(kw.angle) : 180 }; m.pwm(p, 50, 0); return n; }, { kw: true }),
       { write: function (deg) { const us = this.min + (this.max - this.min) * clamp(num(deg), 0, this.deg) / this.deg; m.pwm(this.p, 50, us * 50e-6); return null; }, write_us: function (us) { m.pwm(this.p, 50, num(us) * 50e-6); return null; }, angle: function (deg) { return this.write ? null : null; }, deinit: function () { m.pwm(this.p, 0, null); return null; } });
     Servo.d.angle = Servo.d.write;
-    return { machine, time, utime: time, math, struct, ustruct: struct, random, urandom: random, sys, gc, micropython, onewire: mod("onewire", { OneWire, OneWireError: EXC.OSError }), ds18x20: mod("ds18x20", { DS18X20 }), servo: mod("servo", { Servo }), rp2: mod("rp2", { bootsel_button: () => 0 }), esp32: mod("esp32", { raw_temperature: () => 120 }), pyb: mod("pyb", { delay: g(function* (ms) { return yield* sleep(num(ms) / 1000); }), millis: () => Math.floor(m.clock * 1000) }) }; }
+    /* neopixel: NeoPixel(pin, n); np[i] = (r, g, b); np.fill(c); np.write() - the bytes leave the pin in G, R, B order */
+    const npSet = (st, i, v) => { const c = toList(v).map(num); if (c.length !== 3) raise("ValueError", "a pixel is (r, g, b): 3 values"); for (const x of c) if (!(x >= 0 && x <= 255)) raise("ValueError", "byte must be in range(0, 256)"); st.buf[i * 3 + 1] = c[0]; st.buf[i * 3] = c[1]; st.buf[i * 3 + 2] = c[2]; };
+    const npIdx = (st, i) => { let k = num(i); if (k < 0) k += st.n; if (!(k >= 0 && k < st.n)) raise("IndexError", "index out of range"); return k; };
+    const NPc = cls("NeoPixel", Object.assign((o, pin, n, ...a) => { const kw = kwOf(a); const p = pinOf(pin), N = num(n), bpp = a[0] !== undefined ? num(a[0]) : kw.bpp != null ? num(kw.bpp) : 3; if (bpp !== 3) raise("ValueError", "only RGB strips (bpp=3) are simulated");
+        if (!(N >= 1 && N <= 1000)) raise("ValueError", "number of pixels out of range"); m.mode(p, "out", 0); m.write(p, 0); return { pin: p, n: N, buf: new Uint8Array(N * 3) }; }, { kw: true }),
+      { write: g(function* () { m.clock += m.cost.py * 6; yield* m.neopixel(this.pin, this.buf); return null; }), fill(c) { for (let i = 0; i < this.n; i++) npSet(this, i, c); m.clock += m.cost.py * this.n * 0.2; return null; } }, { ORDER: tuple([1, 0, 2, 3]) });
+    const npNative = NPc.native; NPc.native = Object.assign(function (...a) { const o = npNative(...a), st = o.n; o.$len = () => st.n; o.$getitem = (i) => { const k = npIdx(st, i); return tuple([st.buf[k * 3 + 1], st.buf[k * 3], st.buf[k * 3 + 2]]); }; o.$setitem = (i, v) => npSet(st, npIdx(st, i), v); return o; }, { kw: true });
+    /* I2cLcd (python_lcd by Dave Hylands: lcd_api + i2c_lcd / pico_i2c_lcd): every expander write is one i2c.writeto of one byte */
+    const LCDc = (() => { const MASK_RS = 0x01, MASK_E = 0x04, SHIFT_BL = 3, SHIFT_DATA = 4;
+      const wr = function* (st, b) { m.clock += m.cost.py * 3; yield* st.bus.xfer(st.addr, [b & 255], 0); };
+      const nib = function* (st, nb) { const b = ((nb >> 4) & 0x0f) << SHIFT_DATA; yield* wr(st, b | MASK_E); yield* wr(st, b); };
+      const send = function* (st, v, rs) { let b = (st.bl << SHIFT_BL) | (((v >> 4) & 0x0f) << SHIFT_DATA) | rs; yield* wr(st, b | MASK_E); yield* wr(st, b); b = (st.bl << SHIFT_BL) | ((v & 0x0f) << SHIFT_DATA) | rs; yield* wr(st, b | MASK_E); yield* wr(st, b); if (!rs && v <= 3) yield* sleep(5e-3); };
+      const cmd = (st, v) => send(st, v, 0), dat = (st, v) => send(st, v, MASK_RS);
+      const moveTo = function* (st, x, y) { st.x = x; st.y = y; let a = x & 0x3f; if (y & 1) a += 0x40; if (y & 2) a += st.cols; yield* cmd(st, 0x80 | a); };
+      const putchar = function* (st, ch) { if (ch === "\n") { if (!st.implied) { st.x = st.cols; } } else { yield* dat(st, ch.charCodeAt(0) & 0xff); st.x++; }
+        if (st.x >= st.cols) { st.x = 0; st.y = (st.y + 1) % st.lines; yield* moveTo(st, st.x, st.y); } st.implied = ch !== "\n" && st.x === 0; };
+      const C = cls("I2cLcd", (o, i2c, addr, lines, cols) => { if (!(i2c instanceof PyObj) || !i2c.n || !i2c.n.bus) raise("TypeError", "I2cLcd(i2c, address, lines, columns): give it a machine.I2C (or SoftI2C) object");
+          return { bus: i2c.n.bus, addr: num(addr), lines: Math.min(4, num(lines)), cols: Math.min(40, num(cols)), bl: 1, x: 0, y: 0, implied: false, dc: 0 }; },
+        { clear: g(function* () { yield* cmd(this, 0x01); yield* cmd(this, 0x02); this.x = 0; this.y = 0; return null; }),
+          show_cursor: g(function* () { yield* cmd(this, 0x08 | 0x04 | 0x02); return null; }), hide_cursor: g(function* () { yield* cmd(this, 0x08 | 0x04); return null; }),
+          blink_cursor_on: g(function* () { yield* cmd(this, 0x08 | 0x04 | 0x02 | 0x01); return null; }), blink_cursor_off: g(function* () { yield* cmd(this, 0x08 | 0x04 | 0x02); return null; }),
+          display_on: g(function* () { yield* cmd(this, 0x08 | 0x04); return null; }), display_off: g(function* () { yield* cmd(this, 0x08); return null; }),
+          backlight_on: g(function* () { this.bl = 1; yield* wr(this, 1 << SHIFT_BL); return null; }), backlight_off: g(function* () { this.bl = 0; yield* wr(this, 0); return null; }),
+          move_to: g(function* (x, y) { yield* moveTo(this, num(x), num(y)); return null; }), putchar: g(function* (ch) { yield* putchar(this, str(ch)); return null; }),
+          putstr: g(function* (s) { for (const ch of str(s)) yield* putchar(this, ch); return null; }),
+          custom_char: g(function* (loc, cm) { const L = num(loc) & 7; yield* cmd(this, 0x40 | (L << 3)); yield* sleep(40e-6); const rows = buf(cm); for (let i = 0; i < 8; i++) { yield* dat(this, rows[i] || 0); yield* sleep(40e-6); } yield* moveTo(this, this.x, this.y); return null; }),
+          hal_write_command: g(function* (v) { yield* cmd(this, num(v)); return null; }), hal_write_data: g(function* (v) { yield* dat(this, num(v)); return null; }) });
+      const base = C.native; C.native = Object.assign(function* (...a) { const o = base(...a), st = o.n;
+        try { yield* wr(st, 0); } catch (e) { if (e && /ENODEV|EIO|errno|nack/i.test(String(e.message || e))) raise("OSError", `[Errno 5] EIO (no I2C device at ${"0x" + st.addr.toString(16)}: the backpack is usually 0x27 or 0x3F; i2c.scan() lists what answers)`); throw e; }
+        yield* sleep(20e-3); yield* nib(st, 0x30); yield* sleep(5e-3); yield* nib(st, 0x30); yield* sleep(1e-3); yield* nib(st, 0x30); yield* sleep(1e-3); yield* nib(st, 0x20); yield* sleep(1e-3);
+        yield* cmd(st, 0x08); yield* cmd(st, 0x01); yield* cmd(st, 0x02); yield* cmd(st, 0x04 | 0x02); yield* cmd(st, 0x08 | 0x04); yield* cmd(st, 0x20 | (st.lines > 1 ? 0x08 : 0)); return o; }, { gen: true });
+      return C; })();
+    const lcdMod = (n) => mod(n, { I2cLcd: LCDc });
+    return { machine, time, utime: time, math, struct, ustruct: struct, random, urandom: random, sys, gc, micropython, onewire: mod("onewire", { OneWire, OneWireError: EXC.OSError }), ds18x20: mod("ds18x20", { DS18X20 }), servo: mod("servo", { Servo }), neopixel: mod("neopixel", { NeoPixel: NPc }), i2c_lcd: lcdMod("i2c_lcd"), pico_i2c_lcd: lcdMod("pico_i2c_lcd"), esp8266_i2c_lcd: lcdMod("esp8266_i2c_lcd"), machine_i2c_lcd: lcdMod("machine_i2c_lcd"), rp2: mod("rp2", { bootsel_button: () => 0 }), esp32: mod("esp32", { raw_temperature: () => 120 }), pyb: mod("pyb", { delay: g(function* (ms) { return yield* sleep(num(ms) / 1000); }), millis: () => Math.floor(m.clock * 1000) }) }; }
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
   function owcrc(bytes) { let c = 0; for (let b of bytes) { for (let i = 0; i < 8; i++) { const mix = (c ^ b) & 1; c >>= 1; if (mix) c ^= 0x8c; b >>= 1; } } return c; }
   /* struct: < > ! = @ byte order; b B h H i I l L q Q f d s x ? */

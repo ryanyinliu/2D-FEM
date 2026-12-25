@@ -63,6 +63,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const TWO = { R: 1, C: 1, CE: 1, LED: 1, L: 1, BTN: 1, SW: 1, NTC: 1, LDR: 1, BUZZ: 1, M: 1, D: 1 };
     function geo(p) { const d = LIB[p.type]; if (!d) return { w: 80, h: 40, pins: [] }; const n = d.pins.length;
       if (d.sym === "GND") return { w: 30, h: 26, pins: [{ name: d.pins[0], x: 15, y: 0, side: "t" }] };
+      if (d.sym === "LCD") { const big = p.props.size === "20×4", w = big ? 250 : 206, h = big ? 104 : 74; return { w, h, pins: d.pins.map((nm, i) => ({ name: nm, x: -12, y: 14 + i * 14, side: "l" })) }; }
+      if (d.sym === "NEO") { const nn = Math.max(1, Math.min(144, Math.round(+p.props.n || 8))), per = Math.min(nn, 16), rws = Math.ceil(nn / 16), w = Math.max(110, per * 14 + 76), h = Math.max(60, rws * 14 + 34);
+        return { w, h, pins: [{ name: "5V", x: -12, y: 16, side: "l" }, { name: "DIN", x: -12, y: 30, side: "l" }, { name: "GND", x: -12, y: 44, side: "l" }, { name: "DOUT", x: w + 12, y: 30, side: "r" }] }; }
       if (n === 2) { const w = 70, h = /^(M|SOL|VIB|BUZZ)$/.test(d.sym) ? 46 : 30; return { w, h, pins: [{ name: d.pins[0], x: -12, y: h / 2, side: "l" }, { name: d.pins[1], x: w + 12, y: h / 2, side: "r" }] }; }
       const mcu = d.cat === "Microcontrollers", sp = mcu ? 13 : 15, nl = Math.ceil(n / 2), nr = n - nl, h = Math.max(nl, nr) * sp + 26, w = mcu ? 150 : n <= 4 ? 84 : 118; const pins = [];
       d.pins.forEach((nm, i) => { if (i < nl) pins.push({ name: nm, x: -12, y: 20 + i * sp, side: "l" }); else pins.push({ name: nm, x: w + 12, y: 20 + (i - nl) * sp, side: "r" }); });
@@ -243,6 +246,31 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           const lv = isFinite(soc) ? soc : isFinite(I) && lim > 0 ? Math.min(1, Math.abs(I) / lim) : NaN;   // charge left (cells) or the share of the current limit in use
           if (isFinite(lv)) { const bx = x + w - 16 * Z, bh = h - 8 * Z; g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(bx, y + 4 * Z, 8 * Z, bh); g.fillStyle = isFinite(soc) ? (lv < 0.2 ? "#e53935" : "#43a047") : (lv > 0.98 ? "#e53935" : "#fb8c00"); g.fillRect(bx + 1, y + 4 * Z + bh * (1 - lv), 8 * Z - 2, bh * lv); }
           g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; g.fillText(d.sym === "PSU" ? "PSU" : "+", x + 4 * Z, y + 10 * Z); break; }
+        case "LCD": {   // the glass: 5×8 cells, backlight, contrast, cursor and blink as the controller has them
+          const L = r && r.lcd, cols = p.props.size === "20×4" ? 20 : 16, rows = p.props.size === "20×4" ? 4 : 2, on = r && r.lcdOn && r.lcdOn(), bl = on && r.backlight(), k = on ? r.contrast() : 0;
+          const gx = x + 40 * Z, gy = y + 18 * Z, gw = w - 48 * Z, gh = h - 30 * Z, cw = gw / cols, chh = gh / rows;
+          g.fillStyle = bl ? (dark ? "#3d7bd9" : "#4f8ef0") : (dark ? "#1c2c44" : "#2d3e5a"); roundRect(g, gx - 3 * Z, gy - 3 * Z, gw + 6 * Z, gh + 6 * Z, 3 * Z); g.fill();
+          const pixOn = `rgba(235,245,255,${(0.15 + 0.85 * k).toFixed(2)})`, pixOff = `rgba(255,255,255,${(0.03 + Math.max(0, k - 0.75) * 0.5).toFixed(2)})`;   // too much contrast shows the unlit dots
+          const V = L && on ? (L.inited ? L.view() : null) : null, cur = L && on && L.disp && (L.cursor || L.blink) ? L.cursorPos() : null, blinkOn = Math.floor((S.animT || 0) / 0.4096) % 2 === 0;
+          const dot = (cx0, cy0, bits) => { const pw = cw / 6, ph = chh / 9; for (let yy = 0; yy < 8; yy++) for (let xx = 0; xx < 5; xx++) { g.fillStyle = bits && (bits[yy] >> (4 - xx)) & 1 ? pixOn : pixOff; g.fillRect(cx0 + xx * pw + pw * 0.5, cy0 + yy * ph + ph * 0.5, pw * 0.85, ph * 0.85); } };
+          for (let rr = 0; rr < rows; rr++) for (let cc = 0; cc < cols; cc++) { const cx0 = gx + cc * cw, cy0 = gy + rr * chh;
+            if (!on || !L) { dot(cx0, cy0, null); continue; }
+            if (!L.inited) { dot(cx0, cy0, rr === 0 || (rows === 4 && rr === 2) ? [31, 31, 31, 31, 31, 31, 31, 31] : null); continue; }   // power-on: the top line shows solid blocks
+            if (!L.disp) { dot(cx0, cy0, null); continue; }
+            const ch = V[rr][cc]; let bits = null;
+            if (ch < 16) bits = Array.from(L.cgram.slice((ch & 7) * 8, (ch & 7) * 8 + 8));
+            const here = cur && cur[0] === rr && cur[1] === cc; if (here) { bits = bits ? bits.slice() : [0, 0, 0, 0, 0, 0, 0, 0]; if (L.blink && blinkOn) bits = [31, 31, 31, 31, 31, 31, 31, 31]; else if (L.cursor) bits[7] = 31; }
+            dot(cx0, cy0, bits);
+            if (ch >= 16 && ch !== 0x20 && !(here && L.blink && blinkOn)) { g.fillStyle = pixOn; g.font = `bold ${Math.min(chh * 0.72, cw * 1.3).toFixed(1)}px ui-monospace, monospace`; g.textAlign = "center"; g.fillText(ch >= 0x20 && ch < 0x7f ? String.fromCharCode(ch) : ch === 0xdf ? "°" : ch === 0x7e ? "→" : ch === 0x7f ? "←" : "▯", cx0 + cw * 0.45, cy0 + chh * 0.74); } }
+          g.fillStyle = dark ? "#9e9e9e" : "#455a64"; g.font = Math.max(6, 7 * Z) + "px system-ui"; g.textAlign = "left"; g.fillText("I2C", x + w - 22 * Z, y + 12 * Z); break; }
+        case "NEO": {   // each LED drawn in the colour it was last sent
+          const px = r && r.pixels ? r.pixels() : null, nn = Math.max(1, Math.min(144, Math.round(+p.props.n || 8))), per = Math.min(nn, 16), sz = 14 * Z;
+          for (let i = 0; i < nn; i++) { const rr = Math.floor(i / 16), cc = rr % 2 ? per - 1 - (i % 16) : i % 16, ex = x + 36 * Z + cc * sz + sz / 2, ey = y + 22 * Z + rr * sz + sz / 2, c = px ? px[i] : [0, 0, 0], lum = Math.max(c[0], c[1], c[2]);
+            g.fillStyle = dark ? "#11161c" : "#263238"; g.fillRect(ex - sz * 0.45, ey - sz * 0.45, sz * 0.9, sz * 0.9);
+            if (lum > 0) { const s2 = 255 / Math.max(lum, 1), col = `rgb(${Math.round(c[0] * s2)},${Math.round(c[1] * s2)},${Math.round(c[2] * s2)})`, a = 0.35 + 0.65 * Math.sqrt(lum / 255);
+              g.save(); g.globalAlpha = a * 0.55; g.fillStyle = col; g.beginPath(); g.arc(ex, ey, sz * 0.8, 0, 7); g.fill(); g.globalAlpha = a; g.beginPath(); g.arc(ex, ey, sz * 0.32, 0, 7); g.fill(); g.restore(); }
+            else { g.fillStyle = "#eceff1"; g.globalAlpha = 0.25; g.beginPath(); g.arc(ex, ey, sz * 0.22, 0, 7); g.fill(); g.globalAlpha = 1; } }
+          break; }
         case "BUZZ": { g.beginPath(); g.arc(cx - 8 * Z, cy, 9 * Z, 0, 7); g.stroke(); const f = r && r.sound ? r.sound() : 0;
           if (f > 0) { const ph = (performance.now() / 350) % 1; g.save(); g.strokeStyle = "#fb8c00"; g.lineWidth = Math.max(1, 1.6 * Z); for (let k = 0; k < 3; k++) { const q = (k + ph) / 3; g.globalAlpha = 1 - q; g.beginPath(); g.arc(cx - 8 * Z, cy, (11 + q * 18) * Z, -0.7, 0.7); g.stroke(); } g.restore(); }
           g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; g.fillText(f > 0 ? fmtSI(f, "Hz") : "BUZZ", x + 4 * Z, y + 10 * Z); break; }
