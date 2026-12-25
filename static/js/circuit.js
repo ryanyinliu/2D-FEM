@@ -80,7 +80,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     factor() { const N = this.N; this.stats.lu++; if (!this.nzc || this.nzc.length < N) this.nzc = new Int32Array(N); if (luFactor(this.A, this.LU, this.perm, N, this.nzc)) this.warn("singular", "The circuit has a part of it that is not connected to anything that sets its voltage (check ground and supplies).", "warn"); }
     solveLU(b, x) { luSolve(this.LU, this.perm, this.N, b, x); }
     /* ---- the linear part of the matrix (changes with dt and switch states) */
-    buildA0() { const N = this.N; this.ver++; this.A0.fill(0); this.M = this.A0; for (let i = 0; i < this.nNodes - 1; i++) this.A0[i * N + i] += this.gmin;
+    buildA0() { const N = this.N; if (this.dirty || !this.anc) this.ver++; /* ver (connectivity) changes with switch states, not with the step size */ this.A0.fill(0); this.M = this.A0; for (let i = 0; i < this.nNodes - 1; i++) this.A0[i * N + i] += this.gmin;
       for (const e of this.els) if (e.lin) e.lin(this); this.dirty = false; this.luOK = false; }
     /* one Newton solve at t + dt from the accepted state; returns iterations or -1 */
     newton(dt) {
@@ -89,7 +89,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.b0.fill(0); this.r = this.b0; this.M = null; for (const e of this.rh) e.rhs(this);
       const maxIt = this.nl.length ? 60 : 1;
       for (let it = 0; it < maxIt; it++) {
-        if (this.nl.length) { this.A.set(this.A0); this.b.set(this.b0); this.M = this.A; this.r = this.b; for (const e of this.nl) e.nlStamp(this, x); this.factor(); }
+        if (this.nl.length) { this.A.set(this.A0); this.b.set(this.b0); this.M = this.A; this.r = this.b; let same = it > 0; for (const e of this.nl) { e.nlStamp(this, x); if (!e.same) same = false; }
+          if (same) { this.stats.newton++; return it + 1; }   // every nonlinear part stamped exactly what it did last iteration: the system is the one just solved, so x is its solution
+          this.factor(); }
         else { if (!this.luOK) { this.A.set(this.A0); this.factor(); this.luOK = true; } this.b.set(this.b0); }
         this.solveLU(this.b, xs); this.stats.newton++;
         let ok = true; for (let i = 0; i < N; i++) { const d = Math.abs(xs[i] - x[i]); if (d > 1e-6 + 1e-4 * Math.abs(xs[i])) { ok = false; break; } }
@@ -209,7 +211,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (m.BV > 0 && v < -m.BV + 50 * m.nBV * VT0) { const eb = Math.exp(Math.min((-m.BV - v) / (m.nBV * VT0), 80)); i -= m.IBV * eb; g += m.IBV * eb / (m.nBV * VT0); }
       return [i, g + 1e-12]; }
     nlStamp(s, x) { let v = s.v(this.a, x) - s.v(this.k, x); const vl = pnjlim(v, this.vd, this.nvt, this.vcrit); this.limited = Math.abs(vl - v) > 1e-9; v = vl; if (this.m.BV > 0 && v < -this.m.BV) { const vb = -v - this.m.BV, vo = -this.vd - this.m.BV; const lim = pnjlim(vb, vo, this.m.nBV * VT0, 0.6); if (Math.abs(lim - vb) > 1e-9) { this.limited = true; v = -(lim + this.m.BV); } }
-      this.vd = v; const [i, g] = this.iv(v); s.G(this.a, this.k, g); s.I(this.a, this.k, i - g * v); }
+      this.vd = v;
+      const dv = v - this.vl; if (!this.limited && 0.5 * this.gl * dv * dv < 1e-12 * this.nvt) { this.same = true; s.G(this.a, this.k, this.gl); s.I(this.a, this.k, this.il); return; }   // the last linearisation is within 1 pA here (curvature g/nVt): keep the stamp
+      const [i, g] = this.iv(v); this.same = false; this.vl = v; this.gl = g; this.il = i - g * v; s.G(this.a, this.k, g); s.I(this.a, this.k, this.il); }
     cur(s) { return this.iv(s.v(this.a) - s.v(this.k))[0]; }
     check(s) { const i = this.cur(s), v = s.v(this.A) - s.v(this.K); if (i > this.Imax) s.warn("I" + this.id, `${this.id}: ${(i * 1000).toFixed(0)} mA is more than its ${(this.Imax * 1000).toFixed(0)} mA rating`, "danger", this.id);
       if (-v > this.Vrmax && !(this.m.BV > 0)) s.warn("Vr" + this.id, `${this.id}: reverse voltage ${(-v).toFixed(1)} V exceeds ${this.Vrmax} V`, "danger", this.id);
