@@ -48,7 +48,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     /* ================================================================ project */
     const blank = () => ({ format: "fluidsim2d-circuit", version: 1, name: "New circuit", parts: [{ ref: "G1", type: "GND", pins: { G: "GND" }, props: {}, xy: [520, 380] }], probes: [] });
-    function load(pr, keepView) { stop(); if (FS.CircPy) FS.CircPy.adopt(pr); S.proj = JSON.parse(JSON.stringify(pr)); S.proj.parts = S.proj.parts || []; S.probes = (S.proj.probes || []).slice(0, 6); S.sim = null; S.sel = null; S.wire = null; S.err = null; S.labRes = null;
+    function load(pr, keepView) { stop(); if (FS.CircPy) FS.CircPy.adopt(pr); S.proj = JSON.parse(JSON.stringify(pr)); S.proj.parts = S.proj.parts || []; S.probes = (S.proj.probes || []).slice(0, 6); S.sim = null; S.sel = null; S.wire = null; S.err = null; S.hold = null; if (S.proj.scope && S.proj.scope.win > 0) S.win = S.proj.scope.win; S.labRes = null;
       for (const p of S.proj.parts) { p.props = p.props || {}; p.pins = p.pins || {}; }
       autoLayout(); S.codeRef = (S.proj.parts.find((p) => isMcu(p)) || {}).ref || null; if (!keepView) requestAnimationFrame(fit); renderSide(); renderDock(); draw(); }
     const isMcu = (p) => LIB[p.type] && LIB[p.type].cat === "Microcontrollers";
@@ -93,8 +93,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     // a lane another net already uses costs a lot (wires of different nets must not lie on top of each other) and another net's pin end is never crossed.
     const RT = { key: "", routes: null };
     const pinEnd = (q) => { const o = q.side === "l" ? [-8, 0] : q.side === "r" ? [8, 0] : [0, -8]; return [q.xy[0] + o[0], q.xy[1] + o[1]]; };
+    // a hand-drawn wire: pin end → each tapped corner → pin end, with a right-angle elbow wherever two points are not in line
+    // (leaving a side pin horizontally first, a top pin vertically first)
+    function handPath(A, sideA, C, B) { const P = [A]; let prev = A, vert = sideA === "t";
+      for (const q of [...C, B]) { if (q[0] !== prev[0] && q[1] !== prev[1]) P.push(vert ? [prev[0], q[1]] : [q[0], prev[1]]); P.push(q); vert = false; prev = q; }
+      const D = P.filter((p, m) => !m || p[0] !== P[m - 1][0] || p[1] !== P[m - 1][1]), Q = [D[0]]; for (let m = 1; m < D.length - 1; m++) { const a = Q[Q.length - 1], b = D[m], c = D[m + 1]; if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue; Q.push(b); } if (D.length > 1) Q.push(D[D.length - 1]); return Q; }
+    const snap10 = ([x, y]) => [Math.round(x / 10) * 10, Math.round(y / 10) * 10];
     function wireRoutes(NM) {
-      const key = S.proj.parts.map((p) => p.ref + ":" + (p.xy || []).join(",") + ":" + p.type + ":" + JSON.stringify(p.pins) + ":" + (p.props.size || "") + ":" + (p.props.n || "")).join("|");
+      const key = S.proj.parts.map((p) => p.ref + ":" + (p.xy || []).join(",") + ":" + p.type + ":" + JSON.stringify(p.pins) + ":" + (p.props.size || "") + ":" + (p.props.n || "")).join("|") + "#" + JSON.stringify(S.proj.wires || []);
       if (RT.key === key && RT.routes) return RT.routes;
       const ob = [], XS = [], YS = []; let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
       const ext = {};   // how far each side's pins and net names reach out of the box: wires stay clear of them and leave a pin straight out past its name
@@ -104,6 +110,13 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         XS.push(r[0] - 10, r[2] + 10); YS.push(r[1] - 8, r[3] + 8); X0 = Math.min(X0, r[0]); Y0 = Math.min(Y0, r[1]); X1 = Math.max(X1, r[2]); Y1 = Math.max(Y1, r[3]); }
       const esc = (q) => { const e = ext[q.ref]; if (!e || q.side === "t") return pinEnd(q); return q.side === "l" ? [q.xy[0] + 12 - e.l - 6, q.xy[1]] : [q.xy[0] - 12 + e.r + 6, q.xy[1]]; };
       const E = new Map(), PE = new Map(); for (const [n, L] of NM) { E.set(n, L.map(esc)); PE.set(n, L.map(pinEnd)); }
+      const MW = [];   // hand-drawn wires still joining two pins of one net: { n, a, b, P } with P through the tapped corners
+      for (const w of S.proj.wires || []) { for (const [n, L] of NM) { const a = L.findIndex((q) => q.ref === w.a.ref && q.pin === w.a.pin), b = L.findIndex((q) => q.ref === w.b.ref && q.pin === w.b.pin); if (a < 0 || b < 0 || a === b) continue;
+          const C = (w.pts || []).map((c) => { let [x, y] = c; for (let it = 0; it < 4; it++) { const r = ob.find((o) => x > o[0] && x < o[2] && y > o[1] && y < o[3]); if (!r) break;   // a corner tapped on a part moves just outside it
+              const d = [[x - r[0], r[0] - 8, y], [r[2] - x, r[2] + 8, y], [y - r[1], x, r[1] - 8], [r[3] - y, x, r[3] + 8]].sort((p, q) => p[0] - q[0])[0]; x = d[1]; y = d[2]; } return [x, y]; });
+          MW.push({ n, a, b, C, P: handPath(PE.get(n)[a], L[a].side, C, PE.get(n)[b]) }); break; } }
+      for (const m of MW) for (const [x, y] of [...m.P, E.get(m.n)[m.a], E.get(m.n)[m.b]]) { XS.push(x); YS.push(y); }
+      for (const m of MW) for (const c of m.C) for (const d of [E.get(m.n)[m.a], E.get(m.n)[m.b]]) { XS.push(c[0], d[0]); YS.push(c[1], d[1]); }   // both elbows of every leg lie on lanes
       for (const L of E.values()) for (const [x, y] of L) { XS.push(x); YS.push(y); X0 = Math.min(X0, x); Y0 = Math.min(Y0, y); X1 = Math.max(X1, x); Y1 = Math.max(Y1, y); }
       if (!isFinite(X0)) return (RT.routes = new Map());
       X0 -= 60; Y0 -= 60; X1 += 60; Y1 += 60; for (let x = Math.floor(X0 / 20) * 20; x <= X1; x += 20) XS.push(x); for (let y = Math.floor(Y0 / 20) * 20; y <= Y1; y += 20) YS.push(y);
@@ -117,8 +130,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (j + 1 < ny && x > r[0] && x < r[2] && ys[j + 1] > r[1] && y < r[3]) vB[k] = 1; } }
       const owner = new Map(); for (const [n, L] of E) for (const [x, y] of L) owner.set(id(x, y), n);
       const used = new Map();   // edge (node*2+axis) → net
-      const edges = []; for (const [n, L] of E) { if (L.length < 2) continue; const inT = [0], rest = L.map((_, i) => i).slice(1);
-        while (rest.length) { let bi = 0, bj = 0, bd = Infinity; for (const i of inT) rest.forEach((j, k) => { const d = Math.abs(L[i][0] - L[j][0]) + Math.abs(L[i][1] - L[j][1]); if (d < bd) { bd = d; bi = i; bj = k; } }); const j = rest.splice(bj, 1)[0]; inT.push(j); edges.push({ n, a: bi, b: j, d: bd }); } }
+      // the rest of each net: Kruskal over pin-end distances, starting from the hand-drawn wires already joining their pins
+      const edges = []; for (const [n, L] of E) { if (L.length < 2) continue; const up = L.map((_, i) => i), f = (i) => (up[i] === i ? i : (up[i] = f(up[i])));
+        for (const m of MW) if (m.n === n) up[f(m.a)] = f(m.b);
+        const C = []; for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) C.push([Math.abs(L[i][0] - L[j][0]) + Math.abs(L[i][1] - L[j][1]), i, j]); C.sort((p, q) => p[0] - q[0]);
+        for (const [d, i, j] of C) if (f(i) !== f(j)) { up[f(i)] = f(j); edges.push({ n, a: i, b: j, d }); } }
       edges.sort((p, q) => p.d - q.d);
       const G = new Float64Array(N * 2), from = new Int32Array(N * 2), seen = new Uint8Array(N * 2);
       const route = (n, A, B) => { const s0 = id(A[0], A[1]), t = id(B[0], B[1]); if (s0 < 0 || t < 0 || bad[s0] || bad[t]) return null; if (s0 === t) return [A, B];
@@ -136,7 +152,18 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         if (end < 0) return null; const P = []; let eids = []; for (let st = end; st !== -1; st = from[st]) { const k = st >> 1; P.push([xs[Math.floor(k / ny)], ys[k % ny]]); const pv = from[st]; if (pv !== -1) { const k0 = pv >> 1, ax = st & 1; eids.push(ax ? Math.min(k, k0) * 2 + 1 : Math.min(k, k0) * 2); } }
         for (const e of eids) if (!used.has(e)) used.set(e, n); P.reverse(); const Q = [P[0]]; for (let m = 1; m < P.length - 1; m++) { const a = Q[Q.length - 1], b = P[m], c = P[m + 1]; if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue; Q.push(b); } Q.push(P[P.length - 1]); return Q; };
       const tidy = (P) => { const D = P.filter((p, m) => !m || p[0] !== P[m - 1][0] || p[1] !== P[m - 1][1]), Q = [D[0]]; for (let m = 1; m < D.length - 1; m++) { const a = Q[Q.length - 1], b = D[m], c = D[m + 1]; if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue; Q.push(b); } if (D.length > 1) Q.push(D[D.length - 1]); return Q; };
-      const out = new Map(); for (const e of edges) { const L = E.get(e.n), A = L[e.a], B = L[e.b], pa = PE.get(e.n)[e.a], pb = PE.get(e.n)[e.b]; let P = route(e.n, A, B);
+      // hand-drawn legs keep off parts too: the elbow that clears every part, else the router between the two points
+      const hits = (p, q) => ob.some((r) => (p[1] === q[1] ? p[1] > r[1] && p[1] < r[3] && Math.max(p[0], q[0]) > r[0] && Math.min(p[0], q[0]) < r[2] : p[0] > r[0] && p[0] < r[2] && Math.max(p[1], q[1]) > r[1] && Math.min(p[1], q[1]) < r[3]));
+      const legOk = (L) => L.every((q, k) => !k || !hits(L[k - 1], q));
+      for (const m of MW) { const A = E.get(m.n)[m.a], B = E.get(m.n)[m.b], pts = [A, ...m.C, B], P = [PE.get(m.n)[m.a]];
+        for (let k = 1; k < pts.length; k++) { const p = pts[k - 1], q = pts[k], h = [p, [q[0], p[1]], q], v = [p, [p[0], q[1]], q];
+          const leg = legOk(h) ? h : legOk(v) ? v : route(m.n, p, q) || h; P.push(...leg.slice(1)); }
+        P.push(PE.get(m.n)[m.b]); m.P = tidy(P); }
+      for (const m of MW) for (let k = 1; k < m.P.length; k++) { const [x0, y0] = m.P[k - 1], [x1, y1] = m.P[k];   // hand-drawn segments lie on lanes: other nets keep off them
+        if (y0 === y1) { const j = yi.get(Math.round(y0 * 2) / 2); for (let i = xi.get(Math.round(Math.min(x0, x1) * 2) / 2), i1 = xi.get(Math.round(Math.max(x0, x1) * 2) / 2); i < i1; i++) used.set((i * ny + j) * 2, m.n); }
+        else if (x0 === x1) { const i = xi.get(Math.round(x0 * 2) / 2); for (let j = yi.get(Math.round(Math.min(y0, y1) * 2) / 2), j1 = yi.get(Math.round(Math.max(y0, y1) * 2) / 2); j < j1; j++) used.set((i * ny + j) * 2 + 1, m.n); } }
+      const out = new Map(); for (const m of MW) { if (!out.has(m.n)) out.set(m.n, []); out.get(m.n).push({ a: m.a, b: m.b, P: m.P, hand: true }); }
+      for (const e of edges) { const L = E.get(e.n), A = L[e.a], B = L[e.b], pa = PE.get(e.n)[e.a], pb = PE.get(e.n)[e.b]; let P = route(e.n, A, B);
         P = P ? tidy([pa, ...P, pb]) : (() => { const mx = (pa[0] + pb[0]) / 2; return [pa, [mx, pa[1]], [mx, pb[1]], pb]; })();   // parts overlap a pin end: plain elbow
         if (!out.has(e.n)) out.set(e.n, []); out.get(e.n).push({ a: e.a, b: e.b, P }); }
       RT.key = key; RT.routes = out; return out; }
@@ -191,13 +218,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           // orient the tree from pin 0 so each edge's current is the sum over the pins beyond it (Kirchhoff on the wire tree)
           const adj = pts.map(() => []); R.forEach((e, k) => { adj[e.a].push([e.b, k, false]); adj[e.b].push([e.a, k, true]); });
           const inT = [0], vis = new Set([0]); for (let h = 0; h < inT.length; h++) for (const [v, k, rev] of adj[inT[h]]) if (!vis.has(v)) { vis.add(v); inT.push(v); par[v] = inT[h]; const P = rev ? R[k].P.slice().reverse() : R[k].P; segs.push([v, P.map(([x, y]) => toS(x, y))]); }
-          for (const [, path] of segs) { g.beginPath(); path.forEach(([x, y], m) => (m ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
+          for (const e of R) { g.beginPath(); e.P.forEach(([x0, y0], m) => { const [x, y] = toS(x0, y0); if (m) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); }   // every path, also a redundant hand-drawn one
           if (inj) { const sub = inj.slice(); for (let k = inT.length - 1; k >= 1; k--) if (par[inT[k]] != null) sub[par[inT[k]]] += sub[inT[k]]; for (const [j, path] of segs) flow(g, path, -sub[j], Z); } }
         pts.forEach((q, i) => { const a = toS(ends[i][0], ends[i][1]), b = toS(q.xy[0], q.xy[1]); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); if (pts.length > 2) { g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(a[0], a[1], Math.max(2, 2.6 * Z), 0, 7); g.fill(); } if (inj) flow(g, [a, b], -inj[i], Z); }); }
       // parts
       for (const p of S.proj.parts) drawPart(g, p, sim, dark, ink, mut);
       // pending wire
-      if (S.wire) { const p = S.proj.parts.find((q) => q.ref === S.wire.ref); if (p) { const gg = geo(p), k = gg.pins.findIndex((x) => x.name === S.wire.pin), a = toS(...pinPos(p, gg, k)); g.strokeStyle = "#fb8c00"; g.setLineDash([6, 4]); g.lineWidth = 2; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(S.wire.mx != null ? S.wire.mx : a[0], S.wire.my != null ? S.wire.my : a[1]); g.stroke(); g.setLineDash([]); } }
+      if (S.wire) { const p = S.proj.parts.find((q) => q.ref === S.wire.ref); if (p) { const gg = geo(p), k = gg.pins.findIndex((x) => x.name === S.wire.pin), a = toS(...pinPos(p, gg, k)); g.strokeStyle = "#fb8c00"; g.setLineDash([6, 4]); g.lineWidth = 2; const q0 = gg.pins[k], A = pinEnd({ xy: pinPos(p, gg, k), side: q0.side }), m = S.wire.mx != null ? snap10(toW(S.wire.mx, S.wire.my)) : A, P = handPath(A, q0.side, S.wire.corners || [], m);
+          g.beginPath(); g.moveTo(a[0], a[1]); for (const [x, y] of P) { const t = toS(x, y); g.lineTo(t[0], t[1]); } g.stroke(); g.setLineDash([]);
+          g.fillStyle = "#fb8c00"; for (const c of S.wire.corners || []) { const t = toS(c[0], c[1]); g.beginPath(); g.arc(t[0], t[1], 3, 0, 7); g.fill(); } } }
       $(".ck-time").textContent = sim ? `t = ${fmtSI(sim.t, "s")}${S.run && S.speed > 0 && S.lagRatio < 0.9 ? ` · ${(S.lagRatio * 100).toFixed(0)} % of ${S.speed === 1 ? "real time" : "set speed"}` : ""}` : "t = 0 s"; }
     function drawPart(g, p, sim, dark, ink, mut) { const d = LIB[p.type], gg = geo(p), Z = V.z, [sx, sy] = toS(p.xy[0], p.xy[1]), w = gg.w * Z, h = gg.h * Z, r = sim && sim.parts[p.ref], sel = S.sel && S.sel.ref === p.ref;
       const fs = (px) => Math.max(7, px * Z) + "px system-ui, sans-serif";
@@ -362,14 +391,16 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top; pts.set(e.pointerId, [sx, sy]);
       if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: V.z, c: toW((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) }; S.drag = null; return; }
       const pin = hitPin(sx, sy);
-      if (pin) { if (S.wire) { const A = S.wire; S.wire = null; if (A.ref !== pin.ref || A.pin !== pin.pin) { connect(A, pin); note(`Wired ${A.ref}.${A.pin} ↔ ${pin.ref}.${pin.pin} (net ${netOf(pin.ref, pin.pin)})`); } draw(); return; }
-        S.wire = Object.assign({}, pin, { mx: sx, my: sy }); S.sel = { ref: pin.ref, pin: pin.pin }; renderSide(); note(`Now tap the pin to connect ${pin.ref}.${pin.pin} to (tap empty space to cancel)`); draw(); return; }
+      if (pin) { if (S.wire) { const A = S.wire; S.wire = null; if (A.ref !== pin.ref || A.pin !== pin.pin) { const C = A.corners || [];
+            if (C.length) { S.proj.wires = (S.proj.wires || []).filter((w) => !((w.a.ref === A.ref && w.a.pin === A.pin && w.b.ref === pin.ref && w.b.pin === pin.pin) || (w.b.ref === A.ref && w.b.pin === A.pin && w.a.ref === pin.ref && w.a.pin === pin.pin))); S.proj.wires.push({ a: { ref: A.ref, pin: A.pin }, b: { ref: pin.ref, pin: pin.pin }, pts: C }); }
+            connect(A, pin); note(`Wired ${A.ref}.${A.pin} ↔ ${pin.ref}.${pin.pin} (net ${netOf(pin.ref, pin.pin)})${C.length ? ` through ${C.length} corner${C.length > 1 ? "s" : ""}` : ""}`); } else note("Wire cancelled"); draw(); return; }
+        S.wire = Object.assign({}, pin, { mx: sx, my: sy, corners: [] }); S.sel = { ref: pin.ref, pin: pin.pin }; renderSide(); note(`Tap empty space for each corner, then tap the pin to connect ${pin.ref}.${pin.pin} to. Tap the last corner again to remove it; tap ${pin.ref}.${pin.pin} again to cancel.`, 7000); draw(); return; }
       const p = hitPart(sx, sy);
       if (p) { const r2 = S.sim && S.sim.parts[p.ref];
         if (r2 && r2.isBtn) { S.pressed[p.ref] = true; r2.press(true); S.drag = { ref: p.ref, btn: true }; draw(); return; }
         if (r2 && r2.tap && S.run) { r2.tap(); renderSide(); draw(); return; }
         S.sel = { ref: p.ref }; S.drag = { ref: p.ref, sx, sy, x0: p.xy[0], y0: p.xy[1], moved: false }; if (S.wire) S.wire = null; if (isMcu(p)) S.codeRef = p.ref; renderSide(); if (S.dock === "code") renderDock(); draw(); return; }
-      if (S.wire) { S.wire = null; draw(); return; }
+      if (S.wire) { const c = snap10(toW(sx, sy)), C = S.wire.corners, l = C[C.length - 1]; if (l && Math.hypot(l[0] - c[0], l[1] - c[1]) * V.z < 16) C.pop(); else C.push(c); draw(); return; }   // tap the last corner again to take it back   // a corner, like the next point of a sketched line
       const n = hitWire(sx, sy); S.sel = n ? { net: n } : null; renderSide();
       S.drag = { pan: true, sx, sy, vx: V.x, vy: V.y }; draw(); });
     cv.addEventListener("pointermove", (e) => { const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top; if (pts.has(e.pointerId)) pts.set(e.pointerId, [sx, sy]);
@@ -385,6 +416,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
     cv.addEventListener("wheel", (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, w0 = toW(sx, sy); V.z = Math.max(0.2, Math.min(3, V.z * Math.exp(-e.deltaY * 0.0015))); V.x = w0[0] - sx / V.z; V.y = w0[1] - sy / V.z; draw(); }, { passive: false });
     const onKey = (e) => { if (!document.body.contains(root)) return; const tg = e.target && e.target.tagName; if (tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT") return;
+      if (e.key === "Backspace" && S.wire && S.wire.corners && S.wire.corners.length) { S.wire.corners.pop(); draw(); e.preventDefault(); return; }
       if ((e.key === "Delete" || e.key === "Backspace") && S.sel && S.sel.ref && !S.sel.pin) { delPart(S.sel.ref); e.preventDefault(); } else if (e.key === "Escape") { S.wire = null; S.sel = null; renderSide(); draw(); } else if (e.key === " ") { act("run"); e.preventDefault(); } };
     window.addEventListener("keydown", onKey);
 
@@ -424,12 +456,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     /* ================================================================ inspector */
     function renderSide() { if (!S.proj) return; const sel = S.sel; let h = "";
-      if (!sel) { const n = S.proj.parts.length; h = `<h4>${esc(S.proj.name)}</h4><p class="rb-about">${n} part${n === 1 ? "" : "s"}. Open <b>＋ Parts</b> to add parts, tap a pin and then another pin to wire them, drag parts to move them. <b>Run</b> starts the simulation; buttons and switches work by tapping them.</p>
+      if (!sel) { const n = S.proj.parts.length; h = `<h4>${esc(S.proj.name)}</h4><p class="rb-about">${n} part${n === 1 ? "" : "s"}. Open <b>＋ Parts</b> to add parts, tap a pin and then another pin to wire them, drag parts to move them. <b>Run</b> starts the simulation; buttons and switches work by tapping them.</p>${(() => { const e = S.proj.example && X.examples[S.proj.example]; if (!e) return "";   // the example's own story, and its video when it has one
+            const v = e.video && /^https:\/\//.test(e.video.url) ? `<p class="rb-about"><a href="${esc(e.video.url)}" target="_blank" rel="noopener">▶ ${esc(e.video.label || "Watch the video")} ↗</a></p>` : "";
+            return `<p class="rb-about">${esc(e.desc || "")}</p>${v}`; })()}
           <label class="rb-f">Circuit name<input data-n="name" value="${esc(S.proj.name)}" style="width:220px"></label>
           <div class="rb-row"><label class="rb-f">Ambient °C<input data-n="TA" value="${esc((S.proj.settings || {}).TA != null ? S.proj.settings.TA : 25)}"></label><label class="rb-f">Max time step<input data-n="dtMax" value="${esc((S.proj.settings || {}).dtMax || "1m")}"></label></div>
           <p class="rb-tip">Logic levels: 5 V boards (Uno) and 5 V TTL / CMOS parts, 3.3 V boards (Pico 2, ESP32-S3, STM32G431). The simulator warns when a 5 V signal reaches a pin that is not 5 V tolerant, when an input floats, when a part is driven past its rating.</p>`; }
       else if (sel.net) { const v = S.sim ? S.sim.netV(sel.net) : NaN, L = nets().get(sel.net) || []; h = `<h4>Net ${esc(sel.net)}</h4><p>${L.map((q) => esc(q.ref + "." + q.pin)).join(", ")}</p>${S.sim ? `<p>V = <b data-live="netv">${isFinite(v) ? v.toFixed(3) + " V" : "–"}</b></p>` : ""}
-          <label class="rb-f">Rename the net<input data-rn="${esc(sel.net)}" value="${esc(sel.net)}"></label><div class="rb-row"><button class="btn" data-probe="${esc(sel.net)}">${S.probes.includes(sel.net) ? "Remove from scope" : "Show on the scope"}</button></div>`; }
+          <label class="rb-f">Rename the net<input data-rn="${esc(sel.net)}" value="${esc(sel.net)}"></label><div class="rb-row"><button class="btn" data-probe="${esc(sel.net)}">${S.probes.includes(sel.net) ? "Remove from scope" : "Show on the scope"}</button>${(S.proj.wires || []).some((w) => L.some((q) => q.ref === w.a.ref && q.pin === w.a.pin)) ? `<button class="btn" data-autor="${esc(sel.net)}">Auto-route (drop hand-drawn paths)</button>` : ""}</div>`; }
       else { const p = S.proj.parts.find((q) => q.ref === sel.ref); if (!p) { S.sel = null; return renderSide(); } const d = LIB[p.type];
         h = `<h4>${esc(p.ref)} · ${esc(d.name)} </h4><p class="rb-about">${esc(d.desc || "")}</p>
           <div class="ck-ro" data-live="ro"></div>
@@ -455,6 +489,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       side.innerHTML = h; liveUi();
       side.querySelectorAll("[data-n]").forEach((i) => (i.onchange = () => { const k = i.dataset.n; if (k === "name") S.proj.name = i.value; else { S.proj.settings = S.proj.settings || {}; S.proj.settings[k] = i.value; changed(); } saveAuto(); }));
       side.querySelectorAll("[data-rn]").forEach((i) => (i.onchange = () => { const v = i.value.trim().replace(/\s+/g, "_"); if (v && v !== i.dataset.rn) { rename(i.dataset.rn, v); S.sel = { net: v }; changed(); } }));
+      side.querySelectorAll("[data-autor]").forEach((b) => (b.onclick = () => { const L = nets().get(b.dataset.autor) || []; S.proj.wires = (S.proj.wires || []).filter((w) => !L.some((q) => q.ref === w.a.ref && q.pin === w.a.pin)); note("Net " + b.dataset.autor + " is auto-routed again"); changed(); }));
       side.querySelectorAll("[data-probe]").forEach((b) => (b.onclick = () => { const n = b.dataset.probe; S.probes = S.probes.includes(n) ? S.probes.filter((x) => x !== n) : S.probes.concat([n]).slice(-6); S.proj.probes = S.probes.slice(); if (S.sim) X.trace(S.sim, S.probes.filter((q) => S.sim.netNode.has(q)), 40000); renderSide(); if (S.dock === "scope" || S.dock === "logic") renderDock(); }));
       const p = sel && sel.ref ? S.proj.parts.find((q) => q.ref === sel.ref) : null; if (!p) return; const d = LIB[p.type];
       side.querySelectorAll("[data-x]").forEach((b) => (b.onclick = () => { const x = b.dataset.x; if (x === "del") delPart(p.ref); else if (x === "dup") dupPart(p.ref); else if (x === "py") pyEditor(p.type); else if (x === "code") { S.codeRef = p.ref; S.dock = "code"; renderDock(); } }));
@@ -525,22 +560,57 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function updSerial() { const src = serialSources(); src.forEach((s, i) => { const pre = dbody.querySelector(`[data-o="${i}"]`); if (!pre) return; const t = s.text().split("\n").slice(-400).join("\n"); if (pre.textContent !== t) { const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30; pre.textContent = t; if (atEnd) pre.scrollTop = pre.scrollHeight; } }); }
     const WINS = [[1e-4, "100 µs"], [1e-3, "1 ms"], [5e-3, "5 ms"], [0.02, "20 ms"], [0.1, "100 ms"], [0.5, "0.5 s"], [2, "2 s"], [10, "10 s"]];
     function probeOpts() { const all = [...nets().keys()].sort(); return `<select data-addp aria-label="Add a net"><option value="">+ add a net…</option>${all.filter((n) => !S.probes.includes(n)).map((n) => `<option>${esc(n)}</option>`).join("")}</select>`; }
-    function renderScope() { dbody.innerHTML = `<div class="rb-row">${probeOpts()}<label class="rb-f" style="flex-direction:row;align-items:center;gap:6px">Window<select data-win>${WINS.map(([v, t]) => `<option value="${v}" ${S.win === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        ${S.probes.map((n, i) => `<span class="ck-chip" style="border-color:${COL[i]}">${esc(n)} <button class="ck-mini" data-rmp="${esc(n)}">✕</button></span>`).join("")}<button class="btn" data-csv>CSV</button></div>
-        <canvas class="ck-scope"></canvas><table class="rb-mat ck-meas"></table>${!S.probes.length ? `<p class="rb-tip">Add a net, or tap ○ next to a pin in the inspector. Tip: slow the speed (1/100 ×) to watch fast signals.</p>` : ""}`; wireProbeUi(); dbody.querySelector("[data-win]").onchange = (e) => { S.win = +e.target.value; drawScope(); }; dbody.querySelector("[data-csv]").onclick = () => csvScope(); drawScope(); }
+    const SC = () => { if (!S.proj.scope) S.proj.scope = {}; return S.proj.scope; };   // scope settings live in the circuit file: { win, tdiv, ymode, ymin, ymax, vdiv, trig, tsrc, tlev, tpos, grid }
+    const winOpts = () => { const L = WINS.slice(); if (!L.some(([v]) => v === S.win)) L.push([S.win, fmtSI(S.win, "s")]); L.sort((a, b) => a[0] - b[0]); return L.map(([v, t]) => `<option value="${v}" ${S.win === v ? "selected" : ""}>${t}</option>`).join(""); };
+    function renderScope() { const sc = SC(); if (sc.win > 0) S.win = sc.win;
+      dbody.innerHTML = `<div class="rb-row">${probeOpts()}<label class="rb-f" style="flex-direction:row;align-items:center;gap:6px">Window<select data-win>${winOpts()}</select></label>
+        ${S.probes.map((n, i) => `<span class="ck-chip" style="border-color:${COL[i]}">${esc(n)} <button class="ck-mini" data-rmp="${esc(n)}">✕</button></span>`).join("")}<button class="btn" data-sset>⚙ Settings</button><button class="btn${S.hold != null ? " pri" : ""}" data-hold>${S.hold != null ? "▶ Live" : "❚❚ Hold"}</button><button class="btn" data-csv>CSV</button></div>
+        <canvas class="ck-scope"></canvas><table class="rb-mat ck-meas"></table>${!S.probes.length ? `<p class="rb-tip">Add a net, or tap ○ next to a pin in the inspector. Tip: slow the speed (1/100 ×) to watch fast signals.</p>` : ""}`; wireProbeUi(); dbody.querySelector("[data-win]").onchange = (e) => { S.win = +e.target.value; SC().win = S.win; saveAuto(); drawScope(); }; dbody.querySelector("[data-csv]").onclick = () => csvScope();
+      dbody.querySelector("[data-sset]").onclick = scopeSettings; dbody.querySelector(".ck-scope").onclick = scopeSettings;   // tap the trace for its settings, like every other graph
+      dbody.querySelector("[data-hold]").onclick = () => { S.hold = S.hold != null ? null : (S.sim ? S.sim.t : 0); renderScope(); }; drawScope(); }
+    function scopeSettings() { const sc = SC(), v = (k, u) => (sc[k] != null && sc[k] !== "" ? esc(fmtSI(sc[k], u).replace(/\s/g, "")) : ""), nets0 = S.probes;
+      modal(`<h3>Scope settings</h3>
+        <h4>Time (x axis)</h4><div class="rb-row"><label class="rb-f">Window (s)<input data-k="win" value="${esc(fmtSI(S.win, "").trim())}" placeholder="20m" style="width:110px"></label><label class="rb-f">Time per division (s)<input data-k="tdiv" value="${v("tdiv", "")}" placeholder="auto" style="width:110px"></label><label class="rb-f">Trigger position (% of window)<input data-k="tpos" value="${sc.tpos != null ? sc.tpos : 10}" style="width:80px"></label></div>
+        <h4>Voltage (y axis)</h4><div class="rb-row"><label class="rb-f">Limits<select data-k="ymode"><option value="auto" ${sc.ymode !== "man" ? "selected" : ""}>Auto (fit the traces)</option><option value="man" ${sc.ymode === "man" ? "selected" : ""}>Manual</option></select></label><label class="rb-f">Min (V)<input data-k="ymin" value="${sc.ymin != null ? sc.ymin : 0}" style="width:80px"></label><label class="rb-f">Max (V)<input data-k="ymax" value="${sc.ymax != null ? sc.ymax : 5}" style="width:80px"></label><label class="rb-f">Volts per division<input data-k="vdiv" value="${v("vdiv", "")}" placeholder="auto" style="width:90px"></label></div>
+        <h4>Trigger</h4><div class="rb-row"><label class="rb-f">Edge<select data-k="trig"><option value="" ${!sc.trig ? "selected" : ""}>Off (free running)</option><option value="rise" ${sc.trig === "rise" ? "selected" : ""}>Rising</option><option value="fall" ${sc.trig === "fall" ? "selected" : ""}>Falling</option></select></label><label class="rb-f">Source<select data-k="tsrc">${nets0.map((n) => `<option ${sc.tsrc === n ? "selected" : ""}>${esc(n)}</option>`).join("") || "<option value=''>add a net first</option>"}</select></label><label class="rb-f">Level (V)<input data-k="tlev" value="${sc.tlev != null ? sc.tlev : 2.5}" style="width:80px"></label></div>
+        <h4>Display</h4><div class="rb-row"><label class="rb-f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-k="grid" ${sc.grid !== false ? "checked" : ""}>Grid</label><label class="rb-f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-k="dots" ${sc.dots ? "checked" : ""}>Mark the samples</label></div>
+        <p class="rb-tip">Values take SI prefixes: 500u, 2m, 1.5k. A longer window keeps up to 40 000 samples per net.</p>
+        <div class="rb-row"><button class="btn pri" data-m="ok">Apply</button><button class="btn" data-m="reset">Defaults</button><button class="btn" data-m="close">Cancel</button></div>`,
+        (b, close) => { if (b === "close") return close(); const box = root.querySelector(".ck-mbox"), get = (k) => box.querySelector(`[data-k="${k}"]`), num = (k) => { const x = P.parseSI(String(get(k).value).trim()); return isFinite(x) ? x : null; };
+          if (b === "reset") { S.proj.scope = { win: 0.02 }; S.win = 0.02; } else {
+            const w = num("win"); if (w != null && w > 0) S.win = Math.min(60, Math.max(1e-6, w)); const n = Object.assign(sc, { win: S.win, tdiv: num("tdiv"), ymode: get("ymode").value, ymin: num("ymin"), ymax: num("ymax"), vdiv: num("vdiv"), trig: get("trig").value, tsrc: get("tsrc").value, tlev: num("tlev"), tpos: Math.max(0, Math.min(100, num("tpos") != null ? num("tpos") : 10)), grid: get("grid").checked, dots: get("dots").checked });
+            if (n.tdiv != null && n.tdiv <= 0) n.tdiv = null; if (n.vdiv != null && n.vdiv <= 0) n.vdiv = null; if (n.ymode === "man" && !(n.ymax > n.ymin)) { note("Max must be above min", 3000); return; } }
+          saveAuto(); close(); renderScope(); }); }
     function wireProbeUi() { const a = dbody.querySelector("[data-addp]"); if (a) a.onchange = () => { if (!a.value) return; S.probes = S.probes.concat([a.value]).slice(-6); S.proj.probes = S.probes.slice(); if (S.sim) X.trace(S.sim, S.probes.filter((q) => S.sim.netNode.has(q)), 40000); renderDock(); };
       dbody.querySelectorAll("[data-rmp]").forEach((b) => (b.onclick = () => { S.probes = S.probes.filter((x) => x !== b.dataset.rmp); S.proj.probes = S.probes.slice(); renderDock(); })); }
-    function traceWin(n) { const tr = S.sim && S.sim.trace && S.sim.trace[n]; if (!tr || !tr.t.length) return null; const t1 = S.sim.t, t0 = t1 - S.win; let i0 = 0; while (i0 < tr.t.length - 1 && tr.t[i0] < t0) i0++; return { t: tr.t.slice(Math.max(0, i0 - 1)), v: tr.v.slice(Math.max(0, i0 - 1)), t0, t1 }; }
+    function traceWin(n, a, b) { const tr = S.sim && S.sim.trace && S.sim.trace[n]; if (!tr || !tr.t.length) return null; const t1 = b != null ? b : S.sim.t, t0 = a != null ? a : t1 - S.win; let i0 = 0; while (i0 < tr.t.length - 1 && tr.t[i0] < t0) i0++; let i1 = tr.t.length; if (b != null) while (i1 > i0 + 1 && tr.t[i1 - 1] > t1) i1--; return { t: tr.t.slice(Math.max(0, i0 - 1), i1), v: tr.v.slice(Math.max(0, i0 - 1), i1), t0, t1 }; }
+    // the shown window: live (ending now), held, or triggered (latest edge of the source through the level, placed at the trigger position)
+    function scopeSpan() { const sc = SC(), now = S.sim ? (S.hold != null ? Math.min(S.hold, S.sim.t) : S.sim.t) : S.win, W = S.win; let t0 = now - W, tz = now, trig = false;
+      const tr = sc.trig && sc.tsrc && S.sim && S.sim.trace && S.sim.trace[sc.tsrc];
+      if (tr && tr.t.length > 1) { const lev = sc.tlev != null ? sc.tlev : 2.5, pre = W * (sc.tpos != null ? sc.tpos : 10) / 100, post = W - pre;
+        for (let i = tr.t.length - 1; i > 0; i--) { const tc = tr.t[i]; if (tc > now - post) continue; if (tc - pre < tr.t[0]) break; const a = tr.v[i - 1], c = tr.v[i]; if (sc.trig === "rise" ? a < lev && c >= lev : a > lev && c <= lev) { t0 = tc - pre; tz = tc; trig = true; break; } } }
+      return { t0, t1: t0 + W, tz, trig }; }
     function meas(w) { if (!w || w.t.length < 2) return null; let mn = Infinity, mx = -Infinity, area = 0, hi = 0; for (let i = 0; i < w.v.length; i++) { mn = Math.min(mn, w.v[i]); mx = Math.max(mx, w.v[i]); }
       const th = (mn + mx) / 2, up = []; for (let i = 1; i < w.t.length; i++) { const dt = w.t[i] - w.t[i - 1]; area += w.v[i - 1] * dt; if (w.v[i - 1] > th) hi += dt; if (w.v[i - 1] < th && w.v[i] >= th) up.push(w.t[i]); }
       const T = w.t[w.t.length - 1] - w.t[0], f = mx - mn > 0.2 && up.length > 2 ? (up.length - 1) / (up[up.length - 1] - up[0]) : 0; return { mn, mx, avg: T > 0 ? area / T : w.v[0], f, duty: T > 0 && f ? hi / T : NaN, now: w.v[w.v.length - 1] }; }
     function drawScope() { const c = dbody.querySelector(".ck-scope"); if (!c) return; const W = c.clientWidth || 400, H = c.clientHeight || 160, dpr = Math.min(2, window.devicePixelRatio || 1); if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
       const g = c.getContext("2d"), dark = document.body.classList.contains("dark"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = dark ? "#0a1118" : "#0f1b24"; g.fillRect(0, 0, W, H);
-      const ws = S.probes.map(traceWin); let y0 = 0, y1 = 0.5; for (const w of ws) if (w) for (const v of w.v) { y0 = Math.min(y0, v); y1 = Math.max(y1, v); } y1 += (y1 - y0) * 0.08;
-      const L = 40, B = 18, X0 = ws.find(Boolean), t0 = X0 ? X0.t0 : 0, t1 = X0 ? X0.t1 : S.win, X1 = (t) => L + (t - t0) / (t1 - t0) * (W - L - 6), Y = (v) => H - B - (v - y0) / (y1 - y0 || 1) * (H - B - 8);
-      g.strokeStyle = "#22394a"; g.fillStyle = "#8fb3c9"; g.font = "10px system-ui"; g.lineWidth = 1; for (let k = 0; k <= 4; k++) { const v = y0 + (y1 - y0) * k / 4, y = Y(v); g.beginPath(); g.moveTo(L, y); g.lineTo(W - 6, y); g.stroke(); g.textAlign = "right"; g.fillText(v.toFixed(2), L - 4, y + 3); }
-      for (let k = 0; k <= 5; k++) { const x = L + (W - L - 6) * k / 5; g.beginPath(); g.moveTo(x, 6); g.lineTo(x, H - B); g.stroke(); g.textAlign = "center"; g.fillText(fmtSI((t1 - t0) * k / 5 - (t1 - t0), "s"), x, H - 5); }
-      ws.forEach((w, i) => { if (!w) return; g.strokeStyle = COL[i]; g.lineWidth = 1.6; g.beginPath(); for (let k = 0; k < w.t.length; k++) { const x = X1(Math.max(t0, w.t[k])), y = Y(w.v[k]); if (k) { g.lineTo(x, Y(w.v[k - 1])); g.lineTo(x, y); } else g.moveTo(x, y); } g.stroke(); });
+      const sc = SC(), sp = scopeSpan(), ws = S.probes.map((n) => traceWin(n, sp.t0, sp.t1)); let y0 = 0, y1 = 0.5;
+      if (sc.ymode === "man" && sc.ymax > sc.ymin) { y0 = sc.ymin; y1 = sc.ymax; } else { for (const w of ws) if (w) for (const v of w.v) { y0 = Math.min(y0, v); y1 = Math.max(y1, v); } y1 += (y1 - y0) * 0.08; }
+      const L = 46, B = 18, t0 = sp.t0, t1 = sp.t1, X1 = (t) => L + (t - t0) / (t1 - t0) * (W - L - 6), Y = (v) => H - B - (v - y0) / (y1 - y0 || 1) * (H - B - 8);
+      // grid lines: every set increment from a round value (at most 60 lines), else 4 × 5 divisions
+      const ticks = (a, b, d, n) => { if (d > 0 && (b - a) / d <= 60) { const L2 = []; for (let x = Math.ceil(a / d - 1e-9) * d; x <= b + d * 1e-9; x += d) L2.push(x); return L2; } return Array.from({ length: n + 1 }, (_, k) => a + (b - a) * k / n); };
+      const yd = sc.vdiv > 0 ? sc.vdiv : 0, vt = ticks(y0, y1, yd, 4), dec = Math.max(0, Math.min(4, yd ? Math.ceil(-Math.log10(yd) + 0.01) : 2));
+      g.strokeStyle = "#22394a"; g.fillStyle = "#8fb3c9"; g.font = "10px system-ui"; g.lineWidth = 1; for (const v of vt) { const y = Y(v); if (sc.grid !== false) { g.beginPath(); g.moveTo(L, y); g.lineTo(W - 6, y); g.stroke(); } g.textAlign = "right"; g.fillText(v.toFixed(dec), L - 4, y + 3); }
+      const td = sc.tdiv > 0 ? sc.tdiv : 0, tt = td ? ticks(t0 - sp.tz, t1 - sp.tz, td, 5) : Array.from({ length: 6 }, (_, k) => t0 - sp.tz + (t1 - t0) * k / 5), lab = [];   // times are shown from the trigger (or from now)
+      for (const r of tt) { const x = X1(r + sp.tz); if (sc.grid !== false) { g.beginPath(); g.moveTo(x, 6); g.lineTo(x, H - B); g.stroke(); } lab.push([x, r]); }
+      const every = Math.max(1, Math.ceil(lab.length * 52 / (W - L))); lab.forEach(([x, r], k) => { if (k % every) return; g.textAlign = "center"; g.fillText(fmtSI(Math.abs(r) < (t1 - t0) * 1e-9 ? 0 : r, "s"), x, H - 5); });
+      g.strokeStyle = "#3b5568"; g.strokeRect(L, 6, W - L - 6, H - B - 6);
+      if (sp.trig) { const x = X1(sp.tz), y = Y(sc.tlev); g.strokeStyle = "#fb8c00"; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x, 6); g.lineTo(x, H - B); g.moveTo(L, y); g.lineTo(W - 6, y); g.stroke(); g.setLineDash([]); }
+      g.textAlign = "right"; g.fillStyle = sp.trig ? "#fb8c00" : "#8fb3c9"; g.fillText((S.hold != null ? "HOLD · " : "") + (sc.trig ? (sp.trig ? "TRIG'D " : "WAIT ") + (sc.trig === "rise" ? "↑ " : "↓ ") + (sc.tsrc || "") + " " + fmtSI(sc.tlev, "V") + " · " : "") + (td ? fmtSI(td, "s") + "/div" : fmtSI(t1 - t0, "s")) + (yd ? " · " + fmtSI(yd, "V") + "/div" : ""), W - 10, 17);
+      g.save(); g.beginPath(); g.rect(L, 6, W - L - 6, H - B - 6); g.clip();
+      ws.forEach((w, i) => { if (!w) return; g.strokeStyle = COL[i]; g.lineWidth = 1.6; g.beginPath(); for (let k = 0; k < w.t.length; k++) { const x = X1(Math.max(t0, w.t[k])), y = Y(w.v[k]); if (k) { g.lineTo(x, Y(w.v[k - 1])); g.lineTo(x, y); } else g.moveTo(x, y); } g.stroke();
+        if (sc.dots && w.t.length < 3000) { g.fillStyle = COL[i]; for (let k = 0; k < w.t.length; k++) { g.beginPath(); g.arc(X1(Math.max(t0, w.t[k])), Y(w.v[k]), 1.8, 0, 7); g.fill(); } } }); g.restore();
       const tb = dbody.querySelector(".ck-meas"); if (tb) tb.innerHTML = S.probes.length ? `<tr><th>net</th><th>now</th><th>min</th><th>max</th><th>mean</th><th>freq</th><th>duty</th></tr>` + S.probes.map((n, i) => { const m = meas(ws[i]); return `<tr><td style="text-align:left;color:${COL[i]}">${esc(n)}</td>${m ? `<td>${m.now.toFixed(3)}</td><td>${m.mn.toFixed(3)}</td><td>${m.mx.toFixed(3)}</td><td>${m.avg.toFixed(3)}</td><td>${m.f ? fmtSI(m.f, "Hz") : "–"}</td><td>${isFinite(m.duty) ? (m.duty * 100).toFixed(1) + " %" : "–"}</td>` : `<td colspan="6">${S.sim ? "no data in the window" : "run to measure"}</td>`}</tr>`; }).join("") : ""; }
     function renderLogic() { dbody.innerHTML = `<div class="rb-row">${probeOpts()}<label class="rb-f" style="flex-direction:row;align-items:center;gap:6px">Window<select data-win>${WINS.map(([v, t]) => `<option value="${v}" ${S.win === v ? "selected" : ""}>${t}</option>`).join("")}</select></label><select data-bf aria-label="Bus filter"><option value="">all buses</option>${["I2C", "SPI", "UART", "CAN", "1-Wire", "RS-485"].map((b) => `<option ${S.busF === b ? "selected" : ""}>${b}</option>`).join("")}</select><button class="btn" data-csvb>Bus log CSV</button></div>
         <canvas class="ck-la"></canvas><div class="ck-bus"></div>`; wireProbeUi(); dbody.querySelector("[data-win]").onchange = (e) => { S.win = +e.target.value; drawLogic(); }; dbody.querySelector("[data-bf]").onchange = (e) => { S.busF = e.target.value; drawLogic(); }; dbody.querySelector("[data-csvb]").onclick = () => csvBus(); drawLogic(); }
