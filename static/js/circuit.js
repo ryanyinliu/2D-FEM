@@ -177,7 +177,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     logic(s, x) { if (!isFinite(this.Ilim)) return false; const io = -x[s.bi(this.br)];
       if (!this.cc && Math.abs(io) > this.Ilim) { this.cc = true; this.ccDir = Math.sign(io); return true; }
       if (this.cc && s.v(this.a, x) - s.v(this.b, x) > this.val(s.tn) + 1e-6) { this.cc = false; return true; } return false; }
-    check(s) { const io = this.out(s); if (this.cc) s.warn("CC" + this.id, `${this.id}: current limit ${this.Ilim} A reached (constant-current mode): check for a short`, "warn", this.id);
+    check(s) { const io = this.out(s); if (!this.cc) this.ccT = null; else if (this.ccT == null) this.ccT = s.t;   // a capacitor charging at switch-on hits the limit for microseconds: the supply's own output capacitors cover that
+      if (this.cc && s.t - this.ccT > 2e-3) s.warn("CC" + this.id, `${this.id}: current limit ${this.Ilim} A reached (constant-current mode): check for a short`, "warn", this.id);
       if (Math.abs(io) > this.Imax) s.warn("SC" + this.id, `${this.id}: ${Math.abs(io).toPrecision(3)} A drawn: short circuit or overload (rated ${this.Imax} A)`, "danger", this.id); } }
   class ISource { constructor(a, b, I, o = {}) { this.a = a; this.b = b; this.Iv = I; this.id = o.id; } rhs(s) { const I = typeof this.Iv === "function" ? this.Iv(s.tn) : this.Iv; s.I(this.a, this.b, I); } }
   /* switch: on/off conductance; set .on and call sim.dirty = true */
@@ -283,7 +284,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     accept(s, x, dt) { const c = this.coef(s); this.i = x[s.bi(this.br)]; this.w = c.al * this.i + c.be; this.th += this.w * dt; }
     acceptDC(s, x) { this.i = x[s.bi(this.br)]; }
     check(s) { if (Math.abs(this.i) > this.p.Imax) s.warn("I" + this.id, `${this.id}: motor current ${Math.abs(this.i).toFixed(2)} A above its ${this.p.Imax} A rating (stall or overload): the winding overheats`, "danger", this.id);
-      const v = s.v(this.a) - s.v(this.b); if (Math.abs(v) > 1.5 * this.p.Vmax) s.warn("V" + this.id, `${this.id}: ${Math.abs(v).toFixed(1)} V is far above its ${this.p.Vmax} V rating`, "danger", this.id); }
+      const v = s.v(this.a) - s.v(this.b); const ov = Math.abs(v) > 1.5 * this.p.Vmax; if (!ov) this.ovT = null; else if (this.ovT == null) this.ovT = s.t;   // a flyback spike for microseconds is normal: only a lasting over-voltage counts
+      if (ov && s.t - this.ovT > 2e-3) s.warn("V" + this.id, `${this.id}: ${Math.abs(v).toFixed(1)} V is far above its ${this.p.Vmax} V rating`, "danger", this.id); }
     get rpm() { return this.w * 60 / (2 * Math.PI) / this.p.G; } get shaft() { return this.th / this.p.G; } get shaftW() { return this.w / this.p.G; } }
   /* coil with a back-EMF set each step from outside (stepper, BLDC phases): V = R i + L di/dt + e */
   class Coil { links() { return [[this.a, this.b]]; } constructor(a, b, R, L, o = {}) { this.a = a; this.b = b; this.R = R; this.L = L; this.i = 0; this.e = 0; this.id = o.id; }

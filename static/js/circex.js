@@ -370,6 +370,313 @@ while True:
     parts: [pt("U1", "PICO2", { GP0: "D0", GND: "GND" }, { lang: "py", code: NEO_PICO }, [0, 0]), pt("R1", "R", { 1: "D0", 2: "DIN" }, { R: "330" }, [1, 1]), pt("S1", "NEOSTRIP", { "5V": "V5", DIN: "DIN", GND: "GND" }, { n: "12" }, [2, 0]),
       pt("B1", "PSU", { "+": "V5", "-": "GND" }, { V: "5", I: "2" }, [2, 2]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])] });
 
+  const DIRTY_THIEF = `/*
+  DIRTY THIEF - game code (MECH 207)       Board: Arduino UNO R4 WiFi   Library: Servo (built in)
+  Pins are the same as your Test 8:
+    D6 buzzer | D7 IN1 | D8 IN2 | D9 ENA | D10 head servo | D2 not used (ignored)
+    A0 arm pot | A1 coin-insert sensor (coin passes by) | A2 coin-stolen sensor (pedestal) | A3 PIR signal
+
+  Game (your flowchart):
+    SETUP -> RESET (arm to home, or 1.5 s) -> IDLE (wait for a coin through the slot)
+    -> GUARDING (head sweeps HEAD_MIN..HEAD_MAX, faster while the PIR sees motion)
+    -> coin taken: head angle > CRITICAL_ANGLE = WIN (guard was looking away)
+                   head angle <= CRITICAL_ANGLE = LOSE (arm swipes down + scream)
+    -> RESET
+
+  Serial Monitor 115200 baud. Commands (type, then Enter):
+    w = print number of WINs and LOSEs       b = mute / unmute buzzer
+    s = STOP everything (motor off, servo limp, buzzer off) / s again = resume     ? = help
+*/
+#include <Servo.h>
+
+// =============================================================================
+//  ADJUSTABLE SETTINGS  (your requirement values)
+// =============================================================================
+// Coin STOLEN (pedestal sensor, A2). The coin covering the sensor makes the reading LOW.
+const int  COIN_STOLEN_THR     = 200;   // coin present when A2 < 200, STOLEN when A2 > 200
+const bool STOLEN_WHEN_ABOVE   = true;  // set false if the reading goes DOWN when the coin is lifted
+const unsigned long STOLEN_CONFIRM_MS = 100;  // reading must stay past the threshold this long (ignores flicker)
+
+// Coin INSERT (sensor A1, the coin passes by it). The coin blocks the light -> A1 drops.
+const int  COIN_INSERT_THR     = 400;   // coin inserted when A1 < 400
+
+// Head servo limits
+const int  HEAD_MIN            = 20;    // deg, facing the coin
+const int  HEAD_MAX            = 180;   // deg, facing away from the coin
+const int  HEAD_IDLE           = HEAD_MAX; // where the head waits in IDLE / starts guarding
+
+// Critical angle: angle > this when the coin is taken = WIN; angle <= this = LOSE
+const int  CRITICAL_ANGLE      = 100;   // deg
+
+// Potentiometer (arm, A0)
+const int  POT_ZERO            = 900;   // arm home / rest (facing forward)
+const int  POT_STRIKE          = 730;   // LOSE swipe goes down to this reading
+const int  POT_LIMIT_DOWN      = 512;   // arm pointing straight down - never drive past this
+const int  POT_TOL             = 15;    // "close enough" band around POT_ZERO when homing
+
+// Head speed
+const unsigned long HEAD_BASE_MS = 18;  // ms per degree, normal sweep
+const float SPEED_SCALE        = 1.5;   // while PIR sees motion the head turns 1.5x faster (head only)
+
+// Arm motor (same as your test: Fwd = IN1 HIGH = UP, Back = IN2 HIGH = DOWN)
+const int  PWM_DOWN            = 150;   // swipe down
+const int  PWM_RETURN          = 150;   // return up to home
+const int  PWM_MAX             = 200;   // hard cap, as in your test
+const unsigned long ARM_TIMEOUT_MS = 1500;  // max drive time for a swipe or a homing move
+
+// Timing
+const unsigned long WIN_LOOK_AWAY_MS = 2000; // WIN: guard looks away this long
+const unsigned long LOSE_HOLD_MS     = 400;  // LOSE: pause at the bottom of the swipe
+const unsigned long STATUS_PRINT_MS  = 500;  // game-state line print rate
+const unsigned long PIR_WARMUP_MS    = 10000;// PIR settles ~10 s after power-up
+const int  PIR_THR                   = 307;  // A3 counts (PIR HIGH = 3.0 V = ~614)
+
+// Buzzer sounds
+const unsigned int  BEEP_HZ = 1000;  const unsigned long BEEP_MS = 200;          // coin inserted
+const unsigned int  SCREAM_START_HZ = 600, SCREAM_END_HZ = 3200;
+const unsigned long SCREAM_MS = 900;                                               // LOSE
+const unsigned int  WIN_HZ = 300;    const unsigned long WIN_TONE_MS = 600;       // WIN (low tone)
+// =============================================================================
+
+// ---- Pins (same as Test 8) ----
+const uint8_t PIN_BUZZ = 6, PIN_IN1 = 7, PIN_IN2 = 8, PIN_ENA = 9, PIN_SERVO = 10;
+const uint8_t PIN_POT = A0, PIN_PIR = A3;
+const uint8_t PIN_INSERT = A1;   // coin-insert sensor (the coin passes by it)  - swap with PIN_STOLEN if needed
+const uint8_t PIN_STOLEN = A2;   // coin-stolen sensor (coin sits on it on the pedestal)
+
+enum GameState { S_RESET, S_IDLE, S_GUARDING, S_WIN, S_LOSE };
+GameState state = S_RESET;
+bool entered = true;                  // true on the first loop pass of a new state
+unsigned long stateStart = 0;
+
+Servo head;
+int  angle = HEAD_IDLE, sweepDir = -1;
+unsigned long lastStep = 0, lastStatus = 0;
+bool motion = false;
+bool coinSeen = false;                // coin seen sitting on the pedestal during GUARDING
+unsigned long pastThrSince = 0;       // when A1 first went past the stolen threshold
+int  takenAngle = 0;
+int  losePhase = 0;
+unsigned long phaseStart = 0;
+unsigned int wins = 0, losses = 0;
+bool stopped = false;                 // 's' command
+
+// ---------------- Motor ----------------
+void motorStop() { analogWrite(PIN_ENA, 0); digitalWrite(PIN_IN1, LOW); digitalWrite(PIN_IN2, LOW); }
+void armUp(int pwm)   { digitalWrite(PIN_IN1, HIGH); digitalWrite(PIN_IN2, LOW);  analogWrite(PIN_ENA, constrain(pwm, 0, PWM_MAX)); }
+void armDown(int pwm) { digitalWrite(PIN_IN1, LOW);  digitalWrite(PIN_IN2, HIGH); analogWrite(PIN_ENA, constrain(pwm, 0, PWM_MAX)); }
+
+// ---------------- Buzzer (non-blocking) ----------------
+bool muted = false;
+uint8_t buzzMode = 0;                 // 0 off, 1 beep, 2 scream, 3 win tone
+unsigned long buzzStart = 0;
+void sound(uint8_t mode) {
+  buzzMode = mode; buzzStart = millis();
+  if (muted) { noTone(PIN_BUZZ); return; }
+  if (mode == 1) tone(PIN_BUZZ, BEEP_HZ);
+  if (mode == 2) tone(PIN_BUZZ, SCREAM_START_HZ);
+  if (mode == 3) tone(PIN_BUZZ, WIN_HZ);
+}
+void updateBuzzer(unsigned long now) {
+  if (buzzMode == 0) return;
+  unsigned long t = now - buzzStart;
+  unsigned long len = buzzMode == 1 ? BEEP_MS : buzzMode == 2 ? SCREAM_MS : WIN_TONE_MS;
+  if (t >= len || muted) { noTone(PIN_BUZZ); buzzMode = 0; return; }
+  if (buzzMode == 2) tone(PIN_BUZZ, SCREAM_START_HZ + (long)(SCREAM_END_HZ - SCREAM_START_HZ) * (long)t / (long)SCREAM_MS);
+}
+
+// ---------------- Helpers ----------------
+void goTo(GameState s) { state = s; entered = true; stateStart = millis(); }
+void setHead(int a) { angle = constrain(a, HEAD_MIN, HEAD_MAX); head.write(angle); }
+unsigned long stepMs() { return motion ? (unsigned long)(HEAD_BASE_MS / SPEED_SCALE + 0.5) : HEAD_BASE_MS; }
+bool coinPresent(int a1) { return STOLEN_WHEN_ABOVE ? (a1 < COIN_STOLEN_THR) : (a1 > COIN_STOLEN_THR); }
+const char* stateName() {
+  switch (state) { case S_RESET: return "RESET"; case S_IDLE: return "IDLE"; case S_GUARDING: return "GUARDING";
+                   case S_WIN: return "WIN"; default: return "LOSE"; }
+}
+void printScore() {
+  Serial.print(F("SCORE  WINs: ")); Serial.print(wins);
+  Serial.print(F("   LOSEs: ")); Serial.println(losses);
+}
+void help() {
+  Serial.println(F("Commands:  w = print WINs/LOSEs    b = mute/unmute buzzer    s = STOP / resume    ? = help"));
+}
+
+// ---------------- Setup ----------------
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_IN1, OUTPUT); pinMode(PIN_IN2, OUTPUT); pinMode(PIN_ENA, OUTPUT);
+  pinMode(PIN_BUZZ, OUTPUT);
+  motorStop();
+  head.attach(PIN_SERVO);
+  setHead(HEAD_IDLE);
+  delay(300);
+  Serial.println(F("=== DIRTY THIEF ==="));
+  help();
+  Serial.println(F("PIR warming up for 10 s (motion ignored until then)."));
+  goTo(S_RESET);
+}
+
+// ---------------- Loop ----------------
+void loop() {
+  unsigned long now = millis();
+
+  // ---- commands ----
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == 'w' || c == 'W') printScore();
+    else if (c == 'b' || c == 'B') {
+      muted = !muted;
+      if (muted) noTone(PIN_BUZZ);
+      Serial.println(muted ? F("Buzzer MUTED") : F("Buzzer ON"));
+    }
+    else if (c == 's' || c == 'S') {
+      stopped = !stopped;
+      if (stopped) {
+        motorStop(); noTone(PIN_BUZZ); buzzMode = 0; head.detach();
+        Serial.println(F("###### STOPPED - motor off, servo limp, buzzer off. Type s to resume. ######"));
+      } else {
+        head.attach(PIN_SERVO); setHead(HEAD_IDLE);
+        Serial.println(F("Resumed."));
+        goTo(S_RESET);
+      }
+    }
+    else if (c == '?') help();
+  }
+  if (stopped) { motorStop(); return; }
+
+  // ---- sensors ----
+  int pot = analogRead(PIN_POT);
+  int a1  = analogRead(PIN_STOLEN);
+  int a2  = analogRead(PIN_INSERT);
+  int a3  = analogRead(PIN_PIR);
+  bool newMotion = (now >= PIR_WARMUP_MS) && (a3 > PIR_THR);
+  if (state == S_GUARDING && newMotion != motion)
+    Serial.println(newMotion ? F(">> MOTION DETECTED - head sweeping faster") : F(">> motion stopped - normal sweep"));
+  motion = newMotion;
+
+  // ---- state machine ----
+  switch (state) {
+
+    case S_RESET: {                                   // arm home OR 1.5 s timeout
+      if (entered) { entered = false; Serial.println(F("== RESET: returning arm home ==")); setHead(HEAD_IDLE); }
+      bool home = abs(pot - POT_ZERO) <= POT_TOL;
+      if (home || now - stateStart >= ARM_TIMEOUT_MS) {
+        motorStop();
+        if (!home) { Serial.print(F("   (arm homing timed out at pot=")); Serial.print(pot); Serial.println(F(")")); }
+        goTo(S_IDLE);
+      } else if (pot < POT_ZERO) armUp(PWM_RETURN);
+      else armDown(PWM_RETURN);
+    } break;
+
+    case S_IDLE: {                                    // wait for a coin through the slot
+      if (entered) { entered = false; motorStop(); setHead(HEAD_IDLE); Serial.println(F("== IDLE: insert a coin ==")); }
+      if (a2 < COIN_INSERT_THR) {
+        Serial.print(F(">> COIN INSERTED (A1=")); Serial.print(a2); Serial.println(F(")"));
+        sound(1);
+        goTo(S_GUARDING);
+      }
+    } break;
+
+    case S_GUARDING: {
+      if (entered) {
+        entered = false; coinSeen = false; pastThrSince = 0;
+        sweepDir = (angle >= HEAD_MAX) ? -1 : 1; lastStep = now;
+        Serial.println(F("== GUARDING: waiting for the coin to land on the pedestal =="));
+      }
+      // head sweep, 1 degree per step, faster while motion is detected
+      if (now - lastStep >= stepMs()) {
+        lastStep = now;
+        int a = angle + sweepDir;
+        if (a >= HEAD_MAX || a <= HEAD_MIN) sweepDir = -sweepDir;
+        setHead(a);
+      }
+      // arm the stolen check only after the coin is seen on the pedestal
+      if (!coinSeen) {
+        if (coinPresent(a1)) { coinSeen = true; Serial.println(F(">> Coin on pedestal - the guard is watching!")); }
+        break;
+      }
+      // coin taken? (must stay past the threshold for STOLEN_CONFIRM_MS)
+      if (!coinPresent(a1)) {
+        if (pastThrSince == 0) { pastThrSince = now; takenAngle = angle; }
+        if (now - pastThrSince >= STOLEN_CONFIRM_MS) {
+          Serial.print(F(">> COIN TAKEN at head angle ")); Serial.print(takenAngle);
+          Serial.print(F(" deg (critical ")); Serial.print(CRITICAL_ANGLE); Serial.println(F(")"));
+          goTo(takenAngle > CRITICAL_ANGLE ? S_WIN : S_LOSE);
+        }
+      } else pastThrSince = 0;
+    } break;
+
+    case S_WIN: {                                     // guard looks away for 2 s
+      if (entered) {
+        entered = false; wins++;
+        setHead(HEAD_MAX);
+        sound(3);
+        Serial.println(F("****** WIN - the thief got away! ******"));
+        printScore();
+      }
+      if (now - stateStart >= WIN_LOOK_AWAY_MS) goTo(S_RESET);
+    } break;
+
+    case S_LOSE: {                                    // face the coin, swipe arm down, scream
+      if (entered) {
+        entered = false; losses++; losePhase = 0; phaseStart = now;
+        setHead(HEAD_MIN);
+        sound(2);
+        Serial.println(F("###### LOSE - CAUGHT! ######"));
+        printScore();
+      }
+      if (losePhase == 0) {                           // swipe down
+        if (pot <= POT_STRIKE || pot <= POT_LIMIT_DOWN || now - phaseStart >= ARM_TIMEOUT_MS) {
+          motorStop(); losePhase = 1; phaseStart = now;
+        } else armDown(PWM_DOWN);
+      } else if (now - phaseStart >= LOSE_HOLD_MS) {  // hold, then RESET brings the arm home
+        goTo(S_RESET);
+      }
+    } break;
+  }
+
+  // safety: never drive the arm past the straight-down limit
+  if (pot < POT_LIMIT_DOWN && digitalRead(PIN_IN2) == HIGH) motorStop();
+
+  updateBuzzer(now);
+
+  // ---- continuous game-state print ----
+  if (now - lastStatus >= STATUS_PRINT_MS) {
+    lastStatus = now;
+    Serial.print(F("[")); Serial.print(stateName()); Serial.print(F("] "));
+    if (state == S_IDLE) Serial.print(F("idle - waiting for coin"));
+    else if (state == S_GUARDING) {
+      if (!coinSeen) Serial.print(F("guarding - coin not on pedestal yet"));
+      else if (motion) Serial.print(F("guarding - MOTION DETECTED (faster head sweep)"));
+      else Serial.print(F("guarding"));
+    }
+    else if (state == S_WIN) Serial.print(F("WIN"));
+    else if (state == S_LOSE) Serial.print(F("LOSE"));
+    else Serial.print(F("resetting"));
+    if (now < PIR_WARMUP_MS) Serial.print(F(" (PIR warming up)"));
+    Serial.print(F("  | head=")); Serial.print(angle);
+    Serial.print(F(" pot=")); Serial.print(pot);
+    Serial.print(F(" insert(A1)=")); Serial.print(a2);
+    Serial.print(F(" pedestal(A2)=")); Serial.print(a1);
+    Serial.print(F(" A3=")); Serial.print(a3);
+    if (muted) Serial.print(F(" [muted]"));
+    Serial.println();
+  }
+}
+`;
+  ex("dirtythief", { title: "Dirty Thief coin game (UNO R4 WiFi, Arduino)", lvl: "Projects", desc: "A guard sweeps its head (SG90) over a gold coin. Drop a coin in the slot (U-gate: 'Drop a coin'), then lift the prize coin (hold the pedestal) while the head is turned away past 100°: WIN. Caught (head ≤ 100°): the N20 arm swings down to pot 730 and the buzzer screams 600→3200 Hz, then the arm homes to 900. Wave at the PIR (tick 'Someone moving') to make the head sweep 1.5× faster. The PIR is ignored for the first 10 s. Serial: w, b, s, ?.",
+    parts: [Object.assign(pt("U1", "UNOR4", { VIN: "V8", "5V": "V5", GND: "GND", A0: "POT", A1: "GATE", A2: "PED", A3: "PIR", D6: "BZB", D7: "IN1", D8: "IN2", D9: "ENA", D10: "SRV" }, { lang: "ino", code: DIRTY_THIEF, pwmAvg: false }, [0, 0]), { xy: [330, 60] }),
+      Object.assign(pt("B1", "PSU", { "+": "V8", "-": "GND" }, { V: "8", I: "1.5" }, [0, 0]), { xy: [80, 220] }),
+      Object.assign(pt("G1", "COINGATE", { A: "LEDA", K: "GND", L1: "V5", L2: "GATE" }, {}, [0, 0]), { xy: [800, 60] }), Object.assign(pt("R3", "R", { 1: "V5", 2: "LEDA" }, { R: "220" }, [0, 0]), { xy: [640, 0] }), Object.assign(pt("R4", "R", { 1: "GATE", 2: "GND" }, { R: "10k" }, [0, 0]), { xy: [990, 110] }),
+      Object.assign(pt("PD1", "COINPED", { 1: "V5", 2: "PED" }, {}, [0, 0]), { xy: [800, 210] }), Object.assign(pt("R2", "R", { 1: "PED", 2: "GND" }, { R: "10k" }, [0, 0]), { xy: [990, 218] }),
+      Object.assign(pt("S1", "PIR", { VCC: "V5", OUT: "PIR", GND: "GND" }, {}, [0, 0]), { xy: [800, 340] }),
+      Object.assign(pt("SV1", "SERVO", { GND: "GND", "V+": "V5", SIG: "SRV" }, { model: "SG90" }, [0, 0]), { xy: [70, 70] }),
+      Object.assign(pt("U2", "L298N", { IN1: "IN1", IN2: "IN2", ENA: "ENA", IN3: "GND", IN4: "GND", ENB: "GND", OUT1: "M1", OUT2: "M2", VS: "V8", GND: "GND" }, {}, [0, 0]), { xy: [620, 450] }),
+      Object.assign(pt("M1", "ARMMOTOR", { "+": "M1", "-": "M2", P1: "V5", W: "POT", P3: "GND" }, {}, [0, 0]), { xy: [900, 450] }), Object.assign(pt("C1", "C", { 1: "M1", 2: "M2" }, { C: "100n" }, [0, 0]), { xy: [910, 600] }),
+      Object.assign(pt("R5", "R", { 1: "BZB", 2: "QB" }, { R: "1k" }, [0, 0]), { xy: [80, 450] }), Object.assign(pt("Q1", "2N3904", { C: "BZC", B: "QB", E: "GND" }, {}, [0, 0]), { xy: [240, 436] }), Object.assign(pt("BZ1", "MAGBUZZ", { "+": "V5", "-": "BZC" }, {}, [0, 0]), { xy: [420, 420] }), Object.assign(pt("D1", "1N4148", { A: "BZC", K: "V5" }, {}, [0, 0]), { xy: [420, 520] }),
+      Object.assign(pt("GND1", "GND", { G: "GND" }, {}, [0, 0]), { xy: [100, 330] })] });
+
   /* ------------------------------------------------------------ guided labs */
   // h: { sim, out(ref), part(ref), v(net), freq(net), warns(), bus(kind), t }
   const lab = (o) => X.labs.push(o);
@@ -409,7 +716,7 @@ while True:
 
   /* ------------------------------------------------------------ starter programs (each tested on its board) */
   const TPL = {"py": "# MicroPython: blink and print\nfrom machine import Pin\nimport time\nled = Pin(PIN, Pin.OUT)\nn = 0\nwhile True:\n    led.toggle()\n    n += 1\n    print(\"blink\", n)\n    time.sleep_ms(250)\n", "ino": "// Arduino: blink and print\nconst int LED = PIN;\nvoid setup() {\n  pinMode(LED, OUTPUT);\n  Serial.begin(115200);\n}\nvoid loop() {\n  static int n = 0;\n  digitalWrite(LED, !digitalRead(LED));\n  Serial.print(\"blink \"); Serial.println(++n);\n  delay(250);\n}\n", "c_PICO2": "// Pico SDK (C): blink and print\n#include \"pico/stdlib.h\"\n#define LED PIN\nint main() {\n  stdio_init_all();\n  gpio_init(LED); gpio_set_dir(LED, GPIO_OUT);\n  int n = 0;\n  while (true) {\n    gpio_put(LED, !gpio_get(LED));\n    printf(\"blink %d\\n\", ++n);\n    sleep_ms(250);\n  }\n}\n", "c_ESP32S3": "// ESP-IDF (C): blink and print\n#include <stdio.h>\n#include \"freertos/FreeRTOS.h\"\n#include \"freertos/task.h\"\n#include \"driver/gpio.h\"\n#define LED PIN\nvoid app_main(void) {\n  gpio_reset_pin(LED);\n  gpio_set_direction(LED, GPIO_MODE_OUTPUT);\n  int n = 0, on = 0;\n  while (1) {\n    on = !on; gpio_set_level(LED, on);\n    printf(\"blink %d\\n\", ++n);\n    vTaskDelay(pdMS_TO_TICKS(250));\n  }\n}\n", "c_G431": "// STM32 HAL (C): blink LD2 (PA5) and print on USART2 (the Nucleo's USB virtual COM port)\n#include \"main.h\"\n#include <stdio.h>\nUART_HandleTypeDef huart2;\nint __io_putchar(int ch) { HAL_UART_Transmit(&huart2, (uint8_t*)&ch, 1, 10); return ch; }   // printf → USART2\nint main(void) {\n  HAL_Init();\n  __HAL_RCC_GPIOA_CLK_ENABLE();\n  __HAL_RCC_USART2_CLK_ENABLE();\n  huart2.Instance = USART2; huart2.Init.BaudRate = 115200; huart2.Init.WordLength = UART_WORDLENGTH_8B;\n  huart2.Init.StopBits = UART_STOPBITS_1; huart2.Init.Parity = UART_PARITY_NONE; huart2.Init.Mode = UART_MODE_TX_RX;\n  HAL_UART_Init(&huart2);\n  GPIO_InitTypeDef g = {0};\n  g.Pin = GPIO_PIN_5; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;\n  HAL_GPIO_Init(GPIOA, &g);\n  int n = 0;\n  while (1) {\n    HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);\n    printf(\"blink %d\\r\\n\", ++n);\n    HAL_Delay(250);\n  }\n}\n", "c_UNO": "// AVR C (registers): blink PB5 = D13 and print over the UART\n#include <avr/io.h>\n#include <util/delay.h>\n#include <stdio.h>\nvoid uart_put(char c) { while (!(UCSR0A & (1 << UDRE0))); UDR0 = c; }\nvoid uart_print(const char* s) { while (*s) uart_put(*s++); }\nint main(void) {\n  UBRR0 = 8; UCSR0A = 0; UCSR0B = (1 << TXEN0); UCSR0C = 3 << UCSZ00;   // 115200 baud at 16 MHz\n  DDRB |= (1 << DDB5);\n  char buf[24]; int n = 0;\n  while (1) {\n    PORTB ^= (1 << PORTB5);\n    sprintf(buf, \"blink %d\\r\\n\", ++n); uart_print(buf);\n    _delay_ms(250);\n  }\n}\n"};
-  X.LED_PIN = { PICO2: ["GP15", "15"], ESP32S3: ["IO5", "5"], G431: ["PA5", '"PA5"'], UNO: ["D13", "13"] };
+  X.LED_PIN = { PICO2: ["GP15", "15"], ESP32S3: ["IO5", "5"], G431: ["PA5", '"PA5"'], UNO: ["D13", "13"], UNOR4: ["D13", "13"] };
   X.template = (board, lang) => { const pin = X.LED_PIN[board] || ["", "0"]; let t = lang === "c" ? TPL["c_" + board] : TPL[lang]; if (!t) return "";
     const v = board === "G431" && lang === "ino" ? "PA5" : pin[1]; return t.replace(/\bPIN\b/g, v); };
 

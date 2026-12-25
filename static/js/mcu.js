@@ -40,11 +40,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       adc: { 14: 0, 15: 1, 16: 2, 17: 3, 18: 4, 19: 5 }, drive: 30, imax: 0.02, imaxAbs: 0.04, pwm: { 3: 490, 5: 980, 6: 980, 9: 490, 10: 490, 11: 490 }, ints: { 2: 0, 3: 1 },
       i2c: { 0: { sda: [18], scl: [19] } }, spi: { 0: { sck: [13], mosi: [11], miso: [12] } }, uart: { 0: { tx: [1], rx: [0] } },
       desc: "8-bit AVR at 16 MHz, 2 kB RAM, 5 V logic (V_IH 0.6 VCC = 3.0 V: a 3.3 V sensor output is read as high, but the Uno's 5 V output must not go into a 3.3 V part). 20 mA per pin recommended (40 mA absolute), 200 mA total. 10-bit ADC (0–5 V, AREF). PWM (analogWrite) only on 3, 5, 6, 9, 10, 11 (490 / 980 Hz). External interrupts on 2 and 3. I2C on A4 (SDA) / A5 (SCL). The 3V3 pin gives at most 150 mA. int is 16 bits: 32767 + 1 = −32768. MicroPython does not run on it (too little RAM)." },
+    UNOR4: { name: "Arduino UNO R4 WiFi (RA4M1)", mcu: "R7FA4M1AB3", f: 48e6, vdd: 5, logic: 5, adcBits: 10, adcRef: 5, langs: ["ino"], bod: 2.7, iq: 0.09,
+      pins: [...range(0, 13).map((i) => "D" + i), ...range(0, 5).map((i) => "A" + i), "5V", "3V3", "VIN", "GND", "AREF", "IOREF", "RESET"],
+      gpio: (n) => { let m = /^D(\d+)$/.exec(n); if (m) return +m[1]; m = /^A(\d)$/.exec(n); return m ? 14 + +m[1] : null; }, num: (i) => (i >= 14 ? "A" + (i - 14) : "D" + i), led: 13, ft: () => true,
+      adc: { 14: 0, 15: 1, 16: 2, 17: 3, 18: 4, 19: 5 }, drive: 60, imax: 0.008, imaxAbs: 0.008, pwm: { 3: 490, 5: 980, 6: 490, 9: 490, 10: 490, 11: 490 }, ints: { 2: 0, 3: 1 },
+      i2c: { 0: { sda: [18], scl: [19] } }, spi: { 0: { sck: [13], mosi: [11], miso: [12] } }, uart: { 0: { tx: [1], rx: [0] } },
+      desc: "Renesas RA4M1 (Cortex-M4F) at 48 MHz, 32 kB RAM, with an ESP32-S3 for Wi-Fi. 5 V logic with CMOS input levels: V_IH = 0.8 VCC = 4.0 V, V_IL = 0.2 VCC = 1.0 V, so a 3.3 V sensor output is NOT a reliable high (read it with analogRead). Only 8 mA per pin. 10-bit ADC by default (analogReadResolution up to 14), 0–5 V. int is 32 bits. VIN 6–24 V through a buck converter to the 5 V rail (1.2 A); USB-C also feeds 5 V. PWM on 3, 5, 6, 9, 10, 11; Serial is the USB port, Serial1 is D0/D1." },
   };
   /* time a library call takes on each board (seconds), measured on real hardware; statement cost from the clock */
   const PWM_SIM = 2000;
   const COST = { PICO2: { py: 4e-6, c: 25 / 150e6, dw: { py: 6e-6, c: 0.06e-6 }, ar: { py: 15e-6, c: 2e-6 } }, ESP32S3: { py: 3e-6, c: 25 / 240e6, dw: { py: 4e-6, c: 0.05e-6 }, ar: { py: 40e-6, c: 20e-6 } },
-    G431: { py: 3.5e-6, c: 25 / 170e6, dw: { py: 5e-6, c: 0.05e-6 }, ar: { py: 12e-6, c: 1.5e-6 } }, UNO: { py: 1, c: 25 / 16e6, dw: { c: 3.4e-6 }, ar: { c: 112e-6 } } };
+    G431: { py: 3.5e-6, c: 25 / 170e6, dw: { py: 5e-6, c: 0.05e-6 }, ar: { py: 12e-6, c: 1.5e-6 } }, UNO: { py: 1, c: 25 / 16e6, dw: { c: 3.4e-6 }, ar: { c: 112e-6 } }, UNOR4: { py: 1, c: 25 / 48e6, dw: { c: 1.2e-6 }, ar: { c: 21e-6 } } };
 
   /* ---------------------------------------------------------------- the runtime */
   class Runtime {
@@ -81,7 +87,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* PWM: exact edges (events), or averaged (an RC-filtered DC level) for fast PWM when "fast PWM averaging" is on */
     pwm(p, f, duty) { if (!f || duty == null) { p.pwm = null; this.apply(p); return; } p.mode = "out"; // fast PWM keeps its duty but switches at most PWM_SIM Hz (real edges, so MOSFETs, H-bridges and LEDs switch fully: averages are right, ripple is larger); "exact PWM" switches at f
       const fs = this.pwmFast && f > PWM_SIM ? PWM_SIM : f; if (fs < f) this.c.warn("pwmslow" + p.num, `${p.name}: ${f >= 1000 ? (f / 1000).toFixed(f % 1000 ? 1 : 0) + " kHz" : f + " Hz"} PWM is simulated at ${PWM_SIM / 1000} kHz with the same duty (faster). Turn off "Fast PWM" on the board for exact edges.`, "info");
-      const old = p.pwm && !p.pwm.avg ? { f: p.pwm.f, fs: p.pwm.fs, duty: p.pwm.duty, t0: p.pwm.t0 } : { f, fs, duty: p.level ? 1 : 0, t0: -1 }; p.pwm = { f, fs, duty: clamp(duty, 0, 1), t0: this.clock, avg: false, prev: old }; this.apply(p); this.sim.dirty = true; }
+      const old = p.pwm && !p.pwm.avg ? { f: p.pwm.f, fs: p.pwm.fs, duty: p.pwm.duty, t0: p.pwm.t0 } : { f, fs, duty: p.level ? 1 : 0, t0: -1 }; let t0 = this.clock; if (old.t0 >= 0 && old.t0 <= this.clock && (old.fs || old.f) > 0) { const x = (this.clock - old.t0) * (old.fs || old.f); t0 = this.clock - (x - Math.floor(x)) / fs; }   // a running timer keeps counting: a new frequency or duty takes effect without restarting the period (so tone() called every loop still sweeps)
+      p.pwm = { f, fs, duty: clamp(duty, 0, 1), t0, avg: false, prev: old }; this.apply(p); this.sim.dirty = true; }
     pwmLevel(p, t) { let w = p.pwm; if (!w) return p.level; if (t < w.t0 - 1e-12 && w.prev) w = w.prev;   // the program runs ahead of circuit time: the old setting holds until the write happens
       if (w.duty <= 0) return 0; if (w.duty >= 1) return 1; const x = (t - w.t0) * (w.fs || w.f); let ph = x - Math.floor(x); if (ph > 1 - 1e-7) ph = 0; return ph < w.duty - 1e-7 ? 1 : 0; }   // tolerance: the event lands on the edge itself, rounding must not put it a hair before
     pwmNext(p, t) { let w = p.pwm; if (w && !w.avg && t < w.t0 - 1e-12) { const q = w.prev; const e0 = q && q.duty > 0 && q.duty < 1 ? this.pwmNext({ pwm: q }, t) : Infinity; return Math.min(w.t0, e0); } if (!w || w.avg || w.duty <= 0 || w.duty >= 1) return Infinity; const fq = w.fs || w.f, x = (t - w.t0) * fq; let ph = x - Math.floor(x); if (ph > 1 - 1e-7) ph = 0; return t + (ph < w.duty - 1e-7 ? w.duty - ph : 1 - ph) / fq; }   // same tolerance as pwmLevel
@@ -147,15 +154,19 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           c.add(new C.VSource(c.n("3V3"), gn, () => { const v = c.sim.v(v5n) - c.sim.v(gn); return v > 3.6 ? 3.3 : Math.max(0, v - 0.3); }, { R: 0.3, Ilim: 0.15, id: c.id + ".ldo33" }));
           const reg = c.sim.node(c.id + ".reg"); c.add(new C.VSource(reg, gn, () => { const v = c.sim.v(vin) - c.sim.v(gn); return v > 6.5 ? 5 : Math.max(0, v - 1.2); }, { R: 0.2, Ilim: 0.8, id: c.id + ".ncp1117" })); c.add(new C.Diode(reg, v5n, P.DIODES["1N5819"], { noLink: true }));
           if (c.has("IOREF")) c.add(new C.Resistor(c.n("IOREF"), v5n, 1)); }
+        else if (key === "UNOR4") { v5n = c.n("5V"); v3n = v5n; const vin = c.n("VIN"); const usbN = c.sim.node(c.id + ".usb"); c.add(new C.VSource(usbN, gn, () => (usb() ? 5 : 0), { R: 0.4, Ilim: 0.5, id: c.id + ".usb" })); c.add(new C.Diode(usbN, v5n, P.DIODES["1N5819"], { noLink: true }));
+          c.add(new C.VSource(c.n("3V3"), gn, () => { const v = c.sim.v(v5n) - c.sim.v(gn); return v > 3.6 ? 3.3 : Math.max(0, v - 0.3); }, { R: 0.3, Ilim: 0.3, id: c.id + ".ldo33" }));
+          const reg = c.sim.node(c.id + ".reg"); c.add(new C.VSource(reg, gn, () => { const v = c.sim.v(vin) - c.sim.v(gn); return v > 6 ? 5.3 : Math.max(0, v - 0.7); }, { R: 0.05, Ilim: 1.2, id: c.id + ".buck" })); c.add(new C.Diode(reg, v5n, P.DIODES["1N5819"], { noLink: true }));
+          if (c.has("IOREF")) c.add(new C.Resistor(c.n("IOREF"), v5n, 1)); }
         else { v5n = c.n("5V"); v3n = c.n("3V3"); const usbN = c.sim.node(c.id + ".usb"); c.add(new C.VSource(usbN, gn, () => (usb() ? 5 : 0), { R: 0.3, Ilim: 0.5, id: c.id + ".usb" })); c.add(new C.Diode(usbN, v5n, P.DIODES["1N5819"], { noLink: true }));
           if (key === "G431" && c.has("VIN")) c.add(new C.Diode(c.n("VIN"), v5n, P.DIODES["1N5819"], { noLink: true }));
           c.add(new C.VSource(v3n, gn, () => { const v = c.sim.v(v5n) - c.sim.v(gn); return v > 3.7 ? 3.3 : Math.max(0, v - 0.4); }, { R: 0.1, Ilim: key === "ESP32S3" ? 0.8 : 0.5, id: c.id + ".ldo" })); }
         c.add(new C.Resistor(v3n, gn, bd.vdd / bd.iq, { id: c.id + ".core" }));
         const S = { vn: v3n, gn, ok: false, vcc: 0, read(x) { this.vcc = c.sim.v(v3n, x) - c.sim.v(gn, x); this.ok = this.vcc > bd.bod; return this.ok; } }; m.S = S; c.rt.S = S;
-        const fam = key === "UNO" ? Object.assign({}, P.FAM.CMOS, { name: "ATmega328P 5 V CMOS", vih: (v) => 0.6 * v, vil: (v) => 0.3 * v, imax: bd.imaxAbs }) : null;
+        const fam = key === "UNO" ? Object.assign({}, P.FAM.CMOS, { name: "ATmega328P 5 V CMOS", vih: (v) => 0.6 * v, vil: (v) => 0.3 * v, imax: bd.imaxAbs }) : key === "UNOR4" ? Object.assign({}, P.FAM.CMOS, { name: "RA4M1 5 V CMOS", vih: (v) => 0.8 * v, vil: (v) => 0.2 * v, imax: bd.imaxAbs }) : null;
         // electrical pins only for connected GPIOs
         for (const pn of bd.pins) { const num = bd.gpio(pn); if (num == null || !c.has(pn)) continue; const n = c.n(pn); const F = fam || F33(bd.ft(num));
-          const din = c.din(pn, F, S, { nc: 0, quiet: () => !(m.pins && Object.values(m.pins).some((q) => q.e && q.e.din === din && q.used && q.mode === "in")) }), dout = c.dout(pn, F, S, { ron: bd.drive, imax: key === "UNO" ? 0.04 : bd.imax }), pu = c.add(new C.Switch(n, v3n, { Ron: key === "UNO" ? 35e3 : 50e3, Roff: 1e12 })), pd = c.add(new C.Switch(n, gn, { Ron: 50e3, Roff: 1e12 }));
+          const din = c.din(pn, F, S, { nc: 0, quiet: () => !(m.pins && Object.values(m.pins).some((q) => q.e && q.e.din === din && q.used && q.mode === "in")) }), dout = c.dout(pn, F, S, { ron: bd.drive, imax: key === "UNO" ? 0.04 : key === "UNOR4" ? 0.012 : bd.imax }), pu = c.add(new C.Switch(n, v3n, { Ron: key === "UNO" || key === "UNOR4" ? 35e3 : 50e3, Roff: 1e12 })), pd = c.add(new C.Switch(n, gn, { Ron: 50e3, Roff: 1e12 }));
           const avg = c.add(new C.Drive(n, gn, { Ron: bd.drive + 30, V: 0, on: false }));
           const p = m.pin(num); p.node = n; p.e = { din, dout, pu, pd, avg }; p.virt = false; }
         m.powered = false; m.inReset = false; let boots = 0;
@@ -178,7 +189,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         // UART receive: bytes sent by other parts to a node that is one of this board's RX pins
         c.rt.uart = { get rx() { for (const u of Object.values(m.uarts)) if (u.rx != null) return u.rx; return -1; }, baud: () => { for (const u of Object.values(m.uarts)) if (u.rx != null) return u.baud; return 115200; }, recv: (b, t) => { for (const u of Object.values(m.uarts)) if (u.rx != null) u.q.push([b, t]); } };
         c.check(() => { if (m.powered && !m.halted && m.stats.n > 390000) c.warn("busy", "the program runs a long loop without waiting: the simulation slows down (add a sleep/delay)", "info");
-          const v5 = c.sim.v(v5n) - c.sim.v(gn), v3 = c.sim.v(v3n) - c.sim.v(gn); if (key !== "UNO" && v3 > 3.65) c.warn("v3ov", `3V3 rail at ${v3.toFixed(2)} V: something drives it above 3.6 V (never connect 5 V to 3V3)`, "danger"); if (v5 > 5.6 && key !== "UNO") c.warn("v5ov", `5 V rail at ${v5.toFixed(2)} V`, "warn"); });
+          const v5 = c.sim.v(v5n) - c.sim.v(gn), v3 = c.sim.v(v3n) - c.sim.v(gn); if (key !== "UNO" && key !== "UNOR4" && v3 > 3.65) c.warn("v3ov", `3V3 rail at ${v3.toFixed(2)} V: something drives it above 3.6 V (never connect 5 V to 3V3)`, "danger"); if (v5 > 5.6 && key !== "UNO") c.warn("v5ov", `5 V rail at ${v5.toFixed(2)} V`, "warn"); });
         c.rt.readout = () => [m.err ? "stopped: " + String(m.err).split("\n")[0].slice(0, 60) : m.halted ? (m.done ? "program finished" : m.powered ? "no program" : "off") : `running · t = ${m.clock.toFixed(4)} s`, m.lines.length ? m.lines[m.lines.length - 1].slice(0, 60) : ""];
         c.rt.serialSend = (s) => { for (const ch of s) m.serialIn.push([ch.charCodeAt(0) & 0xff, m.clock]); }; } });
   }

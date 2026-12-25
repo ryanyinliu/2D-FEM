@@ -66,7 +66,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (d.sym === "LCD") { const big = p.props.size === "20×4", w = big ? 250 : 206, h = big ? 104 : 74; return { w, h, pins: d.pins.map((nm, i) => ({ name: nm, x: -12, y: 14 + i * 14, side: "l" })) }; }
       if (d.sym === "NEO") { const nn = Math.max(1, Math.min(144, Math.round(+p.props.n || 8))), per = Math.min(nn, 16), rws = Math.ceil(nn / 16), w = Math.max(110, per * 14 + 76), h = Math.max(60, rws * 14 + 34);
         return { w, h, pins: [{ name: "5V", x: -12, y: 16, side: "l" }, { name: "DIN", x: -12, y: 30, side: "l" }, { name: "GND", x: -12, y: 44, side: "l" }, { name: "DOUT", x: w + 12, y: 30, side: "r" }] }; }
-      if (n === 2) { const w = 70, h = /^(M|SOL|VIB|BUZZ)$/.test(d.sym) ? 46 : 30; return { w, h, pins: [{ name: d.pins[0], x: -12, y: h / 2, side: "l" }, { name: d.pins[1], x: w + 12, y: h / 2, side: "r" }] }; }
+      if (n === 2) { const w = 70, h = /^(M|SOL|VIB|BUZZ|PED)$/.test(d.sym) ? 46 : 30; return { w, h, pins: [{ name: d.pins[0], x: -12, y: h / 2, side: "l" }, { name: d.pins[1], x: w + 12, y: h / 2, side: "r" }] }; }
       const mcu = d.cat === "Microcontrollers", sp = mcu ? 13 : 15, nl = Math.ceil(n / 2), nr = n - nl, h = Math.max(nl, nr) * sp + 26, w = mcu ? 150 : n <= 4 ? 84 : 118; const pins = [];
       d.pins.forEach((nm, i) => { if (i < nl) pins.push({ name: nm, x: -12, y: 20 + i * sp, side: "l" }); else pins.push({ name: nm, x: w + 12, y: 20 + (i - nl) * sp, side: "r" }); });
       return { w, h, pins }; }
@@ -157,7 +157,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         symbol(g, p, d, sx, sy, w, h, Z, ink, r, bright, dark); if (r) liveOverlay(g, p, d, sx, sy, w, h, Z, r, dark); }
       g.fillStyle = mut; g.font = fs(8.5); for (const [t, lx, ly, al] of labels) { g.textAlign = al; g.fillText(t, lx, ly); }
       g.fillStyle = ink; g.font = "600 " + fs(10); g.textAlign = "left"; if (d.sym !== "GND") g.fillText(p.ref, sx, sy - 4 * Z);
-      if (d.pins.length > 2 || d.cat === "Microcontrollers") { g.font = fs(9); g.textAlign = "center"; g.fillStyle = mut; g.fillText(shortName(d), sx + w / 2, sy + 11 * Z); }
+      if (d.pins.length > 2 || d.cat === "Microcontrollers") { g.textAlign = "center"; g.fillStyle = mut; let t = shortName(d), f = 9; g.font = fs(f); if (g.measureText(t).width > w - 8 * Z) { t = d.id; g.font = fs(f); }   // the title stays inside the box
+        while (f > 6 && g.measureText(t).width > w - 8 * Z) g.font = fs(--f); g.fillText(t, sx + w / 2, sy + 11 * Z); }
       if (r && r.readout && Z > 0.5) { let lines = []; try { lines = r.readout().filter(Boolean); } catch (e) { lines = []; } if (lines.length) { g.font = fs(8.5); g.textAlign = "left"; g.fillStyle = dark ? "#ffcc80" : "#bf360c"; lines.slice(0, sel ? 3 : 1).forEach((t, i) => g.fillText(String(t).slice(0, 56), sx, sy + h + (12 + 11 * i) * Z)); } } }
     /* live state every part shows while running: the first input you set as a gauge, conduction of semiconductors,
        heat when a part dissipates more than it should, and a heartbeat on a running microcontroller */
@@ -201,9 +202,10 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           if (burnt) { g.strokeStyle = "#c62828"; g.lineWidth = Math.max(1.5, 2 * Z); line([[cx - 8 * Z, cy - 9 * Z], [cx + 8 * Z, cy + 9 * Z]]); line([[cx - 8 * Z, cy + 9 * Z], [cx + 8 * Z, cy - 9 * Z]]); lab("burned"); } break; }
         case "BTN": case "SW": case "SPDT": { const on = r && r.closed ? r.closed() : d.sym === "BTN" ? !!S.pressed[p.ref] || p.props.held === true : !!(p.props.on === true || p.props.on === "true" || p.props.pos === true || p.props.pos === "true"); line([[x, cy], [cx - 10 * Z, cy]]); line([[cx + 10 * Z, cy], [x + w, cy]]); g.beginPath(); g.arc(cx - 10 * Z, cy, 2 * Z, 0, 7); g.arc(cx + 10 * Z, cy, 2 * Z, 0, 7); g.fill(); line(on ? [[cx - 10 * Z, cy - 2 * Z], [cx + 10 * Z, cy - 2 * Z]] : [[cx - 10 * Z, cy], [cx + 8 * Z, cy - 9 * Z]]); if (d.sym === "BTN") line([[cx, cy - (on ? 2 : 6) * Z], [cx, cy - 12 * Z]]); lab(sim() ? (d.sym === "BTN" ? "hold to press" : "tap") : ""); break; }
         case "M": case "BLDC": case "STEP": case "SERVO": case "FAN": case "VIB": {   // rotors turn with the simulated shaft angle
-          const ang = r && r.angle ? r.angle() : 0, wsp = r && r.speed ? r.speed() : 0, live = !!r, R = Math.min(w * 0.24, h * 0.36), hot = "#fb8c00";
+          const top = d.pins.length > 2 ? 7 * Z : 0;   // boxed parts carry a title at the top: keep the rotor below it
+          const ang = r && r.angle ? r.angle() : 0, wsp = r && r.speed ? r.speed() : 0, live = !!r, R = Math.min(w * 0.24, (h - 2 * top) * 0.36), hot = "#fb8c00";
           const blur = Math.abs(wsp) > 25;   // faster than the screen can show: draw the motion as a blur with a direction arrow
-          const sh = d.sym === "VIB" && Math.abs(wsp) > 5 ? Math.sin(ang) * 2 * Z : 0, ox = cx + sh, oy = cy + (d.sym === "VIB" ? Math.cos(ang * 1.3) * sh * 0.6 : 0);
+          const sh = d.sym === "VIB" && Math.abs(wsp) > 5 ? Math.sin(ang) * 2 * Z : 0, ox = cx + sh, oy = cy + top + (d.sym === "VIB" ? Math.cos(ang * 1.3) * sh * 0.6 : 0);
           const at = (a, rr) => [ox + rr * Math.cos(a), oy - rr * Math.sin(a)];
           g.lineWidth = Math.max(1, 1.4 * Z); g.strokeStyle = ink; g.beginPath(); g.arc(ox, oy, R, 0, 7); g.stroke();
           g.save(); g.globalAlpha = blur ? 0.45 : 1; g.strokeStyle = hot; g.fillStyle = hot; g.lineWidth = Math.max(1.5, 2.2 * Z);
@@ -274,6 +276,21 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         case "BUZZ": { g.beginPath(); g.arc(cx - 8 * Z, cy, 9 * Z, 0, 7); g.stroke(); const f = r && r.sound ? r.sound() : 0;
           if (f > 0) { const ph = (performance.now() / 350) % 1; g.save(); g.strokeStyle = "#fb8c00"; g.lineWidth = Math.max(1, 1.6 * Z); for (let k = 0; k < 3; k++) { const q = (k + ph) / 3; g.globalAlpha = 1 - q; g.beginPath(); g.arc(cx - 8 * Z, cy, (11 + q * 18) * Z, -0.7, 0.7); g.stroke(); } g.restore(); }
           g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; g.fillText(f > 0 ? fmtSI(f, "Hz") : "BUZZ", x + 4 * Z, y + 10 * Z); break; }
+        case "ARM": {   // pivot, arm at its real angle (0 = forward, + up), hand at the end
+          const th = r && r.angle ? r.angle() : 0, px = cx - 6 * Z, py = cy + 4 * Z, L = 30 * Z, ex = px + L * Math.cos(th), ey = py - L * Math.sin(th);
+          g.save(); g.lineCap = "round"; g.strokeStyle = dark ? "#cfd8dc" : "#78909c"; g.lineWidth = 6 * Z; line([[px, py], [ex, ey]]);
+          g.fillStyle = "#e0b84a"; g.save(); g.translate(ex, ey); g.rotate(-th); g.fillRect(-2 * Z, -6 * Z, 7 * Z, 12 * Z); g.restore();
+          g.fillStyle = dark ? "#eceff1" : "#37474f"; g.beginPath(); g.arc(px, py, 3.5 * Z, 0, 7); g.fill(); g.restore(); break; }
+        case "PED": {   // gold block with the coin (lifted coins float above it)
+          const on = r && r.coin ? r.coin() : true; g.fillStyle = "#f2c230"; g.fillRect(cx - 16 * Z, cy, 32 * Z, 14 * Z); g.strokeStyle = "#a07a10"; g.lineWidth = 1; g.strokeRect(cx - 16 * Z, cy, 32 * Z, 14 * Z);
+          g.fillStyle = "#ffd54f"; g.strokeStyle = "#b8860b"; g.beginPath(); g.ellipse(cx, on ? cy - 2 * Z : cy - 16 * Z, 11 * Z, 3.5 * Z, 0, 0, 7); g.fill(); g.stroke();
+          if (!on) { g.fillStyle = "#4a3b10"; g.beginPath(); g.arc(cx, cy + 3 * Z, 2.5 * Z, 0, 7); g.fill(); } break; }
+        case "GATE": {   // LED → beam → LDR across the slot; a coin breaks the beam
+          const bl = r && r.blocked ? r.blocked() : false, lit = r && r.bright ? r.bright() : 0, gy = cy + 4 * Z, lx = cx - 16 * Z, rx = cx + 16 * Z;
+          g.fillStyle = lit > 0.05 ? "#ff3030" : (dark ? "#4a2020" : "#f3c6c6"); g.beginPath(); g.arc(lx, gy, 4 * Z, 0, 7); g.fill();
+          if (lit > 0.05 && !bl) { g.save(); g.strokeStyle = "rgba(255,60,60,0.8)"; g.setLineDash([3 * Z, 2 * Z]); g.lineWidth = 1.5 * Z; line([[lx + 4 * Z, gy], [rx - 4 * Z, gy]]); g.restore(); }
+          g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(rx - 3 * Z, gy - 4 * Z, 6 * Z, 8 * Z);
+          if (bl) { g.fillStyle = "#ffd54f"; g.strokeStyle = "#b8860b"; g.beginPath(); g.arc(cx, gy, 7 * Z, 0, 7); g.fill(); g.stroke(); } break; }
         default: if (d.pins.length === 2) { line([[x, cy], [x + w, cy]]); lab(d.id); } }
     }
     const sim = () => !!S.sim;
