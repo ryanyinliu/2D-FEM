@@ -39,9 +39,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const $ = (s) => root.querySelector(s), cv = $(".ck-cv"), side = $(".ck-side"), libEl = $(".ck-lib"), dbody = $(".ck-dbody"), hint = $(".ck-hint");
     const DOCKS = [["code", "Code"], ["serial", "Serial"], ["scope", "Scope"], ["logic", "Logic / buses"], ["warn", "Warnings"], ["lab", "Lab"]];
     $(".ck-dtabs").innerHTML = DOCKS.map(([k, t]) => `<button role="tab" data-d="${k}">${t}</button>`).join("");
-    root.querySelectorAll("[data-d]").forEach((b) => (b.onclick = () => { S.dock = b.dataset.d; renderDock(); }));
-    const onRs = () => draw(); window.addEventListener("resize", onRs);
-    $(".rb-back").onclick = () => { stop(); saveAuto(); root.remove(); window.removeEventListener("resize", onRs); window.removeEventListener("keydown", onKey); if (onExit) onExit(); };
+    root.querySelectorAll("[data-d]").forEach((b) => (b.onclick = () => { S.dock = b.dataset.d; renderDock(); b.scrollIntoView({ block: "nearest", inline: "nearest" }); }));
+    const onRs = () => { root.style.setProperty("--ckbar", $(".ck-bar").offsetHeight + "px"); const f = S.fitV; if (f && f.x === V.x && f.y === V.y && f.z === V.z) fit(); else draw(); };   // a view nobody moved stays fitted when the canvas changes size
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => { if (S.proj && cv.clientWidth) onRs(); }) : null; if (ro) ro.observe(cv);
+    window.addEventListener("resize", onRs);
+    $(".rb-back").onclick = () => { stop(); saveAuto(); root.remove(); window.removeEventListener("resize", onRs); if (ro) ro.disconnect(); window.removeEventListener("keydown", onKey); if (onExit) onExit(); };
     $(".ck-speed").onchange = (e) => { S.speed = +e.target.value; };
     root.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => act(b.dataset.a, b)));
     const note = (t, ms = 2600) => { hint.textContent = t; hint.classList.add("on"); clearTimeout(note.h); note.h = setTimeout(() => hint.classList.remove("on"), ms); };
@@ -224,7 +226,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function start() { return S.sim ? start0() : needValues(() => pwmChoice(start0)); }
     /* the first Run of a circuit names the parts you operate by tapping them */
     function tapHint() { const hold = [], tog = []; for (const p of S.proj.parts) { const r = S.sim.parts[p.ref]; if (!r) continue; if (r.isBtn) hold.push(p.ref); else if (r.tap) tog.push(p.ref); }
-      const list = (a) => a.length > 3 ? a.slice(0, 3).join(", ") + "…" : a.join(" or "); if (hold.length || tog.length) note([hold.length ? `tap or hold ${list(hold)} to press it` : "", tog.length ? `tap ${list(tog)} to switch it` : ""].filter(Boolean).join("; ").replace(/^./, (q) => q.toUpperCase()) + " while the simulation runs", 5000); }
+      const all = [...hold, ...tog], names = all.length > 4 ? all.slice(0, 4).join(", ") + "…" : all.join(", ").replace(/, ([^,]*)$/, " or $1"); if (all.length) note(`Tap ${names} while it runs`, 4000); }
     function start0() { if (!S.sim && !build()) return; const fresh = S.sim.t === 0; S.run = true; if (fresh) tapHint(); $(".ck-run").textContent = "❚❚ Pause"; $(".ck-run").classList.add("on"); S.tReal = performance.now(); S.raf = requestAnimationFrame(frame); lockUi(); }
     /* between frames, while the simulation is behind real time: keep stepping toward this frame's target in short slices (never ahead of it) */
     const pumpCh = typeof MessageChannel !== "undefined" ? new MessageChannel() : null; if (pumpCh) pumpCh.port1.onmessage = () => pump();
@@ -249,7 +251,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const V = S.view, toS = (x, y) => [(x - V.x) * V.z, (y - V.y) * V.z], toW = (sx, sy) => [sx / V.z + V.x, sy / V.z + V.y];
     function fit() { if (!S.proj.parts.length) return; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of S.proj.parts) { const g = geo(p); x0 = Math.min(x0, p.xy[0] - 40); y0 = Math.min(y0, p.xy[1] - 40); x1 = Math.max(x1, p.xy[0] + g.w + 60); y1 = Math.max(y1, p.xy[1] + g.h + 50); }
       for (const L of wireRoutes(nets()).values()) for (const e of L) for (const [x, y] of e.P) { x0 = Math.min(x0, x - 20); y0 = Math.min(y0, y - 20); x1 = Math.max(x1, x + 20); y1 = Math.max(y1, y + 20); }   // wires routed around the outside stay in view
-      const W = cv.clientWidth || 600, H = cv.clientHeight || 400; V.z = Math.max(0.3, Math.min(1.6, Math.min(W / (x1 - x0), H / (y1 - y0)))); V.x = (x0 + x1) / 2 - W / 2 / V.z; V.y = (y0 + y1) / 2 - H / 2 / V.z; draw(); }
+      const W = cv.clientWidth || 600, H = cv.clientHeight || 400; V.z = Math.max(0.3, Math.min(1.6, Math.min(W / (x1 - x0), H / (y1 - y0)))); V.x = (x0 + x1) / 2 - W / 2 / V.z; V.y = (y0 + y1) / 2 - H / 2 / V.z; S.fitV = { x: V.x, y: V.y, z: V.z }; draw(); }
     /* moving dots along a path: current I (A) in the direction of the path; speed grows with log |I|, stops when paused */
     function flow(g, pts, I, Z) { const a = Math.abs(I); if (!(a > 2e-5) || !S.sim) return; const sp = Math.min(150, 22 + 24 * Math.log10(a / 2e-5)) * Math.max(0.6, Math.min(1.6, Z)), gap = 12 * Math.max(0.7, Math.min(1.4, Z));
       g.save(); g.setLineDash([0.01, gap]); g.lineDashOffset = -Math.sign(I) * (S.animT || 0) * sp; g.lineCap = "round"; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
@@ -257,7 +259,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const vcol = (v) => { if (!isFinite(v)) return "#9e9e9e"; const f = Math.max(0, Math.min(1, v / 5)); return `hsl(${(210 - 210 * f).toFixed(0)},75%,${(45 + 5 * f).toFixed(0)}%)`; };
     function draw() { const W = cv.clientWidth, H = cv.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1); if (!W || !H) return;
       if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-      const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); const dark = document.body.classList.contains("dark"), ink = dark ? "#d7e0ea" : "#24303c", mut = dark ? "#8796a8" : "#6b7785";
+      const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); const dark = document.body.matches(".dark, .theme-dark"), ink = dark ? "#d7e0ea" : "#24303c", mut = dark ? "#8796a8" : "#6b7785";
       g.fillStyle = dark ? "#0e1620" : "#f8fafc"; g.fillRect(0, 0, W, H);
       // dot grid
       const st = 20 * V.z; if (st > 7) { g.fillStyle = dark ? "#1c2a38" : "#dfe5ec"; const ox = -((V.x * V.z) % st), oy = -((V.y * V.z) % st); for (let x = ox; x < W; x += st) for (let y = oy; y < H; y += st) g.fillRect(x, y, 1.2, 1.2); }
@@ -289,24 +291,26 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function drawPart(g, p, sim, dark, ink, mut) { const d = LIB[p.type], gg = geo(p), Z = V.z, [sx, sy] = toS(p.xy[0], p.xy[1]), w = gg.w * Z, h = gg.h * Z, r = sim && sim.parts[p.ref], sel = S.sel && S.sel.ref === p.ref;
       const fs = (px) => Math.max(7, px * Z) + "px system-ui, sans-serif";
       // pins and stubs (pin names go inside the body, drawn after it)
-      const labels = [];
+      const labels = []; S.vtext = ""; S.pic = false;
       gg.pins.forEach((pn, k) => { const [px, py] = toS(...pinPos(p, gg, k)), n = p.pins[pn.name], v = sim && n ? sim.netV(n) : NaN; const bx = pn.side === "l" ? sx : pn.side === "r" ? sx + w : px, by = pn.side === "t" ? sy : py;
         g.strokeStyle = n ? (sim ? vcol(v) : (dark ? "#90a4ae" : "#546e7a")) : (dark ? "#455a64" : "#b0bec5"); g.lineWidth = Math.max(1, 1.6 * Z); g.beginPath(); g.moveTo(bx, by); g.lineTo(px, py); g.stroke();
         const wsel = S.wire && S.wire.ref === p.ref && S.wire.pin === pn.name; if (sim && n && S.pinCur) flow(g, [[px, py], [bx, by]], S.pinCur(p.ref, n), Z); g.strokeStyle = n ? (sim ? vcol(v) : (dark ? "#90a4ae" : "#546e7a")) : (dark ? "#455a64" : "#b0bec5"); g.lineWidth = Math.max(1, 1.6 * Z);
         g.fillStyle = wsel ? "#fb8c00" : n ? g.strokeStyle : (dark ? "#0e1620" : "#fff"); g.beginPath(); g.arc(px, py, Math.max(2.5, 3.4 * Z), 0, 7); g.fill(); g.stroke();
         if (d.pins.length > 2 && d.sym !== "GND" && Z > 0.45) labels.push([pn.name, pn.side === "l" ? sx + 4 * Z : sx + w - 4 * Z, py + 3 * Z, pn.side === "l" ? "left" : "right"]);
-        if (n && Z > 0.6 && !/^N\d+$/.test(n)) { g.fillStyle = dark ? "#80cbc4" : "#00796b"; g.font = fs(8); g.textAlign = pn.side === "r" ? "left" : "right"; g.fillText(n, pn.side === "r" ? px + 6 * Z : px - 6 * Z, py - 4 * Z); } });
+        if (n && Z > 0.6 && !/^N\d+$/.test(n) && !(d.sym === "GND" && n === "GND")) { g.fillStyle = dark ? "#80cbc4" : "#00796b"; g.font = fs(8); g.textAlign = pn.side === "r" ? "left" : "right"; halo(g, n, pn.side === "r" ? px + 6 * Z : px - 6 * Z, py - 4 * Z, dark); } });
       // body
       if (d.sym === "GND") { g.strokeStyle = ink; g.lineWidth = Math.max(1, 2 * Z); for (let i = 0; i < 3; i++) { const yy = sy + (6 + i * 6) * Z, hw = (13 - i * 4.5) * Z; g.beginPath(); g.moveTo(sx + 15 * Z - hw, yy); g.lineTo(sx + 15 * Z + hw, yy); g.stroke(); } }
       else { const bright = r && r.bright ? r.bright() : 0; g.fillStyle = dark ? "#16222e" : "#ffffff"; g.strokeStyle = sel ? "#fb8c00" : (dark ? "#5c6f82" : "#90a4ae"); g.lineWidth = sel ? 2.5 : 1.2; roundRect(g, sx, sy, w, h, 6 * Z); g.fill(); g.stroke();
         if (d.cat === "Microcontrollers") { g.fillStyle = dark ? "#1b3a2a" : "#e8f5e9"; roundRect(g, sx + 1, sy + 1, w - 2, 14 * Z, 6 * Z); g.fill(); }
-        symbol(g, p, d, sx, sy, w, h, Z, ink, r, bright, dark); const pic = VIS.glyph(g, d, p, r, sx, sy, w, h, Z, dark, performance.now() / 1000); if (r) liveOverlay(g, p, d, sx, sy, w, h, Z, r, dark, pic); }
+        symbol(g, p, d, sx, sy, w, h, Z, ink, r, bright, dark); const pic = S.pic = VIS.glyph(g, d, p, r, sx, sy, w, h, Z, dark, performance.now() / 1000); if (r) liveOverlay(g, p, d, sx, sy, w, h, Z, r, dark, pic); }
       g.fillStyle = mut; g.font = fs(8.5); for (const [t, lx, ly, al] of labels) { g.textAlign = al; g.fillText(t, lx, ly); }
-      g.fillStyle = ink; g.font = "600 " + fs(10); g.textAlign = "left"; if (d.sym !== "GND") g.fillText(p.ref, sx, sy - 4 * Z);
-      if (d.pins.length > 2 || d.cat === "Microcontrollers") { g.textAlign = "center"; g.fillStyle = mut; let t = shortName(d), f = 9; g.font = fs(f); if (g.measureText(t).width > w - 8 * Z) { if (d.gen) { while (t.length > 4 && g.measureText(t + "…").width > w - 8 * Z) t = t.slice(0, -1); t = t.trim() + "…"; } else t = d.id; g.font = fs(f); }   // the title stays inside the box
-        while (f > 6 && g.measureText(t).width > w - 8 * Z) g.font = fs(--f); g.fillText(t, sx + w / 2, sy + 11 * Z); }
+      g.fillStyle = ink; g.font = "600 " + fs(10); g.textAlign = "left"; if (d.sym !== "GND") { const vt = S.vtext, wr = g.measureText(p.ref).width, wv = vt ? g.measureText(vt).width : 0, over = vt ? Math.max(0, wr + wv + 5 - w) / 2 : 0;   // side by side; when zoomed out the pair spreads evenly past both ends
+        halo(g, p.ref, sx - over, sy - 4 * Z, dark); if (vt) { g.textAlign = "right"; g.fillStyle = dark ? "#ffe082" : "#5d4037"; halo(g, vt, sx + w + over, sy - 4 * Z, dark); } }
+      if (d.pins.length > 2 || d.cat === "Microcontrollers") { g.textAlign = "center"; g.fillStyle = mut; let t = shortName(d), f = 9; const mcu = d.cat === "Microcontrollers", tw = w - (mcu ? 34 : 8) * Z; g.font = fs(f); if (g.measureText(t).width > tw) { if (d.gen) { while (t.length > 4 && g.measureText(t + "…").width > tw) t = t.slice(0, -1); t = t.trim() + "…"; } else t = d.id; g.font = fs(f); }   // the title stays inside the box
+        while (f > 6 && g.measureText(t).width > tw) g.font = fs(--f); const up = Z < 0.72 && !S.vtext && (Z > 0.45 || /^(BLDC|STEP|SERVO|FAN|POT|RELAY|SOL)$/.test(d.sym) || S.pic);   // zoomed out there is no room above the first pins: the name goes beside the reference
+        if (up) { g.font = "600 " + fs(10); const rx = sx + g.measureText(p.ref).width + 5; g.font = fs(8.5); g.textAlign = "left"; halo(g, t, rx, sy - 4 * Z, dark); } else if (g.measureText(t).width <= w - 4) g.fillText(t, sx + w / 2, sy + Math.max(11 * Z, 8)); }
       if (Z > 0.5) { const what = VIS.sense(d, p, r); let lines = VIS.lines(d, p, r, sim); const own = what && lines.length && what.startsWith(lines[0]); if (own && !sel && /^(LDR|NTC|VR|SW)$/.test(d.sym) && d.id !== "REED" && lines.length > (r ? 1 : 0)) lines = lines.slice(1);   // these write what they feel above the part
-        const nl = sel ? 4 : own && what.startsWith(lines[0]) ? 2 : 1; if (lines.length) { g.font = fs(8.5); g.textAlign = "left"; g.fillStyle = dark ? "#ffcc80" : "#bf360c"; lines.slice(0, nl).forEach((t, i) => { t = String(t).slice(0, 56); const tx = Math.max(Math.min(sx, cv.clientWidth - g.measureText(t).width - 4), Math.min(sx, 4)), ty = sy + h + (12 + 11 * i) * Z; g.save(); g.strokeStyle = dark ? "rgba(14,22,32,.85)" : "rgba(255,255,255,.85)"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeText(t, tx, ty); g.restore(); g.fillText(t, tx, ty); }); /* stays on the screen and readable over wires */ } } }
+        const nl = sel ? 4 : own && what.startsWith(lines[0]) ? 2 : 1; if (lines.length) { g.font = fs(8.5); g.textAlign = "left"; g.fillStyle = dark ? "#ffcc80" : "#bf360c"; lines.slice(0, nl).forEach((t, i) => { t = VIS.neat(t).slice(0, 56); const tx = Math.max(Math.min(sx, cv.clientWidth - g.measureText(t).width - 4), Math.min(sx, 4)), ty = sy + h + 12 * Z + i * Math.max(11 * Z, 9.5); halo(g, t, tx, ty, dark); }); /* stays on the screen and readable over wires */ } } }
     /* live state every part shows while running: the first input you set as a gauge, conduction of semiconductors,
        heat when a part dissipates more than it should, and a heartbeat on a running microcontroller */
     function liveOverlay(g, p, d, x, y, w, h, Z, r, dark, pic) { const sim = S.sim; if (!sim) return;
@@ -320,12 +324,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (d.cat === "Microcontrollers" && S.run && S.uploaded !== false) { const on = Math.floor((S.animT || 0) * 2) % 2 === 0; g.fillStyle = on ? "#43a047" : (dark ? "#1b3a2a" : "#c8e6c9"); g.beginPath(); g.arc(x + w - 8 * Z, y + 7 * Z, Math.max(2.5, 3.2 * Z), 0, 7); g.fill(); }
       const m = r.mcu, lp = m && m.pins[m.bd.led], lit = lp && (lp.mode === "out" || lp.led) ? (lp.pwm ? lp.pwm.duty : lp.level ? 1 : 0) : 0;   // the LED on the board itself
       if (lit > 0.01) { const a = x + 9 * Z, b = y + 7 * Z; g.save(); g.fillStyle = "#ffb300"; g.globalAlpha = 0.35 * lit; g.beginPath(); g.arc(a, b, 8 * Z, 0, 7); g.fill(); g.globalAlpha = 0.3 + 0.7 * lit; g.beginPath(); g.arc(a, b, Math.max(2.5, 3.2 * Z), 0, 7); g.fill(); g.restore(); } }
+    /* text with a soft outline: readable over wires */
+    function halo(g, t, x, y, dark) { g.save(); g.strokeStyle = dark ? "rgba(14,22,32,.88)" : "rgba(248,250,252,.88)"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeText(t, x, y); g.restore(); g.fillText(t, x, y); }
     const shortName = (d) => { if (d.name.length <= 22) return d.name; if (!d.gen) return d.id; const s = d.name.replace(/^Generic /, "").replace(/ \(.*$/, ""); return s.length > 22 ? s.slice(0, 21) + "…" : s[0].toUpperCase() + s.slice(1); };
     function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
     function symbol(g, p, d, x, y, w, h, Z, ink, r, bright, dark) { const cx = x + w / 2, cy = y + h / 2; g.strokeStyle = ink; g.lineWidth = Math.max(1, 1.6 * Z); g.fillStyle = ink;
       const line = (pts) => { g.beginPath(); pts.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b))); g.stroke(); };
-      const lab = (t) => { g.font = Math.max(7, 9 * Z) + "px system-ui"; g.textAlign = "center"; g.fillStyle = ink; g.fillText(t, cx, y + h - 4 * Z); };
-      const vlab = (t) => { g.font = "600 " + Math.max(7, 10 * Z) + "px system-ui"; g.textAlign = "right"; g.fillStyle = dark ? "#ffe082" : "#5d4037"; g.fillText(t, x + w, y - 4 * Z); };   // value above the part, opposite its reference
+      const lab = (t) => { if (Z < 0.7) return;   // no room for words inside a small symbol
+        g.font = Math.max(7, 9 * Z) + "px system-ui"; g.textAlign = "center"; g.fillStyle = ink; g.fillText(t, cx, y + h - 4 * Z); };
+      const vlab = (t) => { S.vtext = String(t); };   // value above the part, opposite its reference
       const val = (k) => (p.props[k] != null ? p.props[k] : (d.props.find((q) => q.k === k) || {}).def);
       const pv = (k, u) => { if (String(val(k)).trim() === "") return "? " + u; const v = P.parseSI(String(val(k))); return isFinite(v) ? fmtSI(v, u) : String(val(k)) + " " + u; };   // value label, e.g. "4.7 kΩ"
       const senseLab = () => { const k = d.sym === "NTC" ? "T" : /^(LDR|VR)$/.test(d.sym) ? (d.props.find((q) => q.env) || {}).k : null; if (!k) return; vlab(k === "T" ? VIS.sense(d, p, r) : pv(k, (d.props.find((q) => q.k === k) || {}).unit).replace(" °", "°"));   // what it feels: temperature, light, force, bend
@@ -377,7 +384,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
             g.beginPath(); g.arc(ox, oy, R * 0.9, -a0, -a0 - dir * 1.6, dir > 0); g.stroke(); const [ex, ey] = at(a0 + dir * 1.6, R * 0.9), ta = a0 + dir * 1.6 + dir * Math.PI / 2;
             g.fillStyle = "rgba(251,140,0,0.8)"; g.beginPath(); g.moveTo(ex + 4 * Z * Math.cos(ta), ey - 4 * Z * Math.sin(ta)); g.lineTo(ex + 3 * Z * Math.cos(ta + 2.3), ey - 3 * Z * Math.sin(ta + 2.3)); g.lineTo(ex + 3 * Z * Math.cos(ta - 2.3), ey - 3 * Z * Math.sin(ta - 2.3)); g.fill(); g.restore(); }
           g.fillStyle = ink; g.beginPath(); g.arc(ox, oy, Math.max(1.5, R * 0.14), 0, 7); g.fill();
-          if (d.pins.length === 2) { g.font = "600 " + Math.max(7, 9 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; g.fillText(d.sym === "VIB" ? "VIB" : "M", x + 5 * Z, y + 12 * Z); }
+          if (d.pins.length === 2 && Z >= 0.7) { g.font = "600 " + Math.max(7, 9 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; g.fillText(d.sym === "VIB" ? "VIB" : "M", x + 5 * Z, y + 12 * Z); }
           void live; break; }
         case "RELAY": {   // coil, pivoting armature and contacts: the armature moves with the simulated pull-in
           const ps = r && r.pos ? r.pos() : 0, hot = "#fb8c00", u = Math.min(w / 118, h / 71) * Z, ccx = cx, ccy = cy + 4 * u;
@@ -395,15 +402,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         case "L": { if (S.sim) { const I = S.pinCur(p.ref, p.pins[d.pins[0]]); if (isFinite(I) && Math.abs(I) > 1e-4) { const f = Math.min(1, 0.25 + 0.25 * Math.log10(Math.abs(I) / 1e-4)); g.save(); g.strokeStyle = "#26a69a"; g.globalAlpha = f; g.lineWidth = Math.max(1, 1.2 * Z);   // magnetic field grows with current
             for (const k of [1, 2]) { g.beginPath(); g.ellipse(cx, cy - 2 * Z, (w / 2 - 10 * Z) * (0.6 + 0.25 * k), (5 + 4 * k) * Z, 0, Math.PI, 2 * Math.PI); g.stroke(); } g.restore(); } }
           const n = 4; for (let i = 0; i < n; i++) { g.beginPath(); g.arc(x + 14 * Z + (w - 28 * Z) * (i + 0.5) / n, cy, (w - 28 * Z) / n / 2, Math.PI, 0); g.stroke(); } line([[x, cy], [x + 14 * Z, cy]]); line([[x + w - 14 * Z, cy], [x + w, cy]]); vlab(pv("L", "H")); break; }
-        case "POT": { const n = 6, a = x + 12 * Z, b = x + w - 12 * Z, f = Math.max(0, Math.min(1, +val("pos") / 100)) || 0, pts = [[x, y + 20 * Z], [a, cy]]; void pts; const yy = cy + 4 * Z, zz = [[x + 4 * Z, yy], [a, yy]];   // the wiper arrow follows the position
-          for (let i = 0; i < n; i++) zz.push([a + (b - a) * (i + 0.5) / n, yy + (i % 2 ? 4 : -4) * Z]); zz.push([b, yy], [x + w - 4 * Z, yy]); line(zz); const wx = a + (b - a) * f;
+        case "POT": { const n = 6, a = x + 17 * Z, b = x + w - 14 * Z, f = Math.max(0, Math.min(1, +val("pos") / 100)) || 0, pts = [[x, y + 20 * Z], [a, cy]]; void pts; const yy = cy + 4 * Z, zz = [[a, yy]];   // the wiper arrow follows the position
+          for (let i = 0; i < n; i++) zz.push([a + (b - a) * (i + 0.5) / n, yy + (i % 2 ? 4 : -4) * Z]); zz.push([b, yy]); line(zz); const wx = a + (b - a) * f;
           g.strokeStyle = "#fb8c00"; g.fillStyle = "#fb8c00"; g.lineWidth = Math.max(1.5, 2 * Z); line([[wx, y + 14 * Z], [wx, yy - 6 * Z]]); g.beginPath(); g.moveTo(wx, yy - 4 * Z); g.lineTo(wx - 3 * Z, yy - 9 * Z); g.lineTo(wx + 3 * Z, yy - 9 * Z); g.fill();
-          g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "center"; g.fillText(Math.round(f * 100) + " %", cx, y + h - 6 * Z); break; }
+          g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "center"; if (Z >= 0.6) g.fillText(Math.round(f * 100) + " %", cx, y + h - 4 * Z); break; }
         case "BAT": case "PSU": { line([[x, cy], [cx - 4 * Z, cy]]); line([[cx + 4 * Z, cy], [x + w, cy]]); g.lineWidth = Math.max(1.5, 2.2 * Z); line([[cx - 4 * Z, cy - 10 * Z], [cx - 4 * Z, cy + 10 * Z]]); g.lineWidth = Math.max(2.5, 4 * Z); line([[cx + 4 * Z, cy - 5 * Z], [cx + 4 * Z, cy + 5 * Z]]);
           const soc = p.props.soc != null ? +p.props.soc / 100 : NaN, I = S.sim ? -S.pinCur(p.ref, p.pins[d.pins[0]]) : NaN, lim = d.sym === "PSU" ? P.parseSI(String(val("I"))) : P.parseSI(String(val("Imax")));
           const lv = isFinite(soc) ? soc : isFinite(I) && lim > 0 ? Math.min(1, Math.abs(I) / lim) : NaN;   // charge left (cells) or the share of the current limit in use
           if (isFinite(lv)) { const bx = x + w - 16 * Z, bh = h - 8 * Z; g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(bx, y + 4 * Z, 8 * Z, bh); g.fillStyle = isFinite(soc) ? (lv < 0.2 ? "#e53935" : "#43a047") : (lv > 0.98 ? "#e53935" : "#fb8c00"); g.fillRect(bx + 1, y + 4 * Z + bh * (1 - lv), 8 * Z - 2, bh * lv); }
-          g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; g.fillText(d.sym === "PSU" ? "PSU" : "+", x + 4 * Z, y + 10 * Z); break; }
+          g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; if (Z >= 0.7) g.fillText(d.sym === "PSU" ? "PSU" : "+", x + 4 * Z, y + 10 * Z); break; }
         case "LCD": {   // the glass: 5×8 cells, backlight, contrast, cursor and blink as the controller has them
           const L = r && r.lcd, cols = p.props.size === "20×4" ? 20 : 16, rows = p.props.size === "20×4" ? 4 : 2, on = r && r.lcdOn && r.lcdOn(), bl = on && r.backlight(), k = on ? r.contrast() : 0;
           const gx = x + 40 * Z, gy = y + 18 * Z, gw = w - 48 * Z, gh = h - 30 * Z, cw = gw / cols, chh = gh / rows;
@@ -431,7 +438,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           break; }
         case "BUZZ": { g.beginPath(); g.arc(cx - 8 * Z, cy, 9 * Z, 0, 7); g.stroke(); const f = r && r.sound ? r.sound() : 0;
           if (f > 0) { const ph = (performance.now() / 350) % 1; g.save(); g.strokeStyle = "#fb8c00"; g.lineWidth = Math.max(1, 1.6 * Z); for (let k = 0; k < 3; k++) { const q = (k + ph) / 3; g.globalAlpha = 1 - q; g.beginPath(); g.arc(cx - 8 * Z, cy, (11 + q * 18) * Z, -0.7, 0.7); g.stroke(); } g.restore(); }
-          g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; g.fillText(f > 0 ? fmtSI(f, "Hz") : "BUZZ", x + 4 * Z, y + 10 * Z); break; }
+          g.font = Math.max(7, 8 * Z) + "px system-ui"; g.textAlign = "left"; g.fillStyle = ink; if (Z >= 0.7) g.fillText(f > 0 ? fmtSI(f, "Hz") : "BUZZ", x + 4 * Z, y + 10 * Z); break; }
         case "ARM": {   // pivot, arm at its real angle (0 = forward, + up), hand at the end
           const th = r && r.angle ? r.angle() : 0, px = cx - 6 * Z, py = cy + 4 * Z, L = 30 * Z, ex = px + L * Math.cos(th), ey = py - L * Math.sin(th);
           g.save(); g.lineCap = "round"; g.strokeStyle = dark ? "#cfd8dc" : "#78909c"; g.lineWidth = 6 * Z; line([[px, py], [ex, ey]]);
@@ -604,7 +611,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       side.querySelectorAll("[data-unwire]").forEach((b) => (b.onclick = () => disconnect(p.ref, b.dataset.unwire))); }
     function liveUi() { if (!S.proj) return; const sim = S.sim, sel = S.sel;
       if (sel && sel.ref) { const p = S.proj.parts.find((q) => q.ref === sel.ref), r = sim && sim.parts[sel.ref], ro = side.querySelector('[data-live="ro"]');
-        if (ro) { let L = []; L = r ? VIS.lines(LIB[p.type], p, r, sim) : []; ro.innerHTML = sim ? (L.length ? L.filter(Boolean).map((t) => `<div>${esc(t)}</div>`).join("") : "<div>–</div>") : `<div class="rb-tip">Run to see live values.</div>`; }
+        if (ro) { let L = []; L = r ? VIS.lines(LIB[p.type], p, r, sim) : []; ro.innerHTML = sim ? (L.length ? L.filter(Boolean).map((t) => `<div>${esc(VIS.neat(t))}</div>`).join("") : "<div>–</div>") : `<div class="rb-tip">Run to see live values.</div>`; }
         if (p) side.querySelectorAll("[data-pinv]").forEach((td) => { const n = p.pins[td.dataset.pinv]; const v = sim && n ? sim.netV(n) : NaN; td.textContent = isFinite(v) ? v.toFixed(2) : "–"; }); }
       if (sel && sel.net) { const b = side.querySelector('[data-live="netv"]'); if (b && sim) { const v = sim.netV(sel.net); b.textContent = isFinite(v) ? v.toFixed(3) + " V" : "–"; } }
       if (S.dock === "serial") updSerial(); else if (S.dock === "scope") drawScope(); else if (S.dock === "logic") drawLogic(); else if (S.dock === "warn") renderWarn();
@@ -736,7 +743,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const cb = document.querySelector(".ck-cur"); if (cb) { const h = cr ? `<b>A</b> ${fmtSI(cr.fA, "Hz")} · <b>B</b> ${fmtSI(cr.fB, "Hz")} · <b>Δf</b> ${fmtSI(cr.fB - cr.fA, "Hz")}` : ""; if (cb.innerHTML !== h) cb.innerHTML = h; cb.style.display = cr ? "" : "none"; }
       const tb = document.querySelector(".ck-meas"); if (tb) { const h = S.probes.length ? `<tr><th>net</th>${cr ? `<th>at A (${db ? "dBV" : "V"})</th><th>at B</th><th>Δ (B−A)${u}</th>` : ""}<th>peak f</th><th>peak (V pk)</th><th>peak (dBV)</th><th>DC</th><th title="harmonics 2 to 50 (or up to fs/2)">THD</th></tr>` + S.probes.map((n, i) => { const r = R[i]; return `<tr><td style="text-align:left;color:${COL[i]}">${esc(n)}</td>${cr ? `<td>${f3(cr.vA[i])}</td><td>${f3(cr.vB[i])}</td><td>${f3(cr.vB[i] - cr.vA[i])}</td>` : ""}${r ? `<td>${fmtSI(r.f1, "Hz")}</td><td>${r.a1.toFixed(3)}</td><td>${(20 * Math.log10(Math.max(r.a1, 1e-12) / Math.SQRT2)).toFixed(1)}</td><td>${fmtSI(r.dc, "V")}</td><td>${isFinite(r.thd) ? (r.thd * 100).toFixed(1) + " %" : '<span title="Too few periods in the window to separate the harmonics: widen the window">– (widen window)</span>'}</td>` : `<td colspan="5">${S.sim ? "not enough data in the window yet" : "run to measure"}</td>`}</tr>`; }).join("") : ""; if (tb.__h !== h) { tb.innerHTML = h; tb.__h = h; } } }
     function drawScope() { const c = dbody.querySelector(".ck-scope"); if (!c) return; const W = c.clientWidth || 400, H = c.clientHeight || 160, dpr = Math.min(2, window.devicePixelRatio || 1); if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
-      const g = c.getContext("2d"), dark = document.body.classList.contains("dark"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = dark ? "#0a1118" : "#0f1b24"; g.fillRect(0, 0, W, H);
+      const g = c.getContext("2d"), dark = document.body.matches(".dark, .theme-dark"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = dark ? "#0a1118" : "#0f1b24"; g.fillRect(0, 0, W, H);
       if (SC().view === "fft") return drawSpec(g, W, H);
       const sc = SC(), sp = scopeSpan(), ws = S.probes.map((n) => traceWin(n, sp.t0, sp.t1)); let y0 = 0, y1 = 0.5;
       if (sc.ymode === "man" && sc.ymax > sc.ymin) { y0 = sc.ymin; y1 = sc.ymax; } else { for (const w of ws) if (w) for (const v of w.v) { y0 = Math.min(y0, v); y1 = Math.max(y1, v); } y1 += (y1 - y0) * 0.08; }
@@ -772,7 +779,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function renderLogic() { dbody.innerHTML = `<div class="rb-row">${probeOpts()}<label class="rb-f" style="flex-direction:row;align-items:center;gap:6px">Window<select data-win>${WINS.map(([v, t]) => `<option value="${v}" ${S.win === v ? "selected" : ""}>${t}</option>`).join("")}</select></label><select data-bf aria-label="Bus filter"><option value="">all buses</option>${["I2C", "SPI", "UART", "CAN", "1-Wire", "RS-485"].map((b) => `<option ${S.busF === b ? "selected" : ""}>${b}</option>`).join("")}</select><button class="btn" data-csvb>Bus log CSV</button></div>
         <canvas class="ck-la"></canvas><div class="ck-bus"></div>`; wireProbeUi(); dbody.querySelector("[data-win]").onchange = (e) => { S.win = +e.target.value; drawLogic(); }; dbody.querySelector("[data-bf]").onchange = (e) => { S.busF = e.target.value; drawLogic(); }; dbody.querySelector("[data-csvb]").onclick = () => csvBus(); drawLogic(); }
     function drawLogic() { const c = dbody.querySelector(".ck-la"); if (!c) return; const n = Math.max(1, S.probes.length), W = c.clientWidth || 400, H = Math.max(60, n * 30 + 20), dpr = Math.min(2, window.devicePixelRatio || 1); c.style.height = H + "px"; if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
-      const g = c.getContext("2d"), dark = document.body.classList.contains("dark"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = dark ? "#0a1118" : "#10161c"; g.fillRect(0, 0, W, H); g.font = "11px system-ui";
+      const g = c.getContext("2d"), dark = document.body.matches(".dark, .theme-dark"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = dark ? "#0a1118" : "#10161c"; g.fillRect(0, 0, W, H); g.font = "11px system-ui";
       const L = 70; S.probes.forEach((nn, i) => { const w = traceWin(nn), yb = 12 + i * 30 + 22, yt = yb - 16; g.fillStyle = COL[i]; g.textAlign = "left"; g.fillText(nn.slice(0, 10), 4, yb - 4); if (!w) return; let mx = 0; for (const v of w.v) mx = Math.max(mx, v); const th = Math.max(0.8, mx / 2), X1 = (t) => L + (t - w.t0) / (w.t1 - w.t0) * (W - L - 6);
         g.strokeStyle = COL[i]; g.lineWidth = 1.5; g.beginPath(); let last = null; for (let k = 0; k < w.t.length; k++) { const hi = w.v[k] > th, x = X1(Math.max(w.t0, w.t[k])), y = hi ? yt : yb; if (last == null) g.moveTo(x, y); else if (hi !== last) { g.lineTo(x, last ? yt : yb); g.lineTo(x, y); } last = hi; } g.lineTo(W - 6, last ? yt : yb); g.stroke(); });
       if (!S.probes.length) { g.fillStyle = "#8fb3c9"; g.fillText("Add nets to see their logic levels (threshold: half the signal's high level).", 10, 30); }

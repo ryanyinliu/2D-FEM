@@ -793,15 +793,15 @@ input[type="checkbox"], input[type="radio"] { min-width: 24px; min-height: 24px;
 .rb-side .btn.pri, .ck-side .btn.pri { background: var(--acc); color: #fff; border-color: var(--acc); }
 @media (max-width: 760px), (orientation: portrait) and (max-width: 1000px) {
   .rb-main { flex-direction: column; } .rb-stage { flex: 0 0 42vh; } .rb-side { flex: 1 1 auto; border-left: 0; border-top: 1px solid var(--line); } }
-body.dark .rb-root, body.dark .ck-root { background: #0b121a; }
+body:is(.dark, .theme-dark) .rb-root, body:is(.dark, .theme-dark) .ck-root { background: #0b121a; }
 
 /* ---------------- Circuit Lab */
 .ck-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
 .ck-b { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 9px; padding: 8px 12px; font-size: 14px; min-height: 40px; min-width: 40px; cursor: pointer; }
-.ck-b:hover { background: rgba(255,255,255,.2); } .ck-run.on { background: #e53935; } .ck-run { background: #2e7d32; font-weight: 600; }
+@media (hover: hover) { .ck-b:hover { background: rgba(255,255,255,.2); } } .ck-run.on { background: #e53935; } .ck-run { background: #2e7d32; font-weight: 600; }
 .ck-sep { width: 1px; height: 26px; background: rgba(255,255,255,.25); margin: 0 4px; }
 .ck-speed { border-radius: 8px; padding: 8px; min-height: 40px; font-size: 14px; width: auto; flex: 0 0 auto; }
-.ck-time { color: #e3f2fd; font: 600 13px ui-monospace, Menlo, monospace; min-width: 120px; }
+.ck-time { color: #e3f2fd; font: 600 13px ui-monospace, Menlo, monospace; min-width: 100px; flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ck-main { flex: 1 1 auto; display: flex; min-height: 0; }
 .ck-lib { display: none; flex: 0 0 300px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--surface); padding: 8px; }
 .ck-libon .ck-lib { display: block; }
@@ -812,7 +812,7 @@ body.dark .rb-root, body.dark .ck-root { background: #0b121a; }
 .ck-item small { color: var(--mut); display: block; margin: 2px 0; } .ck-item .btn { padding: 8px 12px; min-height: 40px; font-size: 14px; }
 .ck-fid { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; margin-left: 6px; white-space: nowrap; vertical-align: middle; }
 .ck-fid.v { background: #e8f5e9; color: #1b5e20; } .ck-fid.d { background: #fff3e0; color: #8d4a00; }
-body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d { background: #3b2a12; color: #ffcc80; }
+body:is(.dark, .theme-dark) .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body:is(.dark, .theme-dark) .ck-fid.d { background: #3b2a12; color: #ffcc80; }
 .ck-disc { font-size: 12px; color: var(--mut); line-height: 1.4; }
 .ck-stage { flex: 1 1 auto; position: relative; min-width: 0; }
 .ck-cv { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
@@ -831,7 +831,7 @@ body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d
 .ck-dtabs button.on { color: var(--ink); border-bottom-color: var(--acc); font-weight: 600; }
 .ck-badge { background: #e53935; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; }
 .ck-dbody { flex: 1; overflow: auto; padding: 6px 10px; min-height: 0; }
-.ck-crow select { font-size: 14px; padding: 8px; border-radius: 8px; min-height: 40px; } .ck-cmsg { font-size: 12.5px; } .ck-cmsg.ok { color: #2e7d32; } .ck-cmsg.bad { color: #c62828; font-family: ui-monospace, Menlo, monospace; }
+.ck-crow select { border: 1px solid var(--field-border); background: var(--surface); color: var(--ink); font-size: 14px; padding: 8px; border-radius: 8px; min-height: 40px; } .ck-cmsg { font-size: 12.5px; } .ck-cmsg.ok { color: #2e7d32; } .ck-cmsg.bad { color: #c62828; font-family: ui-monospace, Menlo, monospace; }
 .ck-ed { display: flex; height: calc(100% - 46px); min-height: 140px; border: 1px solid var(--soft-line); border-radius: 8px; overflow: hidden; font: 13px/17px ui-monospace, Menlo, Consolas, monospace; }
 .ck-ln { margin: 0; padding: 6px 6px 6px 4px; text-align: right; color: var(--mut); background: var(--surface2); overflow: hidden; user-select: none; min-width: 30px; font: inherit; }
 .ck-code { flex: 1; border: 0; resize: none; padding: 6px 8px; font: inherit; background: var(--surface); color: var(--ink); outline: none; white-space: pre; tab-size: 4; }
@@ -860,7 +860,7 @@ body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d
 .ck-pins { display: flex; flex-wrap: wrap; gap: 4px; } .ck-pins span { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--soft-line); border-radius: 6px; padding: 1px 6px; } .ck-pins i { color: var(--mut); font-style: normal; margin-right: 4px; }
 @media (max-width: 760px) {
   .ck-main { flex-direction: column; } .ck-stage { flex: 1 1 46vh; min-height: 220px; } .ck-side { flex: 0 0 auto; max-height: 30vh; border-left: 0; border-top: 1px solid var(--line); }
-  .ck-libon .ck-lib { position: absolute; z-index: 5; inset: 92px 0 0 0; flex: none; } .ck-dock { height: 34vh; } .ck-time { min-width: 0; font-size: 13px; } .ck-b { padding: 8px; font-size: 14px; min-height: 40px; }
+  .ck-libon .ck-lib { position: absolute; z-index: 5; inset: var(--ckbar, 58px) 0 0 0; flex: none; } .ck-dock { height: 34vh; } .ck-time { min-width: 0; font-size: 13px; } .ck-b { padding: 8px; font-size: 14px; min-height: 40px; }
   .ck-bar { gap: 4px; padding: 4px 6px; } .ck-bar .rb-title { display: none; } .ck-bar .rb-back { padding: 8px 12px; min-height: 40px; } .ck-tools { gap: 4px; } .ck-sep { display: none; }
   .ck-speed { max-width: 112px; min-height: 40px; padding: 4px 8px; font-size: 14px; } .ck-side { max-height: 32vh; }
 }
@@ -885,7 +885,8 @@ body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d
 @media (pointer: coarse) { .ck-b, .ck-dtabs button, .ck-item .btn, .ck-side .btn, .ck-speed, .ck-lib select, .ck-side .rb-f input, .ck-side .rb-f select, .ck-ev input { min-height: 44px; } .ck-mini { min-height: 44px; min-width: 44px; } }
 .ck-env.rb-sl > span:first-child { font: 14px system-ui, sans-serif; text-align: left; color: var(--ink); }
 .ck-dtabs button { flex: 0 0 auto; }
-@media (max-width: 760px) { .ck-bar { flex-wrap: nowrap; } .ck-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; } .ck-tools::-webkit-scrollbar { display: none; } .ck-tools > * { flex: 0 0 auto; } }
+@media (max-width: 760px) { .ck-bar { flex-wrap: nowrap; } .ck-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; } .ck-tools::-webkit-scrollbar { display: none; } .ck-tools > * { flex: 0 0 auto; }
+  .ck-tools .ck-run { order: -1; position: sticky; left: 0; z-index: 2; min-width: 84px; box-shadow: 0 0 0 3px #12324a; } }   /* Run / Pause is always in reach */
 /* custom part editor (Python) */
 .ck-newpy { width: 100%; margin-bottom: 8px; min-height: 44px; }
 .ck-pyed { position: fixed; inset: 0; z-index: 965; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
@@ -922,3 +923,10 @@ body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d
 .ck-lock .btn { flex: none; min-height: 40px; }
 .ck-locked .rb-side :disabled, .ck-locked .ck-side :disabled, .ck-locked .ck-list :disabled { opacity: .5; cursor: not-allowed; }
 .ck-locked .ck-val .ck-live { display: none; }
+body.theme-dark .ck-cmsg.ok, body.theme-dark .ck-checks .ok { color: #81c784; } body.theme-dark .ck-cmsg.bad, body.theme-dark .ck-checks .bad, body.theme-dark .ck-verr, body.theme-dark .ck-bt tr.bad td { color: #ef9a9a; }
+:where(body.theme-dark) a { color: #90caf9; }
+/* the drawing sheet stays light in the dark theme: keep its hint dark enough to read */
+body.theme-dark #stage:not(.dark-bg) .hint { color: #4a5968; }
+@media (max-width: 430px) { #tabs button { font-size: 12.5px; padding: 0 1px; } #tabs button b { width: 17px; height: 17px; font-size: 11px; margin-right: 2px; } }
+body.theme-dark .fab { color: var(--ink); }
+.te-tpl { padding-left: 12px; padding-right: 10px; } .te-tpl b { font-size: 14px; }

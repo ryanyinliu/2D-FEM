@@ -41,6 +41,8 @@
     let sup = 0; for (const n of Object.values(p.pins || {})) { const v = n ? sim.netV(n) : NaN; if (isFinite(v)) sup = Math.max(sup, v); }
     for (const k of d.pins) { const n = p.pins[k]; if (!n || !OUTS.test(k)) continue; const v = sim.netV(n); if (!isFinite(v)) continue; t.push(dig ? `${k} ${v > sup / 2 && v > 0.5 ? "high" : "low"}` : `${k} ${v.toFixed(2)} V`); if (t.length >= 4) break; }
     return t.join(" · "); };
+  /* numbers as people read them: no negative zero, a real minus sign */
+  V.neat = (t) => String(t).replace(/(^|[^\w.)-])-(0(?:\.0+)?)(?![\d.])/g, "$1$2").replace(/(^|[\s(=~≈·,])-(?=\d)/g, "$1−");
   V.lines = function (d, p, r, sim) { let ro = []; if (r && r.readout) { try { ro = r.readout().filter(Boolean).map(String); } catch (e) { ro = []; } }
     if (r && !ro.length && d.cat !== "Microcontrollers") { const t = V.pinsText(d, p, sim); if (t) ro = [t]; }
     let s = V.sense(d, p, r); if (s && ro.length) { const a = ro[0]; if (/hPa|mbar/.test(a) && /°C/.test(a)) s = s.split(" · ").filter((q) => !/°C|%RH/.test(q)).join(" · "); if ((/^-?[\d.]+ °C$/.test(s) && /^\S+ °C/.test(a) && !/last/.test(a)) || (/^target/.test(s) && a.startsWith(s))) s = ""; }   // the live text already says it
@@ -53,13 +55,14 @@
   V.kind = (d) => KIND[base(d)] || null;
   /* heat colour, -10 °C blue … 25 °C green … 80 °C red */
   V.heat = (T) => { const f = Math.max(0, Math.min(1, (T + 10) / 90)); return `hsl(${Math.round(215 - 215 * f)}, 75%, 45%)`; };
-  V.glyph = function (g, d, p, r, x, y, w, h, Z, dark, time) { const kind = KIND[base(d)]; if (!kind || h < 40) return false;
+  V.glyph = function (g, d, p, r, x, y, w, h, Z, dark, time) { const kind = KIND[base(d)]; if (!kind || h < 24) return false;
     const n = d.pins.length, nl = Math.ceil(n / 2), len = (a) => 6 + 5.3 * a.reduce((m, s) => Math.max(m, s.length), 0), L = len(d.pins.slice(0, nl)), Rr = len(d.pins.slice(nl)), free = w / Z - L - Rr;
     const top = 14, R = Math.max(8, Math.min(free / 2, (h / Z - top - 4) / 2, 20)), cx = x + (L + free / 2) * Z, cy = y + (top + (h / Z - top - 4) / 2) * Z, pr = (k) => num(d, p, k);
     const ink = dark ? "#cfd8dc" : "#455a64", hot = "#fb8c00", water = "#29b6f6", soft = dark ? "#37474f" : "#dfe6ea";
     g.save(); g.translate(cx, cy); g.scale(R * Z / 16, R * Z / 16); g.lineWidth = 1.6; g.strokeStyle = ink; g.fillStyle = ink; g.lineCap = "round"; g.lineJoin = "round";
     const ln = (...a) => { g.beginPath(); for (let i = 0; i < a.length; i += 2) g[i ? "lineTo" : "moveTo"](a[i], a[i + 1]); g.stroke(); }, disc = (a, b, q, f, s) => { g.beginPath(); g.arc(a, b, q, 0, 7); if (f) { g.fillStyle = f; g.fill(); } if (s) { g.strokeStyle = s; g.stroke(); } };
-    const word = (t, a, b, s = 7, c = ink) => { g.fillStyle = c; g.font = `600 ${s}px system-ui, sans-serif`; g.textAlign = "center"; g.fillText(t, a, b); };
+    const word = (t, a, b, s = 7, c = ink) => { if (s * R * Z / 16 < 5) return;   // too small to read: the picture alone
+      g.fillStyle = c; g.font = `600 ${s}px system-ui, sans-serif`; g.textAlign = "center"; g.fillText(t, a, b); };
     const waves = (a, b, dir, k, c) => { g.save(); g.strokeStyle = c; for (let i = 0; i < 3; i++) { const q = ((i + time * 1.5) % 3) / 3; g.globalAlpha = (1 - q) * k; g.beginPath(); g.arc(a, b, 3 + 11 * q, dir - 0.6, dir + 0.6); g.stroke(); } g.restore(); };
     if (kind === "temp") { const open = base(d) === "MAX6675" && yes(prop(d, p, "open")), T = pr("T"), q = d.props.find((s) => s.k === "T") || {}, lo = q.min != null ? q.min : -40, hi = Math.min(q.max != null ? q.max : 125, 125), f = open ? 0 : Math.max(0, Math.min(1, (T - lo) / (hi - lo))), c = V.heat(T);
       g.beginPath(); g.arc(-8, 10, 5, -0.9, Math.PI + 0.9); g.lineTo(-11, -12); g.arc(-8, -12, 3, Math.PI, 0); g.closePath(); g.fillStyle = dark ? "#102027" : "#fff"; g.fill(); g.stroke(); disc(-8, 10, 3.4, c); g.fillStyle = c; g.fillRect(-9.5, 9 - 19 * f, 3, 19 * f);

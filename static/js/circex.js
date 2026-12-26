@@ -874,9 +874,9 @@ void loop() {
       Object.assign(pt("M1", "BLDC", { U: "PU", V: "PV", W: "PW" }, { model: "42BSB81-48-01 (48 V, 60 W, 4 pole pairs)", Jl: "1e-5", load: "0" }, [4, 0]), { xy: [720, 20] }),
       Object.assign(pt("U3", "AS5600", { VDD5V: "V33", VDD3V3: "V33", GND: "GND", SDA: "SDA", SCL: "SCL", DIR: "GND" }, { shaft: "M1", gap: "1.5" }, [4, 2]), { xy: [150, 410] }),
       Object.assign(pt("RV1", "POT", { 1: "GND", W: "POT", 3: "V33" }, { R: "10k", pos: "75" }, [3, 1]), { xy: [200, 190] }),
-      Object.assign(pt("R1", "R", { 1: "V33", 2: "SDA" }, { R: "2.2k" }, [3, 2]), { xy: [200, 290] }), Object.assign(pt("R2", "R", { 1: "V33", 2: "SCL" }, { R: "2.2k" }, [3, 3]), { xy: [200, 340] }),
+      Object.assign(pt("R1", "R", { 1: "V33", 2: "SDA" }, { R: "2.2k" }, [3, 2]), { xy: [200, 284] }), Object.assign(pt("R2", "R", { 1: "V33", 2: "SCL" }, { R: "2.2k" }, [3, 3]), { xy: [200, 344] }),
       Object.assign(pt("R3", "R", { 1: "V33", 2: "NFLT" }, { R: "10k" }, [3, 4]), { xy: [620, -60] }),
-      Object.assign(pt("R4", "R", { 1: "VM", 2: "VSNS" }, { R: "100k" }, [1, 4]), { xy: [200, -60] }), Object.assign(pt("R5", "R", { 1: "GND", 2: "VSNS" }, { R: "5.1k" }, [1, 5]), { xy: [200, -10] }),
+      Object.assign(pt("R4", "R", { 1: "VM", 2: "VSNS" }, { R: "100k" }, [1, 4]), { xy: [200, -80] }), Object.assign(pt("R5", "R", { 1: "GND", 2: "VSNS" }, { R: "5.1k" }, [1, 5]), { xy: [200, -10] }),
       Object.assign(pt("C1", "C", { 1: "VM", 2: "GND" }, { C: "470u", V: "63" }, [2, 4]), { xy: [640, 190] }),
       Object.assign(pt("B1", "PSU", { "+": "VM", "-": "GND" }, { V: "48", I: "3", sink: "no" }, [2, 5]), { xy: [640, 280] }), Object.assign(pt("G1", "GND", { G: "GND" }, {}, [3, 5]), { xy: [780, 330] })],
     probes: ["VM", "PU"] });

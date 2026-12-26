@@ -26,7 +26,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth || 300, H = cv.clientHeight || 160;
     if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const dark = document.body.classList.contains("dark"), ink = dark ? "#cfd8e3" : "#33404d", grid = dark ? "#2b3a4a" : "#e3e8ee";
+    const dark = document.body.matches(".dark, .theme-dark"), ink = dark ? "#cfd8e3" : "#33404d", grid = dark ? "#2b3a4a" : "#e3e8ee";
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const s of series) for (let i = 0; i < s.x.length; i++) { const x = o.logx ? Math.log10(s.x[i]) : s.x[i], y = s.y[i]; if (!isFinite(x) || !isFinite(y)) continue; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     if (o.ylim) { y0 = o.ylim[0]; y1 = o.ylim[1]; } if (o.xlim) { x0 = o.xlim[0]; x1 = o.xlim[1]; }
@@ -76,7 +76,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const cv = root.querySelector(".rb-cv"), side = root.querySelector(".rb-side"), hud = root.querySelector(".rb-hud");
     const L = { draw: () => draw() }, V = View(cv, L);
     root.querySelector(".rb-back").onclick = () => { stop(); root.remove(); window.removeEventListener("resize", onRs); if (onExit) onExit(); };
-    root.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; stop(); render(); }));
+    root.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; stop(); render(); b.scrollIntoView({ block: "nearest", inline: "nearest" }); }));
     const onRs = () => draw(); window.addEventListener("resize", onRs);
     function stop() { cancelAnimationFrame(S.anim); S.anim = null; S.play = 0; }
     function load(key) { S.key = key; S.robot = RB.lib[key](); S.q = S.robot.q0.slice(); S.qGoal = S.robot.q0.map((x, i) => x + (S.robot.links[i].type === "P" ? 0.05 : 0.5)); S.ws = null; S.sim = null; S.tauUser = null;
@@ -89,7 +89,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
       if (!V.scale || !isFinite(V.scale)) V.scale = 0.42 * Math.min(W, H) / r.reach();
       const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-      const dark = document.body.classList.contains("dark"); g.fillStyle = dark ? "#0f1720" : "#f7f9fb"; g.fillRect(0, 0, W, H);
+      const dark = document.body.matches(".dark, .theme-dark"); g.fillStyle = dark ? "#0f1720" : "#f7f9fb"; g.fillRect(0, 0, W, H);
       if (S.tab === "bal") return drawCartPole(g, W, H, dark);
       const P = (p) => V.toScreen(p), reach = r.reach();
       // floor grid
@@ -106,7 +106,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       g.lineCap = "round"; g.lineJoin = "round";
       for (let i = 0; i + 1 < pts.length; i++) { const a = P(pts[i]), b = P(pts[i + 1]); if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5) continue; g.strokeStyle = dark ? "#90a4ae" : "#546e7a"; g.lineWidth = 12; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.strokeStyle = dark ? "#cfd8dc" : "#b0bec5"; g.lineWidth = 7; g.stroke(); }
       // base
-      const b0 = P(pts[0]); g.fillStyle = dark ? "#37474f" : "#455a64"; g.fillRect(b0[0] - 18, b0[1] - 4, 36, 10);
+      const b0 = P(pts[0]); g.fillStyle = dark ? "#78909c" : "#455a64"; g.fillRect(b0[0] - 18, b0[1] - 4, 36, 10);
       // joints and frames
       const ax = reach * 0.08;
       for (let i = 0; i < F.length - 1; i++) { const T = F[i], o = pts[i], s = P(o); const jt = i < r.n ? r.links[i].type : null;
@@ -118,7 +118,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       g.fillStyle = "#fb8c00"; g.beginPath(); g.arc(ts[0], ts[1], 5, 0, 7); g.fill();
       // manipulability ellipse (velocity) at the tool
       if (S.tab === "jac") { const J = r.jacobian(q), Jv = [J[0], J[1], J[2]], Sv = RB.la.svd(Jv), sc = reach * 0.25 / Math.max(Sv.s[0], 1e-9);
-        g.strokeStyle = "#8e24aa"; g.lineWidth = 2; g.beginPath(); for (let k = 0; k <= 64; k++) { const t = 2 * Math.PI * k / 64; let p;
+        g.strokeStyle = dark ? "#ce93d8" : "#8e24aa"; g.lineWidth = 2; g.beginPath(); for (let k = 0; k <= 64; k++) { const t = 2 * Math.PI * k / 64; let p;
           if (r.planar) { const U = Sv.U; p = [to[0] + sc * (Sv.s[0] * Math.cos(t) * U[0][0] + Sv.s[1] * Math.sin(t) * U[1][0]), to[1] + sc * (Sv.s[0] * Math.cos(t) * U[0][1] + Sv.s[1] * Math.sin(t) * U[1][1]), to[2]]; }
           else { const U = Sv.U; p = [0, 1, 2].map((d) => to[d] + sc * (Sv.s[0] * Math.cos(t) * U[0][d] + Sv.s[1] * Math.sin(t) * U[1][d])); }
           const s2 = P(p); if (k) g.lineTo(s2[0], s2[1]); else g.moveTo(s2[0], s2[1]); } g.stroke();
@@ -129,7 +129,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (S.target && (S.tab === "arm" || S.tab === "jac")) { const s = P(S.target); g.strokeStyle = "#e53935"; g.lineWidth = 2; g.beginPath(); g.arc(s[0], s[1], 10, 0, 7); g.moveTo(s[0] - 14, s[1]); g.lineTo(s[0] + 14, s[1]); g.moveTo(s[0], s[1] - 14); g.lineTo(s[0], s[1] + 14); g.stroke(); }
       // torque bars
       if (S.tab === "dyn") { const tau = S.tauShow || r.gravity(q); tau.forEach((t, i) => { const jo = r.modified ? pts[i + 1] : pts[i], s = P(jo), tm = r.links[i].motor ? r.links[i].motor.tmax : Math.max(...tau.map(Math.abs), 1e-9), h = 40 * Math.max(-1.2, Math.min(1.2, t / tm));
-        g.fillStyle = Math.abs(t) > tm ? "#e53935" : "#43a047"; g.fillRect(s[0] + 12, s[1] - Math.max(0, h), 7, Math.abs(h)); g.fillStyle = dark ? "#cfd8e3" : "#33404d"; g.font = "11px system-ui"; g.textAlign = "left"; g.fillText(f3(t, 2) + " N·m", s[0] + 22, s[1] - h / 2 + 4); }); }
+        g.fillStyle = Math.abs(t) > tm ? "#e53935" : "#43a047"; g.fillRect(s[0] + 12, s[1] - Math.max(0, h), 7, Math.abs(h)); g.fillStyle = dark ? "#cfd8e3" : "#33404d"; g.font = "11px system-ui"; g.textAlign = "left"; g.fillText(f3(t, 2) + " N·m", s[0] + 24, s[1] + 18); }); }
     }
 
     /* ---------------- IK by dragging (planar robots, or any robot in the current view plane) */
@@ -307,7 +307,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           <p><b>Bode</b>: gain margin = how much the gain can grow before instability, phase margin = 180° + phase at the crossover; ≥ 45° is a good target.</p>`)}`;
       bindPick();
       const opts = () => { const o = side.querySelector("#rbTo"), t = tn.method;
-        o.innerHTML = t === "pole" ? `<div class="rb-row"><label class="rb-f">ω<sub>n</sub> rad/s <input id="rbWn" value="${tn.wn}"></label><label class="rb-f">ζ <input id="rbZe" value="${tn.zeta}"></label><label><input type="checkbox" id="rbWi"${tn.withI ? " checked" : ""}> add integral</label></div>`
+        o.innerHTML = t === "pole" ? `<div class="rb-row"><label class="rb-f"><span>ω<sub>n</sub> rad/s</span><input id="rbWn" value="${tn.wn}"></label><label class="rb-f">ζ <input id="rbZe" value="${tn.zeta}"></label><label><input type="checkbox" id="rbWi"${tn.withI ? " checked" : ""}> add integral</label></div>`
           : t === "zn" || t === "znx" || t === "relay" ? `<div class="rb-row"><label class="rb-f">loop delay ms <input id="rbDe" value="${tn.delay * 1000}"></label>${t === "zn" ? `<label class="rb-f">rule ${sel("rbRu", [["classic", "classic PID"], ["P", "P"], ["PI", "PI"], ["PD", "PD"], ["pessen", "Pessen integral"], ["some", "some overshoot"], ["none", "no overshoot"]], tn.rule)}</label>` : ""}</div>`
           : t === "fopdt" ? `<div class="rb-row"><label class="rb-f">sensor delay ms <input id="rbDe" value="${tn.delay * 1000}"></label><label class="rb-f">SIMC τ<sub>c</sub> s <input id="rbTc" value="${tn.tc}"></label></div>`
           : t === "lqr" ? `<div class="rb-row"><label class="rb-f">max angle error rad <input id="rbQx" value="${tn.qx || 0.05}"></label><label class="rb-f">max speed error rad/s <input id="rbQv" value="${tn.qv || 1}"></label><label class="rb-f">max torque N·m <input id="rbUm" value="${tn.um || (isFinite(m.tmax) ? m.tmax : 20)}"></label></div>` : `<p class="rb-tip">Minimises ∫ t·|e| dt of a 0.2 rad step plus a penalty on overshoot and on hitting the torque limit (takes a few seconds).</p>`;
@@ -374,7 +374,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function drawCartPole(g, W, H, dark) { const x = S.cp.x || [0, 0, 0, 0], s = Math.min(W, H) / 1.4, cx = W / 2 + x[0] * s, gy = H * 0.7;
       g.strokeStyle = dark ? "#546e7a" : "#90a4ae"; g.lineWidth = 2; g.beginPath(); g.moveTo(0, gy + 22); g.lineTo(W, gy + 22); g.stroke();
       for (let k = -10; k <= 10; k++) { const xx = W / 2 + k * 0.1 * s; g.beginPath(); g.moveTo(xx, gy + 22); g.lineTo(xx, gy + 28); g.stroke(); }
-      g.fillStyle = "#1e88e5"; g.fillRect(cx - 0.08 * s, gy - 0.04 * s, 0.16 * s, 0.07 * s); g.fillStyle = "#37474f"; [-0.05, 0.05].forEach((d) => { g.beginPath(); g.arc(cx + d * s, gy + 0.035 * s + 4, 7, 0, 7); g.fill(); });
+      g.fillStyle = "#1e88e5"; g.fillRect(cx - 0.08 * s, gy - 0.04 * s, 0.16 * s, 0.07 * s); g.fillStyle = document.body.matches(".dark, .theme-dark") ? "#90a4ae" : "#37474f"; [-0.05, 0.05].forEach((d) => { g.beginPath(); g.arc(cx + d * s, gy + 0.035 * s + 4, 7, 0, 7); g.fill(); });
       const l = 0.3 * s * 1.6, tx = cx + l * Math.sin(x[1]), ty = gy - 0.04 * s - l * Math.cos(x[1]); g.strokeStyle = "#e53935"; g.lineWidth = 8; g.lineCap = "round"; g.beginPath(); g.moveTo(cx, gy - 0.04 * s); g.lineTo(tx, ty); g.stroke();
       g.fillStyle = "#fb8c00"; g.beginPath(); g.arc(cx, gy - 0.04 * s, 6, 0, 7); g.fill();
       const u = S.cp.u || 0; g.strokeStyle = "#43a047"; g.lineWidth = 4; g.beginPath(); g.moveTo(cx, gy - 0.005 * s); g.lineTo(cx + u * 6, gy - 0.005 * s); g.stroke(); }
