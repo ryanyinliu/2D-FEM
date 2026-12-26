@@ -93,6 +93,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     vm: { label: "σvM", cmap: "turbo", q: "stress" }, disp: { label: "|u|", cmap: "viridis", q: "length" }, ux: { label: "uₓ", cmap: "coolwarm", sym: true, q: "length" }, uy: { label: "u_y", cmap: "coolwarm", sym: true, q: "length" },
     sxx: { label: "σₓ", cmap: "balance", q: "stress" }, syy: { label: "σ_y", cmap: "balance", q: "stress" }, sxy: { label: "τ", cmap: "balance", q: "stress" }, s1: { label: "σ₁", cmap: "balance", q: "stress" }, s2: { label: "σ₂", cmap: "balance", q: "stress" }, stt: { label: "σθ", cmap: "balance", q: "stress" }, sf: { label: "SF", cmap: "rainbow", q: "ratio" },
     mach: { label: "M", cmap: "turbo", q: "ratio" }, rho: { label: "ρ", cmap: "viridis", q: "density" }, schlieren: { label: "schlieren", cmap: "gray", q: "ratio" }, pt: { label: "p₀", cmap: "magma", q: "pressure" },
+    // reacting gas
+    hrr: { label: "q̇", cmap: "inferno", q: "volheat" }, Yf: { label: "Y_F", cmap: "viridis", q: "ratio" }, Yo: { label: "Y_O₂", cmap: "viridis", q: "ratio" }, Yp: { label: "Y_P", cmap: "magma", q: "ratio" },
+    phi: { label: "φ", cmap: "coolwarm", q: "ratio" }, Z: { label: "Z", cmap: "viridis", q: "ratio" }, no: { label: "NO", cmap: "inferno", q: "ratio" }
   };
 
   // ---------------------------------------------------------- view

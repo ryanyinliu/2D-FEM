@@ -599,9 +599,6 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   }
   const Z0 = (gm, Yf, Yo) => Math.min(1, Math.max(0, (gm.s * Yf - Yo + gm.YoAir) / (gm.s + gm.YoAir)));
   if (FS.Solver) { ReactSolver.prototype.locator = FS.Solver.prototype.locator; ReactSolver.prototype.locate = FS.Solver.prototype.locate; }
-  if (FS.FIELD_INFO) Object.assign(FS.FIELD_INFO, {
-    hrr: { label: "q̇", cmap: "inferno", q: "volheat" }, Yf: { label: "Y_F", cmap: "viridis", q: "ratio" }, Yo: { label: "Y_O₂", cmap: "viridis", q: "ratio" }, Yp: { label: "Y_P", cmap: "magma", q: "ratio" },
-    phi: { label: "φ", cmap: "coolwarm", q: "ratio" }, Z: { label: "Z", cmap: "viridis", q: "ratio" }, no: { label: "NO", cmap: "inferno", q: "ratio" } });
   FS.applyReactDefaults = () => {};
   FS.hllcG = hllc;
   FS.ReactSolver = ReactSolver;

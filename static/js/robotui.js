@@ -49,11 +49,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
   /* ---------------------------------------------------------------- 3D view */
   function View(cv, lab) {
-    const V = { yaw: -0.6, pitch: 0.45, zoom: 1, pan: [0, 0], cv };
+    const V = { yaw: -0.6, pitch: 0.45, zoom: 1, pan: [0, 0], mid: 0.62, cv };
     V.proj = (p) => { const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), cp = Math.cos(V.pitch), sp = Math.sin(V.pitch);
       const x1 = cy * p[0] - sy * p[1], y1 = sy * p[0] + cy * p[1], z1 = p[2]; const sx = x1, sz = cp * z1 - sp * y1, depth = sp * z1 + cp * y1; return [sx, sz, depth]; };
-    V.toScreen = (p) => { const W = cv.clientWidth, H = cv.clientHeight, s = V.scale * V.zoom, q = V.proj(p); return [W / 2 + V.pan[0] + s * q[0], H * 0.62 + V.pan[1] - s * q[1], q[2]]; };
-    V.fromScreen2D = (sx, sy) => { const W = cv.clientWidth, H = cv.clientHeight, s = V.scale * V.zoom; return [(sx - W / 2 - V.pan[0]) / s, -(sy - H * 0.62 - V.pan[1]) / s]; };
+    V.toScreen = (p) => { const W = cv.clientWidth, H = cv.clientHeight, s = V.scale * V.zoom, q = V.proj(p); return [W / 2 + V.pan[0] + s * q[0], H * V.mid + V.pan[1] - s * q[1], q[2]]; };
+    V.fromScreen2D = (sx, sy) => { const W = cv.clientWidth, H = cv.clientHeight, s = V.scale * V.zoom; return [(sx - W / 2 - V.pan[0]) / s, -(sy - H * V.mid - V.pan[1]) / s]; };
     let drag = null;
     cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); const r = cv.getBoundingClientRect(); drag = { x: e.clientX, y: e.clientY, yaw: V.yaw, pitch: V.pitch, ik: lab.ikDrag && lab.ikDrag(e.clientX - r.left, e.clientY - r.top, true) }; });
     cv.addEventListener("pointermove", (e) => { if (!drag) return; const r = cv.getBoundingClientRect(); if (drag.ik) { lab.ikDrag(e.clientX - r.left, e.clientY - r.top, false); return; }
@@ -80,7 +80,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const onRs = () => draw(); window.addEventListener("resize", onRs);
     function stop() { cancelAnimationFrame(S.anim); S.anim = null; S.play = 0; }
     function load(key) { S.key = key; S.robot = RB.lib[key](); S.q = S.robot.q0.slice(); S.qGoal = S.robot.q0.map((x, i) => x + (S.robot.links[i].type === "P" ? 0.05 : 0.5)); S.ws = null; S.sim = null; S.tauUser = null;
-      S.gains = defaultGains(); V.scale = 0.42 * Math.min(cv.clientWidth || 600, cv.clientHeight || 400) / S.robot.reach(); if (S.robot.planar) { V.yaw = 0; V.pitch = 0; } else { V.yaw = -0.6; V.pitch = 0.45; } }
+      S.gains = defaultGains(); V.scale = 0.42 * Math.min(cv.clientWidth || 600, cv.clientHeight || 400) / S.robot.reach(); if (S.robot.planar) { V.yaw = 0; V.pitch = -Math.PI / 2; V.mid = 0.5; } else { V.yaw = -0.6; V.pitch = 0.45; V.mid = 0.62; } }
     function defaultGains() { const r = S.robot; return { joints: r.links.map((_, j) => { const m = RB.jointModel(r, j, r.q0, true), g = RB.polePlace(m, 12, 0.9, false); return { kp: +g.kp.toPrecision(3), ki: 0, kd: +g.kd.toPrecision(3), N: 100 }; }), kx: 400, dx: 40, dq: 0.5, K: null }; }
 
     /* ---------------- drawing the arm */
