@@ -19,16 +19,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     c.accept((x, dt) => { const lt = Math.log(target()); if (lr == null || !dt) { lr = lt; r.R = Math.exp(lt); c.sim.dirty = true; return; } if (lt === lr) return; const tau = lt < lr ? tauUp : tauDown; lr = Math.abs(lt - lr) < 1e-4 ? lt : lt + (lr - lt) * Math.exp(-dt / tau); const R = Math.exp(lr); if (Math.abs(R / r.R - 1) > 0.003) { r.R = R; c.sim.dirty = true; } }); }
 
   def({ id: "COINGATE", name: "Coin light gate (red LED + GL5528 across a slot)", cat: "Sensors", sym: "GATE", pins: "A,K,L1,L2", fid: "D",
-    props: [{ k: "coin", label: "Coin in the beam", def: false, env: true, bool: true }, { k: "pass", label: "Coin time in the beam (sliding down the slot)", unit: "ms", def: "70" }, { k: "amb", label: "Stray light inside the slot", unit: "lux", def: "2" }],
-    desc: "Drop a coin with the part's action (or hold the part): it breaks the beam for the fall time. The LED (A, K) needs a series resistor; the LDR (L1, L2) goes in a divider with 10 kΩ. About 35 lux per mA reaches the LDR: 13.6 mA → ≈ 1 kΩ lit, ≈ 50 kΩ with the coin in the way. The LDR responds in 20–30 ms, so a fast coin may only dip the reading part way: sample often and keep the minimum.",
+    props: [{ k: "coin", label: "Coin in the beam", def: false, env: true, bool: true }, { k: "pass", label: "Coin time in the beam (sliding down the slot)", unit: "ms", def: "70" }, { k: "auto", label: "First coin drops by itself after (blank: never)", unit: "s", def: "" }, { k: "amb", label: "Stray light inside the slot", unit: "lux", def: "2" }],
+    desc: "Tap the part (or use its action) to drop a coin: it breaks the beam for the fall time. The LED (A, K) needs a series resistor; the LDR (L1, L2) goes in a divider with 10 kΩ. About 35 lux per mA reaches the LDR: 13.6 mA → ≈ 1 kΩ lit, ≈ 50 kΩ with the coin in the way. The LDR responds in 20–30 ms, so a fast coin may only dip the reading part way: sample often and keep the minimum.",
     build(c) { const ldrR = ldrK(c), Kl = c.g("Kl", 35000, "Light on the LDR per ampere of LED current", "lux/A"), leak = c.g("leak", 0.4, "Light past the coin", "%") / 100; const led = c.add(new C.Diode(c.n("A"), c.n("K"), { Is: 0.02 / Math.exp((c.g("Vf", 2.0, "LED V_F at 20 mA", "V") - 0.04) / (2 * C.VT0)), n: 2, Rs: 2 }, { id: c.id + ".led" })); const r = c.add(new C.Resistor(c.n("L1"), c.n("L2"), 1e4, { id: c.id + ".ldr" }));
       let until = -1, held = false; const blocked = () => held || c.p.coin === true || c.p.coin === "true" || c.sim.t < until;
       const ledI = () => { try { return Math.max(0, led.cur(c.sim)); } catch (e) { return 0; } };
       const lux = () => { const L = Kl * Math.min(ledI(), 0.03); return (blocked() ? leak * L : L) + Math.max(0, c.num("amb", 2)); };
       lagLDR(c, r, () => ldrR(lux()));
       let t0 = -1; const drop = () => { t0 = c.sim.t; until = t0 + Math.max(5, c.num("pass", 70)) / 1000; c.sim.dirty = true; };
-      c.event((t) => (t0 >= 0 && t < until + 0.15 ? t + 0.002 : Infinity));   // small steps while the coin passes and the LDR recovers
-      c.rt.actions = [{ label: "Drop a coin", fn: drop }]; c.rt.isBtn = true; c.rt.press = (on) => { held = on; c.sim.dirty = true; };
+      let auto = c.num("auto", 0); if (!(auto > 0)) auto = Infinity; c.accept(() => { if (c.sim.t >= auto - 1e-9) { auto = Infinity; drop(); } });
+      c.event((t) => Math.min(auto, t0 >= 0 && t < until + 0.15 ? t + 0.002 : Infinity));   // small steps while the coin passes and the LDR recovers
+      c.rt.actions = [{ label: "Drop a coin", fn: drop }]; c.rt.isBtn = true; c.rt.press = (on) => { held = on; if (on) drop(); c.sim.dirty = true; };   // a quick tap still drops a whole coin: the LDR is too slow for less
       c.rt.bright = () => clamp(lux() / 500, 0, 1); c.rt.blocked = blocked;
       c.rt.readout = () => [blocked() ? "coin in the beam" : "beam clear", `LDR ${fmtSI(r.R, "Ω")}`]; } });
 

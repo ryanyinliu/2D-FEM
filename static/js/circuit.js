@@ -36,9 +36,12 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       for (let r = c + 1; r < N; r++) { const rN = r * N, f = LU[rN + c] / d; if (f === 0) continue; LU[rN + c] = f; for (let q = 0; q < nn; q++) { const k = nzc[q]; LU[rN + k] -= f * LU[cN0 + k]; } } }
     return sing; }
   /* the factors' non-zeros row by row (built once per factorisation): a solve then touches only them */
-  function luSparse(LU, N) { const Lp = new Int32Array(N + 1), Up = new Int32Array(N + 1), Li = [], Lv = [], Ui = [], Uv = [], D = new Float64Array(N);
-    for (let i = 0; i < N; i++) { const iN = i * N; Lp[i] = Li.length; for (let k = 0; k < i; k++) { const v = LU[iN + k]; if (v !== 0) { Li.push(k); Lv.push(v); } } Up[i] = Ui.length; for (let k = i + 1; k < N; k++) { const v = LU[iN + k]; if (v !== 0) { Ui.push(k); Uv.push(v); } } D[i] = LU[iN + i]; }
-    Lp[N] = Li.length; Up[N] = Ui.length; LU.sp = { Lp, Li: Int32Array.from(Li), Lv: Float64Array.from(Lv), Up, Ui: Int32Array.from(Ui), Uv: Float64Array.from(Uv), D }; }
+  let sLi = new Int32Array(0), sLv, sUi, sUv;   // scratch, grown as needed
+  function luSparse(LU, N) { if (sLi.length < N * N) { sLi = new Int32Array(N * N); sUi = new Int32Array(N * N); sLv = new Float64Array(N * N); sUv = new Float64Array(N * N); }
+    let q = LU.spBuf; if (!q || q.D.length !== N) q = LU.spBuf = { Lp: new Int32Array(N + 1), Up: new Int32Array(N + 1), D: new Float64Array(N), Li: new Int32Array(0), Ui: new Int32Array(0), Lv: null, Uv: null }; const { Lp, Up, D } = q; let nl = 0, nu = 0;
+    for (let i = 0; i < N; i++) { const iN = i * N; Lp[i] = nl; for (let k = 0; k < i; k++) { const v = LU[iN + k]; if (v !== 0) { sLi[nl] = k; sLv[nl++] = v; } } Up[i] = nu; for (let k = i + 1; k < N; k++) { const v = LU[iN + k]; if (v !== 0) { sUi[nu] = k; sUv[nu++] = v; } } D[i] = LU[iN + i]; }
+    Lp[N] = nl; Up[N] = nu; if (q.Li.length < nl) { const m = Math.ceil(nl * 1.2); q.Li = new Int32Array(m); q.Lv = new Float64Array(m); } if (q.Ui.length < nu) { const m = Math.ceil(nu * 1.2); q.Ui = new Int32Array(m); q.Uv = new Float64Array(m); }
+    q.Li.set(sLi.subarray(0, nl)); q.Ui.set(sUi.subarray(0, nu)); if (nl) q.Lv.set(sLv.subarray(0, nl)); if (nu) q.Uv.set(sUv.subarray(0, nu)); LU.sp = q; }
   function luSolve(LU, p, N, b, x) { const q = LU.sp; if (q) { const { Lp, Li, Lv, Up, Ui, Uv, D } = q; for (let i = 0; i < N; i++) x[i] = b[p[i]];
       for (let i = 0; i < N; i++) { let s = x[i]; for (let j = Lp[i], e = Lp[i + 1]; j < e; j++) s -= Lv[j] * x[Li[j]]; x[i] = s; }
       for (let i = N - 1; i >= 0; i--) { let s = x[i]; for (let j = Up[i], e = Up[i + 1]; j < e; j++) s -= Uv[j] * x[Ui[j]]; x[i] = s / D[i]; } return; }
@@ -50,7 +53,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       this.nNodes = 1; this.nBr = 0; this.els = []; this.t = 0; this.TA = o.TA != null ? o.TA : 25;
       this.dtMax = o.dtMax || 1e-3; this.dtMin = o.dtMin || 1e-9; this.dt = o.dt0 || 1e-6; this.gmin = 1e-9;
       this.method = "tr"; this.beNext = true; this.dirty = true; this.warnings = new Map(); this.stats = { steps: 0, newton: 0, lu: 0, rejected: 0 };
-      this.pwmAvg = !!o.pwmAvg; this.pwmDuty = new Map(); this.avgSinks = new Set(); this.nlVer = 0;   /* avgSinks: nodes whose part models an averaged PWM input */   // averaged-PWM mode: fast PWM pins publish their duty by node; drivers that support it output the average
+      this.pwmAvg = !!o.pwmAvg; this.keep = !!o.keep;   /* keep: reuse factored matrices for switch states and step sizes that repeat (same results, faster) */
+      this.pwmDuty = new Map(); this.avgSinks = new Set(); this.nlVer = 0;   /* avgSinks: nodes whose part models an averaged PWM input */   // averaged-PWM mode: fast PWM pins publish their duty by node; drivers that support it output the average
       this.names = []; this.lastX = null; this.maxDelta = 12; this.listeners = []; this.drv = {}; this.ver = 0; this.anc = null; this.ancVer = -1;
     }
     /* is node n tied (through resistors, closed switches, sources, conducting parts) to ground? A floating net is not */
@@ -97,7 +101,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     newton(dt) {
       const N = this.N, x = this.x, xs = this.xs; this.h = dt; this.tn = this.t + dt;
       if (this.dirty || this.lastDt !== dt || this.lastMethod !== this.curMethod) {
-        if (this.pwmAvg) {   /* real-time mode: keep the matrices (and their LU) per switch state and step size, so states and steps that repeat are not factored again.
+        if (this.pwmAvg || this.keep) {   /* real-time mode: keep the matrices (and their LU) per switch state and step size, so states and steps that repeat are not factored again.
                                A switch change rebuilds the matrix and checks it against the stored one: if a value changed (a pot, an edit) the whole store is dropped */
           const was = this.dirty; if (!this.luc) this.luc = new Map(); if (was || this.sig == null) { if (!this.swEls) this.swEls = this.els.filter((e) => typeof e.on === "boolean"); let g = ""; for (const e of this.swEls) g += e.on ? "1" : "0"; this.sig = g; }
           const key = this.sig + (this.curMethod === "be" ? "b" : "t") + dt; let e = this.luc.get(key);
@@ -267,7 +271,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       return { ic, ib, dic_dbe: dit_dbe, dic_dbc: dit_dbc - gR / m.Br, dib_dbe: gF / m.Bf, dib_dbc: gR / m.Br }; }
     nlStamp(s, x) { const sg = this.sg; let vbe = sg * (s.v(this.b, x) - s.v(this.e, x)), vbc = sg * (s.v(this.b, x) - s.v(this.c, x));
       const l1 = pnjlim(vbe, this.vbe, this.vt, this.vcrit), l2 = pnjlim(vbc, this.vbc, this.vt, this.vcrit); this.limited = Math.abs(l1 - vbe) > 1e-9 || Math.abs(l2 - vbc) > 1e-9; vbe = l1; vbc = l2; this.vbe = vbe; this.vbc = vbc;
-      const r = this.ev(vbe, vbc); const g = 1e-12;
+      if (!this.limited && this.near(vbe, vbc)) { this.same = true; s.NLs([this.c, this.b, this.e], this.lI, this.lJ, this.lV); return; }   // keep the last linearisation
+      this.same = false; s.nlVer = (s.nlVer || 0) + 1; const r = this.ev(vbe, vbc); const g = 1e-12;
       // terminal currents into the device (c, b, e) as functions of node voltages Vc, Vb, Ve; for pnp everything flips sign
       const Ic = sg * r.ic, Ib = sg * r.ib, Ie = -Ic - Ib;
       // dvbe/dV = sg*(0,1,-1); dvbc/dV = sg*(-1,1,0)
@@ -277,7 +282,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const V = [sg * 0 + (s.v(this.b, x) - sg * vbc) , 0, 0]; void V;
       // linearise about the limited voltages: choose Vc, Vb, Ve consistent with them (Ve as is)
       const Ve = s.v(this.e, x), Vb = Ve + sg * vbe, Vc = Vb - sg * vbc;
-      s.NLs([this.c, this.b, this.e], [Ic, Ib, Ie], J, [Vc, Vb, Ve]); }
+      this.lbe = vbe; this.lbc = vbc; this.lI = [Ic, Ib, Ie]; this.lJ = J; this.lV = [Vc, Vb, Ve]; s.NLs([this.c, this.b, this.e], this.lI, J, this.lV); }
+    /* is the last linearisation within about 1 pA at these junction voltages? (second-order terms of both junctions and the Early effect) */
+    near(vbe, vbc) { if (!this.lJ) return false; const m = this.m, vt = this.vt, a = Math.abs(vbe - this.lbe), b = Math.abs(vbc - this.lbc);
+      const gF = m.Is * Math.exp(Math.min(Math.max(vbe, this.lbe) / vt, 80)) / vt, gR = m.Is * Math.exp(Math.min(Math.max(vbc, this.lbc) / vt, 80)) / vt; return (gF * a * a + gR * b * b) * (1 + 1 / m.Br) / vt + 2 * (gF * a + gR * b + 1e-14) * (a + b) / m.Vaf < 1e-12; }
+    nlSame(s, x) { const vb = s.v(this.b, x); return this.near(this.sg * (vb - s.v(this.e, x)), this.sg * (vb - s.v(this.c, x))); }
     currents(s) { const sg = this.sg, vbe = sg * (s.v(this.b) - s.v(this.e)), vbc = sg * (s.v(this.b) - s.v(this.c)), r = this.ev(vbe, vbc); return { ic: sg * r.ic, ib: sg * r.ib, vce: s.v(this.c) - s.v(this.e) }; }
     check(s, x, dt) { const o = this.o, c = this.currents(s), P = c.ic * c.vce + c.ib * (s.v(this.b) - s.v(this.e)); this.P = P;
       if (o.thetaJA) { const tau = o.tauTh || 5, Tss = s.TA + P * o.thetaJA; this.Tj = this.Tj == null ? s.TA : this.Tj + (Tss - this.Tj) * Math.min(1, dt / tau); if (this.Tj > (o.Tjmax || 150)) s.warn("T" + this.id, `${this.id}: junction ${this.Tj.toFixed(0)} °C (T_J = T_A + P·θ_JA = ${s.TA} + ${P.toFixed(2)} W × ${o.thetaJA} °C/W): it would burn out; add a heat sink or a lower-loss part`, "danger", this.id); }
@@ -322,8 +331,9 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   /* one-way conducting switch with a fixed drop (bipolar driver transistors, ideal diodes): I = (V - Vd)/Ron when on and V > Vd */
   class DropSwitch { links() { return this.on ? [[this.a, this.b]] : []; } constructor(a, b, o = {}) { this.a = a; this.b = b; this.Vd = o.Vd || 0.7; this.Ron = o.Ron || 0.5; this.on = !!o.on; this.nl = true; this.cond = false; this.id = o.id; }
     set(on) { if (on !== this.on) { this.on = on; return true; } return false; }
-    nlStamp(s, x) { const v = s.v(this.a, x) - s.v(this.b, x), c = this.on && v > this.Vd - 0.02; this.limited = c !== this.cond; this.cond = c;
+    nlStamp(s, x) { const v = s.v(this.a, x) - s.v(this.b, x), c = this.on && v > this.Vd - 0.02; this.limited = c !== this.cond; this.cond = c; this.same = this.lc === c; if (!this.same) { this.lc = c; s.nlVer = (s.nlVer || 0) + 1; }   // two fixed stamps (conducting or not): the same until it switches
       if (c) { s.G(this.a, this.b, 1 / this.Ron); s.I(this.a, this.b, -this.Vd / this.Ron); } else s.G(this.a, this.b, 1e-9); }
+    nlSame(s, x) { return this.lc === (this.on && s.v(this.a, x) - s.v(this.b, x) > this.Vd - 0.02); }
     cur(s) { const v = s.v(this.a) - s.v(this.b); return this.cond ? (v - this.Vd) / this.Ron : 0; } }
 
   /* ================================================================ DC motor and other electro-mechanical primitives */

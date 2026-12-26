@@ -392,7 +392,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (pr) for (const [n, I] of pr) add(e.part, n, I); }
     return m; };
   P.build = function (project, o = {}) {
-    const st = project.settings || {}, sim = new C.Sim({ TA: st.TA != null ? +st.TA : 25, dtMax: st.dtMax ? parseSI(st.dtMax) : 1e-3, pwmAvg: st.pwm === "avg" });
+    const st = project.settings || {}, sim = new C.Sim({ TA: st.TA != null ? +st.TA : 25, dtMax: st.dtMax ? parseSI(st.dtMax) : 1e-3, pwmAvg: st.pwm === "avg", keep: st.reuse === true });
     const net = new Map(); net.set("GND", 0);
     for (const pt of project.parts) if (pt.type === "GND") for (const nn of Object.values(pt.pins || {})) if (nn) net.set(nn, 0);
     const nodeOfNet = (nn) => { if (nn == null || nn === "") return null; if (!net.has(nn)) net.set(nn, sim.node(nn)); return net.get(nn); };
