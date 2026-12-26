@@ -917,3 +917,8 @@ body.dark .ck-fid.v { background: #1b3a26; color: #a5d6a7; } body.dark .ck-fid.d
 /* iPhone and iPad: visible way out of the full-screen view */
 .ios-exit { position: absolute; z-index: 20; top: calc(10px + env(safe-area-inset-top, 0px)); right: calc(12px + env(safe-area-inset-right, 0px)); min-height: 44px; padding: 8px 16px; border-radius: 22px; border: 1px solid rgba(255,255,255,.35); background: rgba(10,14,22,.6); color: #fff; font: 600 15px system-ui, sans-serif; }
 @media (max-width: 760px) { .rb-tabs { flex: 1 0 100%; } }   /* robotics tabs: their own row on a phone, scrolled sideways */
+/* Circuit Lab: the circuit is locked while it runs */
+.ck-lock { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 10px; margin: 0 0 10px; border: 1px solid #fb8c00; border-left-width: 4px; border-radius: 8px; font: 14px system-ui, sans-serif; color: var(--ink); }
+.ck-lock .btn { flex: none; min-height: 40px; }
+.ck-locked .rb-side :disabled, .ck-locked .ck-side :disabled, .ck-locked .ck-list :disabled { opacity: .5; cursor: not-allowed; }
+.ck-locked .ck-val .ck-live { display: none; }

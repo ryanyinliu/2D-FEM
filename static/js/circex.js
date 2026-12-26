@@ -254,12 +254,12 @@ void loop() {
   static uint8_t k = 0; uint8_t d[2] = { k++, 42 };
   canSend(0x123, d, 2); Serial.print("sent 0x123 #"); Serial.println(d[0]);
   unsigned long t = millis(); uint16_t id; uint8_t n, r[8];
-  while (millis() - t < 100) if (canRecv(&id, r, &n)) { Serial.print("reply 0x"); Serial.print(id, HEX); Serial.print(" data "); Serial.println(r[0]); break; }
+  while (millis() - t < 100) if (canRecv(&id, r, &n)) { Serial.print("reply 0x"); Serial.print(id, HEX); Serial.print(" data "); Serial.println(r[0]); break; } else delay(1);   // ask the CAN chip once a millisecond
   delay(200);
 }
 `;
   const CAN_B = CANLIB + `void setup() { canInit(); }
-void loop() { uint16_t id; uint8_t n, r[8]; if (canRecv(&id, r, &n)) { r[0] += 100; canSend(id + 1, r, n); } }
+void loop() { uint16_t id; uint8_t n, r[8]; if (canRecv(&id, r, &n)) { r[0] += 100; canSend(id + 1, r, n); } else delay(1); }
 `;
   const UART_PICO = `# UART0 on GP0 (TX) / GP1 (RX) to a CP2102N USB-serial adapter: type in its terminal
 from machine import UART, Pin
@@ -480,7 +480,7 @@ void loop() {
   /* ------------------------------------------------------------ examples */
   ex("blink", { title: "Blink an LED (Uno, Arduino)", lvl: "Start here", desc: "Digital output, current-limiting resistor: I = (5 V − V_F) / R ≈ (5 − 2) / 330 ≈ 9 mA.",
     parts: [pt("U1", "UNO", { D13: "LED_A", GND: "GND" }, { lang: "ino", code: BLINK_UNO }, [0, 0]), pt("R1", "R", { 1: "LED_A", 2: "LED_R" }, { R: "330" }, [2, 0]), pt("D1", "LED", { A: "LED_R", K: "GND" }, { color: "red" }, [3, 0]), pt("G1", "GND", { G: "GND" }, {}, [3, 1])], probes: ["LED_A"] });
-  ex("button", { title: "Button and debounce (Pico 2, MicroPython)", lvl: "Start here", desc: "Input with the internal pull-up: the pin reads 1 until the button connects it to GND. Contacts bounce for ~2 ms: the code waits 30 ms after an edge.",
+  ex("button", { title: "Button and debounce (Pico 2, MicroPython)", lvl: "Start here", desc: "Input with the internal pull-up: the pin reads 1 until the button connects it to GND. Contacts bounce for ~2 ms: the code waits 30 ms after an edge. Press Run, then tap S1.",
     parts: [pt("U1", "PICO2", { GP14: "BTN", GP15: "LEDA", GND: "GND" }, { lang: "py", code: BUTTON_PICO }, [0, 0]), pt("S1", "BTN", { 1: "BTN", 2: "GND" }, { bounce: "2" }, [2, 0]), pt("R1", "R", { 1: "LEDA", 2: "LEDR" }, { R: "220" }, [2, 1]), pt("D1", "LED", { A: "LEDR", K: "GND" }, { color: "green" }, [3, 1]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])], probes: ["BTN", "LEDA"] });
   ex("pot", { title: "Potentiometer → ADC → PWM (ESP32-S3)", lvl: "Start here", desc: "A divider gives 0–3.3 V; the 12-bit ADC reads it; the LED brightness follows through PWM. The raw ESP32 ADC is not linear: compare the naive conversion with analogReadMilliVolts().",
     parts: [pt("U1", "ESP32S3", { IO4: "WIPER", IO5: "PWM", "3V3": "V33", GND: "GND" }, { lang: "ino", code: POT_ESP }, [0, 0]), pt("RV1", "POT", { 1: "V33", W: "WIPER", 3: "GND" }, { R: "10k", pos: "60" }, [2, 0]), pt("R1", "R", { 1: "PWM", 2: "LR" }, { R: "220" }, [2, 1]), pt("D1", "LED", { A: "LR", K: "GND" }, { color: "blue" }, [3, 1]), pt("G1", "GND", { G: "GND" }, {}, [3, 2])], probes: ["WIPER", "PWM"] });
@@ -922,7 +922,7 @@ void loop() {
     checks: [{ text: "rpm within 10 % of 250 at the end", fn: (h) => { const m = [...h.out("U1").matchAll(/sp=250 rpm=(-?[0-9.]+)/g)].pop(); return m && Math.abs(+m[1] - 250) < 25; } }] });
   lab({ id: "lab-can", title: "7 · CAN bus and termination", ex: "can", T: 0.8,
     goal: "See a CAN frame acknowledged and learn why the bus needs termination.",
-    steps: ["Run: node A prints the replies of node B.", "Turn off the 120 Ω jumper on both modules (MA, MB → J1): the frames are no longer acknowledged.", "Set MB's crystal to 16 MHz: the bit rates no longer match."],
+    steps: ["Run: node A prints the replies of node B.", "Pause, turn off the 120 Ω jumper on both modules (MA, MB → J1), and run on: the frames are no longer acknowledged.", "Set MB's crystal to 16 MHz: the bit rates no longer match."],
     checks: [{ text: "node A received a reply", fn: (h) => /reply 0x124/.test(h.out("U1")) }] });
   lab({ id: "lab-temp", title: "8 · 1-Wire temperature", ex: "ds18b20", T: 2.5,
     goal: "Read the DS18B20 correctly, including the 85 °C power-up value.",

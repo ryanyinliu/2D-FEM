@@ -300,7 +300,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         const iT = () => sh.cur(c.sim) + c.num("iext", 0); c.rt.env = () => { c.sim.dirty = true; };
         c.accept((x) => { S.read(x); const i = iT(); d.V = S.ok ? clamp(S.vcc / 2 + o.sens * i * S.vcc / 5, 0.05, S.vcc - 0.05) : 0; });
         c.check(() => { const i = iT(); if (Math.abs(i) > o.ipk) c.warn("rng", `${i.toFixed(1)} A beyond the ±${o.ipk} A range: the output saturates`, "warn"); });
-        c.rt.readout = () => [`I = ${fmtSI(iT(), "A")}${c.num("iext", 0) ? ` (${fmtSI(c.num("iext", 0), "A")} external)` : ""} → ${d.V.toFixed(3)} V`]; } });
+        c.rt.amps = () => iT(); c.rt.readout = () => [`I = ${fmtSI(iT(), "A")}${c.num("iext", 0) ? ` (${fmtSI(c.num("iext", 0), "A")} external)` : ""} → ${d.V.toFixed(3)} V`]; } });
   }
   hallI("ACS712-05B", "ACS712 ±5 A Hall current sensor", { rp: 1.2e-3, sens: 0.185, ipk: 5, desc: "Isolated (2.1 kV) Hall sensor in the current path (1.2 mΩ). V_OUT = VCC/2 + 185 mV/A (ratiometric, 5 V supply). Read it with an ADC: at 3.3 V ADCs, divide the output." });
   hallI("ACS723-05AB", "ACS723 ±5 A Hall current sensor", { rp: 0.65e-3, sens: 0.4, ipk: 5, desc: "0.65 mΩ conductor, 400 mV/A at 5 V around VCC/2, 80 kHz bandwidth, 2.4 kV isolation." });
@@ -323,7 +323,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     build(c) { const S = c.supply("VCC", "GND", { vmin: 2.7, vmax: 6, vop: 5.5, iq: 0.005, vnom: 5 }); const oc = c.p.oc === true || c.p.oc === "true"; const O = ["A", "B", "Z"].map((p) => c.dout(p, "CMOS", S, { od: oc, imax: 0.02 })); let m = null, last = 0, cnt0 = null, thH = 0;
       const ppr = () => Math.max(1, Math.round(c.num("ppr", 12))), ang = () => { if (!m) return thH; const a = m.angle(); const mo = m.motor; return c.p.pos !== false && c.p.pos !== "false" && mo ? mo.th : a; }, wsp = () => { if (!m) return c.num("rpm", 0) * 2 * Math.PI / 60; const mo = m.motor; return c.p.pos !== false && c.p.pos !== "false" && mo ? mo.w : m.speed ? m.speed() : 0; };
       c.rt.link = (rts) => { m = motorOf(c, rts); };
-      c.rt.count = () => Math.floor(ang() / (2 * Math.PI) * ppr() * 4);   // exact x4 count (hardware counters read this)
+      c.rt.turned = () => ang(); c.rt.count = () => Math.floor(ang() / (2 * Math.PI) * ppr() * 4);   // exact x4 count (hardware counters read this)
       // outputs at the time being solved (the shaft angle is advanced from the last accepted step, so an edge appears in the step it happens in)
       c.logic((x, t) => { S.read(); const th = ang() + wsp() * Math.max(0, (t != null ? t : c.sim.t) - c.sim.t), q = Math.floor(th / (2 * Math.PI) * ppr() * 4), ph = ((q % 4) + 4) % 4, A = ph === 1 || ph === 2 ? 1 : 0, B = ph >= 2 ? 1 : 0, Z = ((q % (4 * ppr())) + 4 * ppr()) % (4 * ppr()) === 0 ? 1 : 0;
         let ch = O[0].set(A) | O[1].set(B); ch = O[2].set(Z) || ch; O.forEach((o) => (o.enc = c.rt)); return ch; });
@@ -336,7 +336,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     build(c) { const S = c.supply("VCC", "GND", { vmin: 3.3, vmax: 6, vop: 5.5, iq: 0.015, vnom: 5 }); const d = c.dout("DO", "CMOS", S, { ron: 1000, ronL: 50 }), a = c.add(new C.Drive(c.n("AO"), S.gn, { Ron: 10e3, V: 0 })); let m = null;
       c.rt.link = (rts) => { m = motorOf(c, rts); }; let thH = 0; const angle = () => (m ? m.angle() : thH), speed = () => (m ? (m.speed ? m.speed() : 0) : c.num("rpm", 0) * 2 * Math.PI / 60);
       const n = () => Math.max(1, Math.round(c.num("slots", 20))), ph = () => ((angle() / (2 * Math.PI) * n()) % 1 + 1) % 1 + (m || thH || c.num("rpm", 0) ? 0 : 0.25);
-      c.rt.count = () => Math.floor(angle() / (2 * Math.PI) * n() * 2);
+      c.rt.turned = () => angle(); c.rt.count = () => Math.floor(angle() / (2 * Math.PI) * n() * 2);
       c.accept((x, dt) => { if (!m) thH += speed() * dt; }); c.rt.env = () => { c.sim.dirty = true; }; c.rt.turn = (dir) => { if (m) return; thH += dir * Math.PI / n(); c.sim.dirty = true; };
       c.rt.readout = () => [`${c.rt.count()} edges · ${(speed() * 60 / 2 / Math.PI).toFixed(0)} rpm ${m ? "" : "by hand"}`];
       c.logic(() => { S.read(); const blk = ph() > 0.5 ? 1 : 0; a.V = S.vcc * (blk ? 0.9 : 0.1); return d.set(blk); });
@@ -352,7 +352,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     desc: "Pyroelectric sensor with a BISS0001 controller: OUT goes to 3.3 V for the hold time (5–300 s on the real pot) after motion; retriggers in H mode. Supply 4.5–20 V (onboard 3.3 V regulator), so its 3.3 V output suits both 3.3 V and 5 V boards. Real modules need ≈ 60 s to settle after power-on.",
     build(c) { const S = c.supply("VCC", "GND", { vmin: 4.5, vmax: 20, vop: 20, iq: 65e-6, vnom: 5 }); const d = c.add(new C.Drive(c.n("OUT"), S.gn, { Ron: c.g("Ro", 1000, "Output resistance", "Ω"), V: 0 })), Vh = c.g("Vh", 3.3, "Output voltage when triggered", "V"); let until = -1, on0 = null;
       c.logic((x, t) => { S.read(x); if (S.ok && on0 == null) on0 = t; if (!S.ok) on0 = null; if (S.ok && t - on0 > c.num("warm", 1) && (c.p.motion === true || c.p.motion === "true")) until = t + c.num("hold", 3); const v = S.ok && t < until ? Vh : 0; const ch = v !== d.V; d.V = v; return ch; });
-      c.event((t) => (until > t ? until : t + 0.05)); c.rt.readout = () => [c.sim.t < until ? "OUT high (motion)" : "OUT low"]; } });
+      c.event((t) => (until > t ? until : t + 0.05)); c.rt.tap = () => { c.p.motion = !(c.p.motion === true || c.p.motion === "true"); c.sim.dirty = true; }; c.rt.readout = () => [c.sim.t < until ? `OUT high for ${(until - c.sim.t).toFixed(1)} s more` : S.ok && on0 != null && c.sim.t - on0 <= c.num("warm", 1) ? "warming up, OUT low" : "OUT low"]; } });
   def({ id: "HCSR04", name: "HC-SR04 ultrasonic distance sensor", cat: "Sensors", sym: "IC", fid: "V", pins: "VCC,TRIG,ECHO,GND", props: [{ k: "d", label: "Distance to target", unit: "cm", def: "50", env: true, min: 2, max: 400 }],
     desc: "A ≥ 10 µs pulse on TRIG sends eight 40 kHz cycles; ECHO then goes high for the round trip: t = 2d / 343 m/s (58 µs per cm). Range 2–400 cm. VCC 5 V and ECHO is a 5 V signal: use a divider (1 k / 2 k) on 3.3 V boards (or the 3–5.5 V HC-SR04P).",
     build(c) { const S = c.supply("VCC", "GND", { vmin: 4.5, vmax: 5.5, vop: 5.5, iq: 0.002, vnom: 5 }); const tr = c.din("TRIG", "TTL", S), ec = c.dout("ECHO", "CMOS", S, { imax: 0.02 }); const tTr = 0.9 * c.g("tTr", 10e-6, "Minimum trigger pulse", "s"), tDl = c.g("tDl", 460e-6, "Delay from trigger to echo", "s"), dMx = c.g("dMx", 400, "Maximum range", "cm"); let tHi = null, t1 = -1, t2 = -1, lt = 0;
@@ -382,7 +382,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     build(c) { const v = c.n("+"), g = c.n("GND"), Rpu = c.g("Rpu", 1e4, "Pull-up resistors", "Ω"); ["CLK", "DT"].forEach((p) => c.add(new C.Resistor(c.n(p), v, Rpu))); const a = c.add(new C.Switch(c.n("CLK"), g, { Ron: 1 })), b = c.add(new C.Switch(c.n("DT"), g, { Ron: 1 })), sw = c.add(new C.Switch(c.n("SW"), g, { Ron: 1 }));
       const q = []; let pos = 0; const seq = [[0, 0], [1, 0], [1, 1], [0, 1]];   // [CLK closed, DT closed]
       c.rt.turn = (dir) => { const t0 = Math.max(c.sim.t, q.length ? q[q.length - 1][0] : 0); for (let k = 1; k <= 4; k++) { const s = dir > 0 ? seq[k % 4] : seq[(4 - k) % 4]; q.push([t0 + k * 2e-3, s]); } pos += dir; };
-      c.rt.press = (on) => { sw.set(on); };
+      c.rt.press = (on) => { sw.set(on); }; c.rt.down = () => sw.on;
       c.event(() => (q.length ? q[0][0] : Infinity)); c.logic((x, t) => { let ch = false; while (q.length && q[0][0] <= t + 1e-12) { const [, s] = q.shift(); ch = a.set(!!s[0]) || ch; ch = b.set(!!s[1]) || ch; } return ch; });
       // the slider turns the knob one detent at a time to the position set (2 ms per quadrature step, as a quick hand)
       c.rt.env = () => { let k = Math.round(c.num("det", 0)) - pos; while (k) { c.rt.turn(Math.sign(k)); k -= Math.sign(k); } c.sim.dirty = true; };

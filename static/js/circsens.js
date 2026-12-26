@@ -34,6 +34,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     c.accept(() => { const t = c.sim.t, ang = [c.num("roll", 0), c.num("pitch", 0), c.num("yaw", 0)];
       if (st.last && t > st.t) { const dt = t - st.t; for (let k = 0; k < 3; k++) { let d = ang[k] - st.last[k]; if (d > 180) d -= 360; if (d < -180) d += 360; st.rate[k] += (d / dt - st.rate[k]) * Math.min(1, dt / 0.02); } }
       st.yawInt += c.num("wz", 0) * (t - st.t); st.last = ang; st.t = t; });
+    c.rt.heading = () => ((c.num("yaw", 0) + st.yawInt) % 360 + 360) % 360;   // drawn on the part
     return { acc() { const pi = c.num("pitch", 0) * D2R, ro = c.num("roll", 0) * D2R, sh = c.num("shake", 0) * Math.sin(2 * Math.PI * 5 * c.sim.t);
         return [-Math.sin(pi) + sh, Math.sin(ro) * Math.cos(pi), Math.cos(ro) * Math.cos(pi)]; },
       gyro() { return [c.num("wx", 0) + st.rate[0], c.num("wy", 0) + st.rate[1], c.num("wz", 0) + st.rate[2]]; },
@@ -280,7 +281,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const ad = () => { if (!c.has("ADD0")) return 0x48; const n = c.n("ADD0"); const v = c.v("ADD0"); if (c.has("SDA") && n === c.n("SDA")) return 0x4a; if (c.has("SCL") && n === c.n("SCL")) return 0x4b; return v > 1 ? 0x49 : 0x48; };
       B.i2cRegs(c, S, { addr: ad, fam: P.FAM.CMOS, tol5: true, fmax: 400e3, words: true, rd: (p) => { upd(); const v = W[p] != null ? W[p] : 0; if (p === 1) { const r = v | (flagH << 15) | (flagL << 14); W[1] &= ~0x2000; flagH = flagL = 0; return r; } return v; }, wr: (p, v) => { if (p === 1) { W[1] = (v & 0x0ffc) | (W[1] & 0x2000); if (v & 2) { W[1] = 0x0220; } } else if (p === 2 || p === 3) W[p] = v; } });
       const al = c.has("ALERT") ? c.dout("ALERT", "CMOS", S, { od: true }) : null; if (al) { c.logic((x) => { S.read(x); upd(); return al.set(flagH || flagL ? 0 : "z"); }); c.event((t) => (((W[1] >> 10) & 3) === 1 ? Infinity : Math.max(t + 1e-4, tLast + cycle()))); }
-      c.rt.readout = () => [`${((W[0] << 16 >> 16) * 0.0078125).toFixed(3)} °C (last conversion)`]; } });
+      c.rt.readout = () => [(W[0] << 16 >> 16) === -32768 ? "no conversion finished yet" : `${((W[0] << 16 >> 16) * 0.0078125).toFixed(3)} °C (last conversion)`]; } });
 
   /* DS18B20 on 1-Wire: ROM, scratchpad, 85 °C at power-up, conversion time by resolution, parasite power */
   const crc8 = (a) => { let crc = 0; for (const b0 of a) { let b = b0; for (let i = 0; i < 8; i++) { const mix = (crc ^ b) & 1; crc >>= 1; if (mix) crc ^= 0x8c; b >>= 1; } } return crc; }; B.crc8 = crc8;

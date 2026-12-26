@@ -20,7 +20,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
   const Lab = FS.CircuitLab = {};
 
   Lab.open = function (onExit, o = {}) {
-    const P = FS.CircParts, X = FS.CircEx, MCU = FS.MCU; if (!P) return;
+    const P = FS.CircParts, X = FS.CircEx, MCU = FS.MCU, VIS = FS.CircVis; if (!P) return;
     const LIB = P.LIB, fmtSI = P.fmtSI;
     const root = el("div", "ck-root"); document.body.appendChild(root);
     const S = { proj: null, sim: null, run: false, speed: 1, sel: null, wire: null, view: { x: 0, y: 0, z: 1 }, dock: "code", probes: [], lab: null, labRes: null, codeRef: null,
@@ -76,14 +76,14 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     function netOf(ref, pin) { const p = S.proj.parts.find((q) => q.ref === ref); return p && p.pins[pin] ? p.pins[pin] : ""; }
     function newNet() { let k = 1; const used = new Set(); for (const p of S.proj.parts) for (const v of Object.values(p.pins)) used.add(v); while (used.has("N" + k)) k++; return "N" + k; }
     function rename(a, b) { for (const p of S.proj.parts) for (const k of Object.keys(p.pins)) if (p.pins[k] === a) p.pins[k] = b; S.probes = S.probes.map((x) => (x === a ? b : x)); }
-    function connect(A, B) { if (A.ref === B.ref && A.pin === B.pin) return; const pa = S.proj.parts.find((q) => q.ref === A.ref), pb = S.proj.parts.find((q) => q.ref === B.ref);
+    function connect(A, B) { if (locked("change the wiring")) return; if (A.ref === B.ref && A.pin === B.pin) return; const pa = S.proj.parts.find((q) => q.ref === A.ref), pb = S.proj.parts.find((q) => q.ref === B.ref);
       const gA = pa.type === "GND" ? "GND" : null, gB = pb.type === "GND" ? "GND" : null; let na = pa.pins[A.pin] || gA || "", nb = pb.pins[B.pin] || gB || "";
       const auto = (n) => /^N\d+$/.test(n);
       if (!na && !nb) { const n = newNet(); pa.pins[A.pin] = n; pb.pins[B.pin] = n; }
       else if (!na) pa.pins[A.pin] = nb; else if (!nb) pb.pins[B.pin] = na;
       else if (na !== nb) { const keep = na === "GND" ? na : nb === "GND" ? nb : auto(na) && !auto(nb) ? nb : na, drop = keep === na ? nb : na; rename(drop, keep); pa.pins[A.pin] = keep; pb.pins[B.pin] = keep; }
       if (pa.type === "GND") pa.pins[A.pin] = pa.pins[A.pin] || "GND"; changed(); }
-    function disconnect(ref, pin) { const p = S.proj.parts.find((q) => q.ref === ref); if (p) { delete p.pins[pin]; changed(); } }
+    function disconnect(ref, pin) { if (locked("change the wiring")) return; const p = S.proj.parts.find((q) => q.ref === ref); if (p) { delete p.pins[pin]; changed(); } }
     function nets() { const m = new Map(); for (const p of S.proj.parts) { const g = geo(p); g.pins.forEach((pn, k) => { const n = p.pins[pn.name]; if (!n) return; if (!m.has(n)) m.set(n, []); m.get(n).push({ ref: p.ref, pin: pn.name, xy: pinPos(p, g, k), side: pn.side }); }); } return m; }
 
 
@@ -171,7 +171,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     /* ================================================================ simulation */
     function build() { S.err = null; try { S.sim = P.build(S.proj); } catch (e) { S.sim = null; S.err = e.message; note("Could not build: " + e.message, 5000); return false; }
       X.trace(S.sim, S.probes.filter((n) => S.sim.netNode.has(n)), 40000); if (S.lab && S.lab.demoOn) X.demo(S.sim, S.lab.demo); S.uploaded = true; return true; }
-    function stop() { S.run = false; cancelAnimationFrame(S.raf); $(".ck-run").textContent = "▶ Run"; $(".ck-run").classList.remove("on"); }
+    function stop() { const was = S.run; S.run = false; cancelAnimationFrame(S.raf); $(".ck-run").textContent = "▶ Run"; $(".ck-run").classList.remove("on"); if (was) { pressDue(); lockUi(); } }
+    /* while the simulation runs the circuit cannot be changed: no wiring, moving, adding, deleting, renaming or new part values. What you
+       operate stays live (buttons, switches, sensor inputs), and so do the program, the scope and the view. Pause unlocks it */
+    const LOCKED = "[data-net],[data-unwire],[data-ref],[data-rn],[data-autor],[data-x=dup],[data-x=del],[data-x=typ],[data-x=py],[data-gk] input,[data-gk] button,.ck-val input,.ck-val button,[data-n]:not([data-n=name]),[data-pwmmode],[data-fillblanks]";
+    function locked(what) { if (!S.run) return false; note(`The circuit is locked while it runs: pause to ${what || "change it"}`, 3000); return true; }
+    function applyLock() { const on = !!S.run; root.classList.toggle("ck-locked", on); side.querySelectorAll(LOCKED).forEach((e) => (e.disabled = on)); side.querySelectorAll("[data-pk]").forEach((e) => { if (!e.closest(".ck-env")) e.disabled = on; });
+      libEl.querySelectorAll("[data-add]").forEach((e) => (e.disabled = on)); let b = side.querySelector(".ck-lock"); if (!on) { if (b) b.remove(); return; }
+      if (!b) { b = el("div", "ck-lock", `<span>Running: the circuit is locked. Buttons, switches and sensor inputs still work.</span><button class="btn">Pause to edit</button>`); b.querySelector("button").onclick = () => { stop(); liveUi(); draw(); }; side.prepend(b); } }
+    function lockUi() { S.wire = null; if (!S.proj || !document.body.contains(root)) return; const top = side.scrollTop; renderSide(); side.scrollTop = top; applyLock(); }
     /* ---- real time or exact PWM: asked on the first Run of a circuit whose board drives a part that can average its PWM inputs */
     const avgParts = () => S.proj.parts.filter((p) => LIB[p.type] && LIB[p.type].avgPwm);
     const hasBoard = () => S.proj.parts.some((p) => LIB[p.type] && (LIB[p.type].props || []).some((q) => q.k === "pwmAvg"));
@@ -197,7 +205,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
     const typTxt = (f) => `${f.typ}${f.unit && !f.pct ? " " + f.unit : ""}`;
     function filled(n) { if (S.sim) { stop(); S.sim = null; } renderSide(); renderDock(); draw(); saveAuto(); if (n) note(`${plural(n, "blank")} filled with typical values: replace them with your part's own values where you have them`, 4500); }
-    function fillAll() { const n = P.blanks(S.proj).reduce((a, b) => a + P.fillTypical(b.part), 0); if (n) filled(n); else note("No blank values in this circuit"); }
+    function fillAll() { if (locked("fill in values")) return; const n = P.blanks(S.proj).reduce((a, b) => a + P.fillTypical(b.part), 0); if (n) filled(n); else note("No blank values in this circuit"); }
     function needValues(go) { const B = S.sim ? [] : P.blanks(S.proj); if (!B.length) return go(); if (root.querySelector(".ck-blanks")) return;
       const row = (b, i, f, j) => { const id = `ckb${i}_${j}`, cur = b.part.props[f.k]; return `<div class="ck-brow"><label for="${id}">${esc(f.label)}${f.unit ? ` <i>${esc(f.unit)}</i>` : ""}</label><input id="${id}" data-bi="${i}" data-bj="${j}" value="${esc(cur == null ? "" : cur)}" placeholder="typical ${esc(f.typ)}" autocomplete="off" spellcheck="false"><button class="btn" data-bt="${i},${j}" aria-label="Use the typical value ${esc(typTxt(f))} for ${esc(f.label)}">Use ${esc(f.typ)}</button><div class="ck-verr" data-be="${i},${j}"></div></div>`; };
       const close = modal(`<div class="ck-blanks"><h3>Fill in the blank values</h3><p>This circuit cannot run yet: <b data-left></b>. Type each value for your part, or use the typical value suggested in the box.</p>
@@ -214,14 +222,17 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       box.querySelectorAll("[data-bt]").forEach((b) => (b.onclick = () => { const [i, j] = b.dataset.bt.split(",").map(Number); put(i, j, B[i].fields[j].typ); update(); })); box.querySelectorAll("[data-bp]").forEach((b) => (b.onclick = () => { typ(+b.dataset.bp); update(); }));
       box.querySelector("[data-fillall]").onclick = () => { B.forEach((b, i) => typ(i)); update(); }; update(); }
     function start() { return S.sim ? start0() : needValues(() => pwmChoice(start0)); }
-    function start0() { if (!S.sim && !build()) return; S.run = true; $(".ck-run").textContent = "❚❚ Pause"; $(".ck-run").classList.add("on"); S.tReal = performance.now(); S.raf = requestAnimationFrame(frame); }
+    /* the first Run of a circuit names the parts you operate by tapping them */
+    function tapHint() { const hold = [], tog = []; for (const p of S.proj.parts) { const r = S.sim.parts[p.ref]; if (!r) continue; if (r.isBtn) hold.push(p.ref); else if (r.tap) tog.push(p.ref); }
+      const list = (a) => a.length > 3 ? a.slice(0, 3).join(", ") + "…" : a.join(" or "); if (hold.length || tog.length) note([hold.length ? `tap or hold ${list(hold)} to press it` : "", tog.length ? `tap ${list(tog)} to switch it` : ""].filter(Boolean).join("; ").replace(/^./, (q) => q.toUpperCase()) + " while the simulation runs", 5000); }
+    function start0() { if (!S.sim && !build()) return; const fresh = S.sim.t === 0; S.run = true; if (fresh) tapHint(); $(".ck-run").textContent = "❚❚ Pause"; $(".ck-run").classList.add("on"); S.tReal = performance.now(); S.raf = requestAnimationFrame(frame); lockUi(); }
     /* between frames, while the simulation is behind real time: keep stepping toward this frame's target in short slices (never ahead of it) */
     const pumpCh = typeof MessageChannel !== "undefined" ? new MessageChannel() : null; if (pumpCh) pumpCh.port1.onmessage = () => pump();
     function pumpLater() { if (pumpCh && !S.pumpQ) { S.pumpQ = true; pumpCh.port2.postMessage(0); } }
     function pump() { S.pumpQ = false; const sim = S.sim; if (!S.run || !sim || !S.behind || !(sim.t < S.goalT - 1e-9)) return;
       try { sim.run(S.goalT, 4); } catch (e) { stop(); S.err = e.message; note("Simulation stopped: " + e.message, 6000); return; } if (sim.t < S.goalT - 1e-9) pumpLater(); }
     function frame(now) { if (!S.run) return; const dtR = Math.min(0.05, (now - S.tReal) / 1000); S.tReal = now; const sim = S.sim;
-      try { const goal = S.speed > 0 ? sim.t + dtR * S.speed : Infinity, t0 = performance.now(), drawNext = !S.behind || now - (S.lastDraw || 0) > 45, ok = sim.run(Math.min(goal, sim.t + (S.speed > 0 ? 1 : 10)), S.behind ? Math.max(8, 31 - (drawNext ? S.drawMs || 6 : 0) - (t0 - now)) : 14); S.lagRatio = S.speed > 0 && dtR > 0 ? Math.min(1, (sim.t - (goal - dtR * S.speed)) / (dtR * S.speed)) : 1; S.behind = S.speed > 0 && sim.t < goal - 1e-9; S.goalT = goal; if (S.behind) pumpLater(); void ok; }
+      try { const goal = S.speed > 0 ? sim.t + dtR * S.speed : Infinity, t0 = performance.now(), drawNext = !S.behind || now - (S.lastDraw || 0) > 45, ok = sim.run(Math.min(goal, sim.t + (S.speed > 0 ? 1 : 10)), S.behind ? Math.max(8, 31 - (drawNext ? S.drawMs || 6 : 0) - (t0 - now)) : 14); S.lagRatio = S.speed > 0 && dtR > 0 ? Math.min(1, (sim.t - (goal - dtR * S.speed)) / (dtR * S.speed)) : 1; S.behind = S.speed > 0 && sim.t < goal - 1e-9; S.goalT = goal; if (S.behind) pumpLater(); void ok; pressDue(); }
       catch (e) { stop(); S.err = e.message; note("Simulation stopped: " + e.message, 6000); }
       if (!S.behind || !S.run || now - (S.lastDraw || 0) > 45) { S.lastDraw = now; const q = performance.now(); draw(); S.drawMs = 0.8 * (S.drawMs || 6) + 0.2 * (performance.now() - q); }   /* behind real time: redraw about 20 times a second, the rest goes to the simulation */ if (now - S.lastUi > 180) { S.lastUi = now; liveUi(); } if (S.run) S.raf = requestAnimationFrame(frame); }
     function act(a, btn) {
@@ -289,23 +300,26 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (d.sym === "GND") { g.strokeStyle = ink; g.lineWidth = Math.max(1, 2 * Z); for (let i = 0; i < 3; i++) { const yy = sy + (6 + i * 6) * Z, hw = (13 - i * 4.5) * Z; g.beginPath(); g.moveTo(sx + 15 * Z - hw, yy); g.lineTo(sx + 15 * Z + hw, yy); g.stroke(); } }
       else { const bright = r && r.bright ? r.bright() : 0; g.fillStyle = dark ? "#16222e" : "#ffffff"; g.strokeStyle = sel ? "#fb8c00" : (dark ? "#5c6f82" : "#90a4ae"); g.lineWidth = sel ? 2.5 : 1.2; roundRect(g, sx, sy, w, h, 6 * Z); g.fill(); g.stroke();
         if (d.cat === "Microcontrollers") { g.fillStyle = dark ? "#1b3a2a" : "#e8f5e9"; roundRect(g, sx + 1, sy + 1, w - 2, 14 * Z, 6 * Z); g.fill(); }
-        symbol(g, p, d, sx, sy, w, h, Z, ink, r, bright, dark); if (r) liveOverlay(g, p, d, sx, sy, w, h, Z, r, dark); }
+        symbol(g, p, d, sx, sy, w, h, Z, ink, r, bright, dark); const pic = VIS.glyph(g, d, p, r, sx, sy, w, h, Z, dark, performance.now() / 1000); if (r) liveOverlay(g, p, d, sx, sy, w, h, Z, r, dark, pic); }
       g.fillStyle = mut; g.font = fs(8.5); for (const [t, lx, ly, al] of labels) { g.textAlign = al; g.fillText(t, lx, ly); }
       g.fillStyle = ink; g.font = "600 " + fs(10); g.textAlign = "left"; if (d.sym !== "GND") g.fillText(p.ref, sx, sy - 4 * Z);
       if (d.pins.length > 2 || d.cat === "Microcontrollers") { g.textAlign = "center"; g.fillStyle = mut; let t = shortName(d), f = 9; g.font = fs(f); if (g.measureText(t).width > w - 8 * Z) { if (d.gen) { while (t.length > 4 && g.measureText(t + "…").width > w - 8 * Z) t = t.slice(0, -1); t = t.trim() + "…"; } else t = d.id; g.font = fs(f); }   // the title stays inside the box
         while (f > 6 && g.measureText(t).width > w - 8 * Z) g.font = fs(--f); g.fillText(t, sx + w / 2, sy + 11 * Z); }
-      if (r && r.readout && Z > 0.5) { let lines = []; try { lines = r.readout().filter(Boolean); } catch (e) { lines = []; } if (lines.length) { g.font = fs(8.5); g.textAlign = "left"; g.fillStyle = dark ? "#ffcc80" : "#bf360c"; lines.slice(0, sel ? 3 : 1).forEach((t, i) => g.fillText(String(t).slice(0, 56), sx, sy + h + (12 + 11 * i) * Z)); } } }
+      if (Z > 0.5) { const what = VIS.sense(d, p, r); let lines = VIS.lines(d, p, r, sim); const own = what && lines.length && what.startsWith(lines[0]); if (own && !sel && /^(LDR|NTC|VR|SW)$/.test(d.sym) && d.id !== "REED" && lines.length > (r ? 1 : 0)) lines = lines.slice(1);   // these write what they feel above the part
+        const nl = sel ? 4 : own && what.startsWith(lines[0]) ? 2 : 1; if (lines.length) { g.font = fs(8.5); g.textAlign = "left"; g.fillStyle = dark ? "#ffcc80" : "#bf360c"; lines.slice(0, nl).forEach((t, i) => { t = String(t).slice(0, 56); const tx = Math.max(Math.min(sx, cv.clientWidth - g.measureText(t).width - 4), Math.min(sx, 4)), ty = sy + h + (12 + 11 * i) * Z; g.save(); g.strokeStyle = dark ? "rgba(14,22,32,.85)" : "rgba(255,255,255,.85)"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeText(t, tx, ty); g.restore(); g.fillText(t, tx, ty); }); /* stays on the screen and readable over wires */ } } }
     /* live state every part shows while running: the first input you set as a gauge, conduction of semiconductors,
        heat when a part dissipates more than it should, and a heartbeat on a running microcontroller */
-    function liveOverlay(g, p, d, x, y, w, h, Z, r, dark) { const sim = S.sim; if (!sim) return;
+    function liveOverlay(g, p, d, x, y, w, h, Z, r, dark, pic) { const sim = S.sim; if (!sim) return;
       const env = d.props.find((q) => q.env && !q.bool && !q.opts && q.min != null && q.max != null && q.max > q.min);
-      if (env && d.sym !== "POT") { const v = +(p.props[env.k] != null ? p.props[env.k] : env.def), f = Math.max(0, Math.min(1, (v - env.min) / (env.max - env.min))); if (isFinite(f)) { const bx = x + 5 * Z, bw = w - 10 * Z, by = y + h - 5 * Z;
+      if (env && !/^(POT|SW|LDR|NTC|VR)$/.test(d.sym) && !pic) { const v = +(p.props[env.k] != null ? p.props[env.k] : env.def), f = Math.max(0, Math.min(1, (v - env.min) / (env.max - env.min))); if (isFinite(f)) { const bx = x + 5 * Z, bw = w - 10 * Z, by = y + h - 5 * Z;
           g.fillStyle = dark ? "#263646" : "#e3eaf0"; g.fillRect(bx, by, bw, Math.max(2, 2.6 * Z)); g.fillStyle = "#00897b"; g.fillRect(bx, by, bw * f, Math.max(2, 2.6 * Z)); } }
       let pw = 0, imax = 0; for (const pn of d.pins) { const n = p.pins[pn]; if (!n) continue; const I = S.pinCur(p.ref, n); if (!isFinite(I)) continue; imax = Math.max(imax, Math.abs(I)); pw += I * sim.netV(n); }
       if (d.cat === "Semiconductors" && d.sym !== "LED" && imax > 1e-3) { const a = Math.min(1, 0.35 + 0.2 * Math.log10(imax / 1e-3)); g.save(); g.globalAlpha = a; g.fillStyle = "#fb8c00"; g.beginPath(); g.arc(x + w - 7 * Z, y + 7 * Z, Math.max(2.5, 3.5 * Z), 0, 7); g.fill(); g.restore(); }
       const rated = d.sym === "R" ? P.parseSI(String(p.props.P != null ? p.props.P : "0.25")) : /^(Passive|Sources|Actuators|Output|Microcontrollers|My parts)$/.test(d.cat) ? NaN : 1.5, heat = isFinite(rated) && rated > 0 ? pw / rated : 0;
       if (heat > 0.3) { g.save(); g.globalAlpha = Math.min(0.75, (heat - 0.3) * 0.6); g.strokeStyle = heat > 1 ? "#e53935" : "#ff9800"; g.lineWidth = Math.max(2, (heat > 1 ? 4 : 3) * Z); roundRect(g, x - 2, y - 2, w + 4, h + 4, 7 * Z); g.stroke(); g.restore(); }
-      if (d.cat === "Microcontrollers" && S.run && S.uploaded !== false) { const on = Math.floor((S.animT || 0) * 2) % 2 === 0; g.fillStyle = on ? "#43a047" : (dark ? "#1b3a2a" : "#c8e6c9"); g.beginPath(); g.arc(x + w - 8 * Z, y + 7 * Z, Math.max(2.5, 3.2 * Z), 0, 7); g.fill(); } }
+      if (d.cat === "Microcontrollers" && S.run && S.uploaded !== false) { const on = Math.floor((S.animT || 0) * 2) % 2 === 0; g.fillStyle = on ? "#43a047" : (dark ? "#1b3a2a" : "#c8e6c9"); g.beginPath(); g.arc(x + w - 8 * Z, y + 7 * Z, Math.max(2.5, 3.2 * Z), 0, 7); g.fill(); }
+      const m = r.mcu, lp = m && m.pins[m.bd.led], lit = lp && (lp.mode === "out" || lp.led) ? (lp.pwm ? lp.pwm.duty : lp.level ? 1 : 0) : 0;   // the LED on the board itself
+      if (lit > 0.01) { const a = x + 9 * Z, b = y + 7 * Z; g.save(); g.fillStyle = "#ffb300"; g.globalAlpha = 0.35 * lit; g.beginPath(); g.arc(a, b, 8 * Z, 0, 7); g.fill(); g.globalAlpha = 0.3 + 0.7 * lit; g.beginPath(); g.arc(a, b, Math.max(2.5, 3.2 * Z), 0, 7); g.fill(); g.restore(); } }
     const shortName = (d) => { if (d.name.length <= 22) return d.name; if (!d.gen) return d.id; const s = d.name.replace(/^Generic /, "").replace(/ \(.*$/, ""); return s.length > 22 ? s.slice(0, 21) + "…" : s[0].toUpperCase() + s.slice(1); };
     function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
     function symbol(g, p, d, x, y, w, h, Z, ink, r, bright, dark) { const cx = x + w / 2, cy = y + h / 2; g.strokeStyle = ink; g.lineWidth = Math.max(1, 1.6 * Z); g.fillStyle = ink;
@@ -314,14 +328,20 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const vlab = (t) => { g.font = "600 " + Math.max(7, 10 * Z) + "px system-ui"; g.textAlign = "right"; g.fillStyle = dark ? "#ffe082" : "#5d4037"; g.fillText(t, x + w, y - 4 * Z); };   // value above the part, opposite its reference
       const val = (k) => (p.props[k] != null ? p.props[k] : (d.props.find((q) => q.k === k) || {}).def);
       const pv = (k, u) => { if (String(val(k)).trim() === "") return "? " + u; const v = P.parseSI(String(val(k))); return isFinite(v) ? fmtSI(v, u) : String(val(k)) + " " + u; };   // value label, e.g. "4.7 kΩ"
+      const senseLab = () => { const k = d.sym === "NTC" ? "T" : /^(LDR|VR)$/.test(d.sym) ? (d.props.find((q) => q.env) || {}).k : null; if (!k) return; vlab(k === "T" ? VIS.sense(d, p, r) : pv(k, (d.props.find((q) => q.k === k) || {}).unit).replace(" °", "°"));   // what it feels: temperature, light, force, bend
+        const q = d.props.find((s) => s.k === k), v = +val(k), f = Math.max(0, Math.min(1, k === "lux" ? Math.log10(Math.max(v, 0.1) * 10) / 5 : (v - q.min) / (q.max - q.min))); if (!isFinite(f)) return; g.save(); g.lineWidth = Math.max(1, 1.4 * Z);
+        if (k === "T") { g.globalAlpha = 0.35; g.fillStyle = VIS.heat(v); roundRect(g, x + 10 * Z, cy - 8 * Z, w - 20 * Z, 16 * Z, 5 * Z); g.fill(); }
+        else if (k === "lux") { g.strokeStyle = "#ffb300"; g.globalAlpha = 0.25 + 0.75 * f; for (let i = 0; i < Math.round(1 + 4 * f); i++) { const a = x + (12 + 9 * i) * Z, b = y + 1 * Z; line([[a, b], [a + 6 * Z, b + 7 * Z]]); line([[a + 6 * Z, b + 7 * Z], [a + 2.5 * Z, b + 6 * Z]]); line([[a + 6 * Z, b + 7 * Z], [a + 5.5 * Z, b + 3.2 * Z]]); } }
+        else if (k === "F" && f > 0) { g.strokeStyle = "#fb8c00"; g.lineWidth = Math.max(1.5, (1.5 + 3 * f) * Z); line([[cx, y - 2 * Z], [cx, cy - 4 * Z]]); line([[cx - 4 * Z, cy - 8 * Z], [cx, cy - 4 * Z], [cx + 4 * Z, cy - 8 * Z]]); }
+        else if (k === "ang") { const a = v * Math.PI / 180, n = 12; g.strokeStyle = "#fb8c00"; g.lineWidth = Math.max(1.5, 2 * Z); let X = x + 12 * Z, Y = cy + 11 * Z, th = 0; const P0 = [[X, Y]]; for (let i = 0; i < n; i++) { X += 3.6 * Z * Math.cos(th); Y -= 3.6 * Z * Math.sin(th); th += a / n; P0.push([X, Y]); } line(P0); } g.restore(); g.strokeStyle = ink; g.fillStyle = ink; };
       switch (d.sym) {
         case "SEG7": { const L = r && r.seg ? r.seg() : [], sx = cx - 9 * Z, sy = y + 18 * Z, W = 18 * Z, H = Math.min(h - 30 * Z, 34 * Z) / 2;
           const S7 = [[[0, 0], [1, 0]], [[1, 0], [1, 1]], [[1, 1], [1, 2]], [[0, 2], [1, 2]], [[0, 1], [0, 2]], [[0, 0], [0, 1]], [[0, 1], [1, 1]]]; g.lineCap = "round";
           S7.forEach((sg, i) => { const lit = (L[i] || 0) > 0.05; g.strokeStyle = lit ? "#ff3d3d" : (dark ? "#3a2a2a" : "#f1d6d6"); g.lineWidth = Math.max(2, 4 * Z); line(sg.map(([a, b]) => [sx + a * W, sy + b * H])); });
           g.fillStyle = (L[7] || 0) > 0.05 ? "#ff3d3d" : (dark ? "#3a2a2a" : "#f1d6d6"); g.beginPath(); g.arc(sx + W + 5 * Z, sy + 2 * H, 2.2 * Z, 0, 7); g.fill(); g.lineCap = "butt"; break; }
-        case "VR": { const n = 6, a = x + 12 * Z, b = x + w - 12 * Z; const pts = [[x, cy], [a, cy]]; for (let i = 0; i < n; i++) pts.push([a + (b - a) * (i + 0.5) / n, cy + (i % 2 ? 5 : -5) * Z]); pts.push([b, cy], [x + w, cy]); line(pts);
+        case "VR": { senseLab(); const n = 6, a = x + 12 * Z, b = x + w - 12 * Z; const pts = [[x, cy], [a, cy]]; for (let i = 0; i < n; i++) pts.push([a + (b - a) * (i + 0.5) / n, cy + (i % 2 ? 5 : -5) * Z]); pts.push([b, cy], [x + w, cy]); line(pts);
           line([[cx - 12 * Z, cy + 9 * Z], [cx + 12 * Z, cy - 9 * Z]]); line([[cx + 12 * Z, cy - 9 * Z], [cx + 6 * Z, cy - 8 * Z]]); line([[cx + 12 * Z, cy - 9 * Z], [cx + 10 * Z, cy - 3 * Z]]); const fuse = (d.gen || d.id) === "FUSE"; if (fuse) vlab(pv("I", "A")); lab(fuse ? "FUSE" : d.gen ? "generic" : d.id); break; }
-        case "R": case "NTC": case "LDR": { if (S.sim && d.sym === "R") { const I = S.pinCur(p.ref, p.pins[1]), dv = S.sim.netV(p.pins[1]) - S.sim.netV(p.pins[2]), Pr = P.parseSI(String(val("P"))) || 0.25, ht = isFinite(I) && isFinite(dv) ? Math.abs(I * dv) / Pr : 0;
+        case "R": case "NTC": case "LDR": { senseLab(); if (S.sim && d.sym === "R") { const I = S.pinCur(p.ref, p.pins[1]), dv = S.sim.netV(p.pins[1]) - S.sim.netV(p.pins[2]), Pr = P.parseSI(String(val("P"))) || 0.25, ht = isFinite(I) && isFinite(dv) ? Math.abs(I * dv) / Pr : 0;
             if (ht > 0.02) { g.save(); g.globalAlpha = Math.min(0.85, 0.15 + ht * 0.6); g.fillStyle = ht > 1 ? "#e53935" : "#ff9800"; roundRect(g, x + 10 * Z, cy - 7 * Z, w - 20 * Z, 14 * Z, 4 * Z); g.fill(); g.restore(); } }   // warms with I·V against its power rating
           const n = 6, a = x + 12 * Z, b = x + w - 12 * Z; const pts = [[x, cy], [a, cy]]; for (let i = 0; i < n; i++) pts.push([a + (b - a) * (i + 0.5) / n, cy + (i % 2 ? 5 : -5) * Z]); pts.push([b, cy], [x + w, cy]); line(pts); if (d.sym === "R") vlab(pv("R", "Ω")); else lab(d.sym); break; }
         case "C": case "CE": if (S.sim) { const vc = S.sim.netV(p.pins[d.pins[0]]) - S.sim.netV(p.pins[d.pins[1]]); if (isFinite(vc) && Math.abs(vc) > 0.01) { const f = Math.min(1, Math.sqrt(Math.abs(vc) / (Math.max(1, +P.parseSI(String(val("V"))) * 0.5) || 10))), hp = (2 + 7 * f) * Z;   // charge: plates fill with the voltage across them
@@ -335,7 +355,8 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           g.save(); g.strokeStyle = b > 0.01 ? L : ink; g.fillStyle = g.strokeStyle; g.globalAlpha = b > 0.01 ? 1 : 0.5; g.lineWidth = Math.max(1, (1.2 + 1.2 * k1) * Z); const ln = (3 + 6 * k1) * Z;
           for (const o of [0, 5 * Z]) { const x0 = cx + 1 * Z + o, y0 = cy - 9 * Z, x1 = x0 + ln * 0.7, y1 = y0 - ln * 0.7; line([[x0, y0], [x1, y1]]); g.beginPath(); g.moveTo(x1 + 1.5 * Z, y1 - 1.5 * Z); g.lineTo(x1 - 2 * Z, y1 - 0.2 * Z); g.lineTo(x1 + 0.2 * Z, y1 + 2 * Z); g.fill(); } g.restore();
           if (burnt) { g.strokeStyle = "#c62828"; g.lineWidth = Math.max(1.5, 2 * Z); line([[cx - 8 * Z, cy - 9 * Z], [cx + 8 * Z, cy + 9 * Z]]); line([[cx - 8 * Z, cy + 9 * Z], [cx + 8 * Z, cy - 9 * Z]]); lab("burned"); } break; }
-        case "BTN": case "SW": case "SPDT": { const on = r && r.closed ? r.closed() : d.sym === "BTN" ? !!S.pressed[p.ref] || p.props.held === true : !!(p.props.on === true || p.props.on === "true" || p.props.pos === true || p.props.pos === "true"); line([[x, cy], [cx - 10 * Z, cy]]); line([[cx + 10 * Z, cy], [x + w, cy]]); g.beginPath(); g.arc(cx - 10 * Z, cy, 2 * Z, 0, 7); g.arc(cx + 10 * Z, cy, 2 * Z, 0, 7); g.fill(); line(on ? [[cx - 10 * Z, cy - 2 * Z], [cx + 10 * Z, cy - 2 * Z]] : [[cx - 10 * Z, cy], [cx + 8 * Z, cy - 9 * Z]]); if (d.sym === "BTN") line([[cx, cy - (on ? 2 : 6) * Z], [cx, cy - 12 * Z]]); lab(sim() ? (d.sym === "BTN" ? "hold to press" : "tap") : ""); break; }
+        case "BTN": case "SW": case "SPDT": { const on = r && r.closed ? r.closed() : d.sym === "BTN" ? !!S.pressed[p.ref] || p.props.held === true : !!(p.props.on === true || p.props.on === "true" || p.props.pos === true || p.props.pos === "true"); line([[x, cy], [cx - 10 * Z, cy]]); line([[cx + 10 * Z, cy], [x + w, cy]]); g.beginPath(); g.arc(cx - 10 * Z, cy, 2 * Z, 0, 7); g.arc(cx + 10 * Z, cy, 2 * Z, 0, 7); g.fill(); line(on ? [[cx - 10 * Z, cy - 2 * Z], [cx + 10 * Z, cy - 2 * Z]] : [[cx - 10 * Z, cy], [cx + 8 * Z, cy - 9 * Z]]); if (d.sym === "BTN") line([[cx, cy - (on ? 2 : 6) * Z], [cx, cy - 12 * Z]]); if (/^(TILT|FLOAT)$/.test(d.gen || d.id)) { const k = d.props.find((q) => q.env).k; vlab(k === "ang" ? val(k) + "°" : val(k) + " cm"); }   // moved by its slider, not by a tap
+          else lab(sim() ? (d.sym === "BTN" ? "hold to press" : "tap") : ""); break; }
         case "M": case "BLDC": case "STEP": case "SERVO": case "FAN": case "VIB": {   // rotors turn with the simulated shaft angle
           const top = d.pins.length > 2 ? 7 * Z : 0;   // boxed parts carry a title at the top: keep the rotor below it
           const ang = r && r.angle ? r.angle() : 0, wsp = r && r.speed ? r.speed() : 0, live = !!r, R = Math.min(w * 0.24, (h - 2 * top) * 0.36), hot = "#fb8c00";
@@ -432,21 +453,28 @@ var FS = (typeof FS !== "undefined") ? FS : {};
 
     /* ================================================================ pointer input */
     const pts = new Map(); let pinch = null;
+    /* a press lasts at least 0.12 s of simulated time while running: a quick tap in a circuit that runs slower than real time is
+       otherwise shorter than the code's debounce, or falls between two frames, and is missed */
+    const MIN_PRESS = 0.12;
+    function pressDown(ref, r) { S.rel = (S.rel || []).filter((q) => q.ref !== ref); S.pressed[ref] = true; S.pressT = S.pressT || {}; S.pressT[ref] = S.sim.t; r.press(true); }
+    function pressUp(ref, r) { const until = (S.pressT && S.pressT[ref] != null ? S.pressT[ref] : -1) + MIN_PRESS; if (r && S.run && S.sim && S.sim.t < until) { S.rel = (S.rel || []).filter((q) => q.ref !== ref); S.rel.push({ ref, r, until, sim: S.sim }); return; } S.pressed[ref] = false; if (r) r.press(false); }
+    function pressDue() { if (!S.rel || !S.rel.length) return; S.rel = S.rel.filter((q) => { if (q.sim !== S.sim) { S.pressed[q.ref] = false; return false; } if (S.run && S.sim.t < q.until) return true; S.pressed[q.ref] = false; q.r.press(false); return false; }); }
     function hitPin(sx, sy) { const R = Math.max(9, 8 * V.z); for (const p of S.proj.parts.slice().reverse()) { const g = geo(p); for (let k = 0; k < g.pins.length; k++) { const [px, py] = toS(...pinPos(p, g, k)); if (Math.hypot(px - sx, py - sy) < R) return { ref: p.ref, pin: g.pins[k].name }; } } return null; }
     function hitPart(sx, sy) { const [wx, wy] = toW(sx, sy); for (const p of S.proj.parts.slice().reverse()) { const g = geo(p); if (wx >= p.xy[0] - 4 && wx <= p.xy[0] + g.w + 4 && wy >= p.xy[1] - 14 && wy <= p.xy[1] + g.h + 4) return p; } return null; }
     function hitWire(sx, sy) { for (const [n, L] of nets()) for (const q of L) { const [px, py] = toS(...q.xy); if (Math.hypot(px - sx, py - sy) < 14) return n; } return null; }
     cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top; pts.set(e.pointerId, [sx, sy]);
       if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: V.z, c: toW((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) }; S.drag = null; return; }
       const pin = hitPin(sx, sy);
-      if (pin) { if (S.wire) { const A = S.wire; S.wire = null; if (A.ref !== pin.ref || A.pin !== pin.pin) { const C = A.corners || [];
+      if (pin && S.run) { const r1 = S.sim && S.sim.parts[pin.ref]; if (!(r1 && (r1.isBtn || r1.tap) && hitPart(sx, sy))) { locked("change the wiring"); S.sel = { ref: pin.ref }; renderSide(); S.drag = { pan: true, sx, sy, vx: V.x, vy: V.y }; draw(); return; } }   // on a small button the tap works the button
+      if (pin && !S.run) { if (S.wire) { const A = S.wire; S.wire = null; if (A.ref !== pin.ref || A.pin !== pin.pin) { const C = A.corners || [];
             if (C.length) { S.proj.wires = (S.proj.wires || []).filter((w) => !((w.a.ref === A.ref && w.a.pin === A.pin && w.b.ref === pin.ref && w.b.pin === pin.pin) || (w.b.ref === A.ref && w.b.pin === A.pin && w.a.ref === pin.ref && w.a.pin === pin.pin))); S.proj.wires.push({ a: { ref: A.ref, pin: A.pin }, b: { ref: pin.ref, pin: pin.pin }, pts: C }); }
             connect(A, pin); note(`Wired ${A.ref}.${A.pin} ↔ ${pin.ref}.${pin.pin} (net ${netOf(pin.ref, pin.pin)})${C.length ? ` through ${C.length} corner${C.length > 1 ? "s" : ""}` : ""}`); } else note("Wire cancelled"); draw(); return; }
         S.wire = Object.assign({}, pin, { mx: sx, my: sy, corners: [] }); S.sel = { ref: pin.ref, pin: pin.pin }; renderSide(); note(`Tap empty space for each corner, then tap the pin to connect ${pin.ref}.${pin.pin} to. Tap the last corner again to remove it; tap ${pin.ref}.${pin.pin} again to cancel.`, 7000); draw(); return; }
       const p = hitPart(sx, sy);
       if (p) { const r2 = S.sim && S.sim.parts[p.ref];
-        if (r2 && r2.isBtn) { S.pressed[p.ref] = true; r2.press(true); S.drag = { ref: p.ref, btn: true }; draw(); return; }
-        if (r2 && r2.tap && S.run) { r2.tap(); renderSide(); draw(); return; }
-        S.sel = { ref: p.ref }; S.drag = { ref: p.ref, sx, sy, x0: p.xy[0], y0: p.xy[1], moved: false }; if (S.wire) S.wire = null; if (isMcu(p)) S.codeRef = p.ref; renderSide(); if (S.dock === "code") renderDock(); draw(); return; }
+        if (r2 && r2.isBtn) { pressDown(p.ref, r2); S.drag = { ref: p.ref, btn: true }; draw(); return; }
+        if (r2 && r2.tap && S.run) { r2.tap(); S.sel = { ref: p.ref }; renderSide(); draw(); return; }
+        S.sel = { ref: p.ref }; S.drag = S.run ? { pan: true, held: true, sx, sy, vx: V.x, vy: V.y } : { ref: p.ref, sx, sy, x0: p.xy[0], y0: p.xy[1], moved: false }; if (S.wire) S.wire = null; if (isMcu(p)) S.codeRef = p.ref; renderSide(); if (S.dock === "code") renderDock(); draw(); return; }
       if (S.wire) { const c = snap10(toW(sx, sy)), C = S.wire.corners, l = C[C.length - 1]; if (l && Math.hypot(l[0] - c[0], l[1] - c[1]) * V.z < 16) C.pop(); else C.push(c); draw(); return; }   // tap the last corner again to take it back   // a corner, like the next point of a sketched line
       const n = hitWire(sx, sy); S.sel = n ? { net: n } : null; renderSide();
       S.drag = { pan: true, sx, sy, vx: V.x, vy: V.y }; draw(); });
@@ -454,11 +482,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       if (pinch && pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); V.z = Math.max(0.2, Math.min(3, pinch.z * d / pinch.d)); const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; V.x = pinch.c[0] - m[0] / V.z; V.y = pinch.c[1] - m[1] / V.z; draw(); return; }
       if (S.wire) { S.wire.mx = sx; S.wire.my = sy; draw(); }
       const D = S.drag; if (!D || D.btn) return;
-      if (D.pan) { V.x = D.vx - (sx - D.sx) / V.z; V.y = D.vy - (sy - D.sy) / V.z; draw(); return; }
+      if (D.pan) { if (D.held && Math.hypot(sx - D.sx, sy - D.sy) > 8) { D.held = false; locked("move parts"); } V.x = D.vx - (sx - D.sx) / V.z; V.y = D.vy - (sy - D.sy) / V.z; draw(); return; }
       const p = S.proj.parts.find((q) => q.ref === D.ref); if (!p) return; if (Math.hypot(sx - D.sx, sy - D.sy) > 4) D.moved = true;
       if (D.moved) { p.xy = [Math.round((D.x0 + (sx - D.sx) / V.z) / 10) * 10, Math.round((D.y0 + (sy - D.sy) / V.z) / 10) * 10]; draw(); } });
     const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; const D = S.drag; S.drag = null; if (!D) return;
-      if (D.btn) { const r2 = S.sim && S.sim.parts[D.ref]; S.pressed[D.ref] = false; if (r2) r2.press(false); draw(); return; }
+      if (D.btn) { const r2 = S.sim && S.sim.parts[D.ref]; pressUp(D.ref, r2); draw(); return; }
       if (D.moved) saveAuto(); };
     cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
     cv.addEventListener("wheel", (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, w0 = toW(sx, sy); V.z = Math.max(0.2, Math.min(3, V.z * Math.exp(-e.deltaY * 0.0015))); V.x = w0[0] - sx / V.z; V.y = w0[1] - sy / V.z; draw(); }, { passive: false });
@@ -468,11 +496,11 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     window.addEventListener("keydown", onKey);
 
     /* ================================================================ parts: add, delete */
-    function addPart(type) { const d = LIB[type]; if (!d) return; const [cx, cy] = toW((cv.clientWidth || 600) / 2, (cv.clientHeight || 400) / 2), p = { ref: refOf(type), type, pins: type === "GND" ? { G: "GND" } : {}, props: {}, xy: [Math.round((cx - 40) / 10) * 10, Math.round((cy - 30) / 10) * 10] };
+    function addPart(type) { const d = LIB[type]; if (!d || locked("add parts")) return; const [cx, cy] = toW((cv.clientWidth || 600) / 2, (cv.clientHeight || 400) / 2), p = { ref: refOf(type), type, pins: type === "GND" ? { G: "GND" } : {}, props: {}, xy: [Math.round((cx - 40) / 10) * 10, Math.round((cy - 30) / 10) * 10] };
       for (const pr of d.props) p.props[pr.k] = pr.def; if (d.cat === "Microcontrollers") { const L = p.props.lang || MCU.BOARDS[type].langs[0]; p.props.code = X.template(type, L); S.codeRef = p.ref; }
       S.proj.parts.push(p); S.sel = { ref: p.ref }; if (window.innerWidth < 760) { S.showLib = false; root.classList.remove("ck-libon"); } changed(); note(d.gen ? `${p.ref} added: fill in its blank values, then wire its pins` : `${p.ref} added: tap one of its pins, then the pin to connect it to`); }
-    function delPart(ref) { S.proj.parts = S.proj.parts.filter((p) => p.ref !== ref); if (S.sel && S.sel.ref === ref) S.sel = null; if (S.codeRef === ref) S.codeRef = (S.proj.parts.find(isMcu) || {}).ref || null; changed(); }
-    function dupPart(ref) { const p = S.proj.parts.find((q) => q.ref === ref); if (!p) return; const c = JSON.parse(JSON.stringify(p)); c.ref = refOf(p.type); c.pins = p.type === "GND" ? { G: "GND" } : {}; c.xy = [p.xy[0] + 40, p.xy[1] + 40]; S.proj.parts.push(c); S.sel = { ref: c.ref }; changed(); }
+    function delPart(ref) { if (locked("delete parts")) return; S.proj.parts = S.proj.parts.filter((p) => p.ref !== ref); if (S.sel && S.sel.ref === ref) S.sel = null; if (S.codeRef === ref) S.codeRef = (S.proj.parts.find(isMcu) || {}).ref || null; changed(); }
+    function dupPart(ref) { if (locked("add parts")) return; const p = S.proj.parts.find((q) => q.ref === ref); if (!p) return; const c = JSON.parse(JSON.stringify(p)); c.ref = refOf(p.type); c.pins = p.type === "GND" ? { G: "GND" } : {}; c.xy = [p.xy[0] + 40, p.xy[1] + 40]; S.proj.parts.push(c); S.sel = { ref: c.ref }; changed(); }
 
     /* ================================================================ library */
     function renderLib() { if (!S.showLib) { libEl.innerHTML = ""; return; } const gen = !!LS.get("fsm.circuit.generic", false), cats = [...new Set(P.ORDER.map((k) => LIB[k].cat))];
@@ -485,7 +513,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
         list.innerHTML = items.map((k) => { const d = LIB[k]; return `<div class="ck-item${d.gen ? " gen" : ""}" data-k="${esc(k)}"><div><b>${esc(d.name)}</b></div><small>${esc(d.cat)}${d.phase ? " · phase " + d.phase : ""} · ${d.pins.length} pins${d.gen ? ` · ${plural(d.props.filter((q) => q.blank).length, "value")} to fill in` : ""}</small><div class="rb-row"><button class="btn pri" data-add="${esc(k)}">Add</button><button class="btn" data-info="${esc(k)}">Pinout & ratings</button>${d.custom ? `<button class="btn" data-edpy="${esc(k)}">Edit code</button>` : ""}</div></div>`; }).join("") || `<p class="rb-tip">No part matches.</p>`;
         list.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addPart(b.dataset.add))); list.querySelectorAll("[data-info]").forEach((b) => (b.onclick = () => partInfo(b.dataset.info))); list.querySelectorAll("[data-edpy]").forEach((b) => (b.onclick = () => pyEditor(b.dataset.edpy))); };
       libEl.querySelector("[data-newpy]").onclick = () => pyEditor(null); libEl.querySelector("[data-gentog]").onclick = () => { LS.set("fsm.circuit.generic", !gen); renderLib(); libEl.querySelector("[data-gentog]").focus(); };
-      fill(); libEl.querySelector(".ck-q").oninput = (e) => { S.q = e.target.value; fill(); }; libEl.querySelector(".ck-cat").onchange = (e) => { S.cat = e.target.value; fill(); }; libEl.querySelector(".ck-ph").onchange = (e) => { S.phase = e.target.value; fill(); }; }
+      fill(); applyLock(); libEl.querySelector(".ck-q").oninput = (e) => { S.q = e.target.value; fill(); applyLock(); }; libEl.querySelector(".ck-cat").onchange = (e) => { S.cat = e.target.value; fill(); applyLock(); }; libEl.querySelector(".ck-ph").onchange = (e) => { S.phase = e.target.value; fill(); applyLock(); }; }
     function partInfo(k) { const d = LIB[k]; modal(`<h3>${esc(d.name)} </h3><p>${esc(d.desc || "")}</p>
       <h4>Pinout (${d.pins.length})</h4><div class="ck-pins">${d.pins.map((p, i) => `<span><i>${i + 1}</i>${esc(p)}</span>`).join("")}</div>
       ${d.props.length ? `<h4>Settings</h4><table class="rb-mat">${d.props.filter((p) => !p.code).map((p) => `<tr><td style="text-align:left">${esc(p.label)}</td><td>${p.blank ? "typical " + esc(p.typ) : esc(p.def)} ${esc(p.unit || "")}</td><td style="text-align:left">${p.env ? "live" : p.blank ? "blank" : ""}</td></tr>`).join("")}</table>` : ""}
@@ -527,15 +555,15 @@ var FS = (typeof FS !== "undefined") ? FS : {};
           else if (pr.opts) h += `<label class="rb-f">${esc(pr.label)}${live}<select data-pk="${esc(pr.k)}">${pr.opts.map((x) => `<option value="${esc(x)}" ${String(v) === String(x) ? "selected" : ""}>${esc(pr.k === "lang" ? LANG[x] || x : x)}</option>`).join("")}</select></label>`;
           else if (pr.env && pr.min != null && pr.max != null) hEnv += `<div class="rb-sl ck-env"><span>${esc(pr.label)}</span><input type="range" data-pk="${esc(pr.k)}" min="${pr.min}" max="${pr.max}" step="${pr.step || (pr.max - pr.min) / 200}" value="${esc(parseFloat(v) || 0)}" aria-label="${esc(pr.label)}"><span class="ck-ev"><input data-ek="${esc(pr.k)}" value="${esc(v)}" inputmode="decimal" aria-label="${esc(pr.label)} value"><i>${esc(pr.unit || "")}</i></span></div>`;
           else if (isNum(pr)) { const x = P.parseSI(v), hot = S.sim && S.sim.parts[p.ref] && S.sim.parts[p.ref].live && S.sim.parts[p.ref].live[pr.k];
-            h += `<div class="ck-val" data-vk="${esc(pr.k)}"><div class="ck-vh"><span>${esc(pr.label)}</span>${hot ? ` <i class="ck-live" title="changes the running simulation">live</i>` : ""}<b data-vf="${esc(pr.k)}">${esc(P.fmtSI(x, pr.unit || ""))}</b></div>
+            h += `<div class="ck-val" data-vk="${esc(pr.k)}"><div class="ck-vh"><span>${esc(pr.label)}</span>${hot ? ` <i class="ck-live" title="the simulation carries on with the new value">live</i>` : ""}<b data-vf="${esc(pr.k)}">${esc(P.fmtSI(x, pr.unit || ""))}</b></div>
               <div class="ck-vr">${pr.range ? `<button class="ck-mini ck-step" data-step="-1" aria-label="smaller standard value">−</button>` : ""}<input data-pk="${esc(pr.k)}" value="${esc(v)}" inputmode="text" autocomplete="off" spellcheck="false" aria-label="${esc(pr.label)}">${pr.range ? `<button class="ck-mini ck-step" data-step="1" aria-label="larger standard value">＋</button>` : ""}<span class="ck-u">${esc(pr.unit || "")}</span></div>
               ${pr.range ? `<input type="range" class="ck-log" data-log="${esc(pr.k)}" min="0" max="1000" step="1" value="${Math.round(logPos(x, pr.range))}" aria-label="${esc(pr.label)} (log scale)">` : ""}<div class="ck-verr" data-verr="${esc(pr.k)}"></div></div>`; }
           else h += `<label class="rb-f">${esc(pr.label)}${pr.unit ? " (" + esc(pr.unit) + ")" : ""}${live}<input data-pk="${esc(pr.k)}" value="${esc(v)}" style="width:${pr.k === "send" ? 220 : 110}px"></label>`; }
         if (hEnv) h = h.slice(0, h0) + `<h4>Inputs you set <i class="ck-live">${S.sim ? "live" : "before or during a run"}</i></h4><div class="ck-envs">${hEnv}</div><p class="rb-tip">What the part senses, or how you move it: drag a slider or type an exact value. Changes act on the running simulation at once.</p>` + (h.length > h0 ? `<h4>Settings</h4>` : "") + h.slice(h0);
-        if (d.props.some((pr) => isNum(pr) && pr.range)) h += `<p class="rb-tip">Type values the way they are printed: 4.7k or 4k7, 100n, 10µ or 10u, 2.2m (milli), 1M or 1meg (mega). − and ＋ step through the standard E12 values; the slider sweeps decades.${S.sim ? " Changes apply to the running simulation." : ""}</p>`;
+        if (d.props.some((pr) => isNum(pr) && pr.range)) h += `<p class="rb-tip">Type values the way they are printed: 4.7k or 4k7, 100n, 10µ or 10u, 2.2m (milli), 1M or 1meg (mega). − and ＋ step through the standard E12 values; the slider sweeps decades.${S.run ? " Pause to change them." : S.sim ? " The simulation carries on with the new value." : ""}</p>`;
         h += `<h4>Pins</h4><table class="rb-mat ck-pt"><tr><th>Pin</th><th>Net</th><th>V</th><th></th></tr>${d.pins.map((pn) => { const n = p.pins[pn] || ""; return `<tr><td style="text-align:left">${esc(pn)}</td><td><input data-net="${esc(pn)}" value="${esc(n)}" placeholder="–" aria-label="net of ${esc(pn)}"></td><td data-pinv="${esc(pn)}">–</td><td>${n ? `<button class="ck-mini" data-probe="${esc(n)}" title="scope">${S.probes.includes(n) ? "◉" : "○"}</button><button class="ck-mini" data-unwire="${esc(pn)}" title="disconnect">✕</button>` : ""}</td></tr>`; }).join("")}</table>
           <p class="rb-tip">Type a net name to connect pins by name (pins with the same net name are wired together; GND is ground).</p>`; }
-      side.innerHTML = h; liveUi(); const fb = side.querySelector("[data-fillblanks]"); if (fb) fb.onclick = fillAll;
+      side.innerHTML = h; applyLock(); liveUi(); const fb = side.querySelector("[data-fillblanks]"); if (fb) fb.onclick = fillAll;
       const pm = side.querySelector("[data-pwmmode]"); if (pm) pm.onchange = () => { S.proj.settings = Object.assign({}, S.proj.settings || {}); if (pm.value === "ask") { delete S.proj.settings.pwmAsk; S.pwmAsked = false; } else { S.proj.settings.pwm = pm.value; S.proj.settings.pwmAsk = "no"; } changed(); saveAuto(); };
       side.querySelectorAll("[data-n]").forEach((i) => (i.onchange = () => { const k = i.dataset.n; if (k === "name") S.proj.name = i.value; else { S.proj.settings = S.proj.settings || {}; S.proj.settings[k] = i.value; changed(); } saveAuto(); }));
       side.querySelectorAll("[data-rn]").forEach((i) => (i.onchange = () => { const v = i.value.trim().replace(/\s+/g, "_"); if (v && v !== i.dataset.rn) { rename(i.dataset.rn, v); S.sel = { net: v }; changed(); } }));
@@ -543,7 +571,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       side.querySelectorAll("[data-probe]").forEach((b) => (b.onclick = () => { const n = b.dataset.probe; S.probes = S.probes.includes(n) ? S.probes.filter((x) => x !== n) : S.probes.concat([n]).slice(-6); S.proj.probes = S.probes.slice(); if (S.sim) X.trace(S.sim, S.probes.filter((q) => S.sim.netNode.has(q)), 40000); renderSide(); if (S.dock === "scope" || S.dock === "logic") renderDock(); }));
       const p = sel && sel.ref ? S.proj.parts.find((q) => q.ref === sel.ref) : null; if (!p) return; const d = LIB[p.type];
       side.querySelectorAll("[data-x]").forEach((b) => (b.onclick = () => { const x = b.dataset.x; if (x === "del") delPart(p.ref); else if (x === "typ") filled(P.fillTypical(p)); else if (x === "dup") dupPart(p.ref); else if (x === "py") pyEditor(p.type); else if (x === "code") { S.codeRef = p.ref; S.dock = "code"; renderDock(); } }));
-      side.querySelectorAll("[data-hold]").forEach((b) => { const r2 = () => S.sim && S.sim.parts[p.ref]; b.onpointerdown = () => { if (r2()) { r2().press(true); S.pressed[p.ref] = true; draw(); } }; b.onpointerup = b.onpointerleave = () => { if (r2() && S.pressed[p.ref]) { r2().press(false); S.pressed[p.ref] = false; draw(); } }; });
+      side.querySelectorAll("[data-hold]").forEach((b) => { const r2 = () => S.sim && S.sim.parts[p.ref]; b.onpointerdown = () => { if (r2()) { pressDown(p.ref, r2()); draw(); } }; b.onpointerup = b.onpointerleave = () => { if (r2() && S.pressed[p.ref]) { pressUp(p.ref, r2()); draw(); } }; });
       side.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => { const r2 = S.sim && S.sim.parts[p.ref]; if (r2 && r2.actions) { r2.actions[+b.dataset.act].fn(); draw(); } }));
       side.querySelectorAll("[data-turn]").forEach((b) => (b.onclick = () => { const r2 = S.sim && S.sim.parts[p.ref]; if (r2 && r2.turn) r2.turn(+b.dataset.turn); }));
       side.querySelectorAll("[data-gk]").forEach((box) => { const k = box.dataset.gk, pr = d.props.find((q) => q.k === k), inp = box.querySelector("input"), set = (v) => { const top = side.scrollTop; p.props[k] = v; changed(); side.scrollTop = top; };
@@ -576,7 +604,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       side.querySelectorAll("[data-unwire]").forEach((b) => (b.onclick = () => disconnect(p.ref, b.dataset.unwire))); }
     function liveUi() { if (!S.proj) return; const sim = S.sim, sel = S.sel;
       if (sel && sel.ref) { const p = S.proj.parts.find((q) => q.ref === sel.ref), r = sim && sim.parts[sel.ref], ro = side.querySelector('[data-live="ro"]');
-        if (ro) { let L = []; try { L = r && r.readout ? r.readout() : []; } catch (e) { L = []; } ro.innerHTML = sim ? (L.length ? L.filter(Boolean).map((t) => `<div>${esc(t)}</div>`).join("") : "<div>–</div>") : `<div class="rb-tip">Run to see live values.</div>`; }
+        if (ro) { let L = []; L = r ? VIS.lines(LIB[p.type], p, r, sim) : []; ro.innerHTML = sim ? (L.length ? L.filter(Boolean).map((t) => `<div>${esc(t)}</div>`).join("") : "<div>–</div>") : `<div class="rb-tip">Run to see live values.</div>`; }
         if (p) side.querySelectorAll("[data-pinv]").forEach((td) => { const n = p.pins[td.dataset.pinv]; const v = sim && n ? sim.netV(n) : NaN; td.textContent = isFinite(v) ? v.toFixed(2) : "–"; }); }
       if (sel && sel.net) { const b = side.querySelector('[data-live="netv"]'); if (b && sim) { const v = sim.netV(sel.net); b.textContent = isFinite(v) ? v.toFixed(3) + " V" : "–"; } }
       if (S.dock === "serial") updSerial(); else if (S.dock === "scope") drawScope(); else if (S.dock === "logic") drawLogic(); else if (S.dock === "warn") renderWarn();
@@ -811,7 +839,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const say = (t, ok) => { msg.textContent = t; msg.className = "ck-pymsg " + (ok ? "ok" : "bad"); };
       const check = () => { try { const D = CP.parseDef(ta.value); say(`✓ ${D.name}: ${D.pins.length} pins (${D.pins.join(", ")})${D.settings.length ? ` · settings ${D.settings.map((q) => q.k).join(", ")}` : ""}${D.inputs.length ? ` · inputs ${D.inputs.map((q) => q.k).join(", ")}` : ""}${D.i2c != null ? ` · I2C 0x${D.i2c.toString(16)}` : ""}${D.spi ? " · SPI" : ""}`, true); return D; }
         catch (e) { say(e.message, false); if (e.line) gotoLine(ta, e.line); return null; } };
-      const save = () => { if (!check()) return null; try { const was = saved && CP.parseDef(saved).id; const D = CP.save(ta.value, was); saved = ta.value; dirty = false;
+      const save = () => { if (!check()) return null; if (S.run && saved && S.proj.parts.some((q) => q.type === CP.parseDef(saved).id)) { say("This part is in the running circuit: pause the simulation, then save", false); return null; } try { const was = saved && CP.parseDef(saved).id; const D = CP.save(ta.value, was); saved = ta.value; dirty = false;
           if (was && was !== D.id) for (const q of S.proj.parts) if (q.type === was) q.type = D.id;
           if (S.proj.parts.some((q) => q.type === D.id)) changed(); renderLib(); renderSide(); saveAuto(); say(`✓ saved "${D.name}" in My parts${S.proj.parts.some((q) => q.type === D.id) ? " and updated it in this circuit" : ""}`, true); return D; } catch (e) { say(e.message, false); return null; } };
       const close = () => { if (dirty && !confirm("Close without saving your changes?")) return; w.remove(); };

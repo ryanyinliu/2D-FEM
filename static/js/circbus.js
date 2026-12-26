@@ -231,7 +231,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const regs = [0x30, 0x01, 0x20, 0xf0, 0, 0, 0, 0, 0, 0, 0]; let data = 0, nextRdy = 0, rdy = false, cont = false; const RATES = { 0xf0: 30000, 0xe0: 15000, 0xd0: 7500, 0xc0: 3750, 0xb0: 2000, 0xa1: 1000, 0x92: 500, 0x82: 100, 0x72: 60, 0x63: 50, 0x53: 30, 0x43: 25, 0x33: 15, 0x23: 10, 0x13: 5, 0x03: 2.5 };
       const conv = () => { const ps = regs[1] >> 4, ns = regs[1] & 15, pin = (k) => (k >= 8 ? "AINCOM" : "AIN" + k), pga = 1 << (regs[2] & 7), vref = c.v("VREFP") - c.v("VREFN"); const v = c.v(pin(ps)) - c.v(pin(ns));
         data = clamp(Math.round(v * pga / (2 * Math.max(vref, 0.5)) * 8388608), -8388608, 8388607) & 0xffffff; };
-      const drdy = c.dout("DRDY", "CMOS", SD);
+      const drdy = c.dout("DRDY", "CMOS", SD); c.rt.readout = () => { const pin = (k) => (k >= 8 ? "AINCOM" : "AIN" + k), a = pin(regs[1] >> 4), b = pin(regs[1] & 15); return [`${a} − ${b} = ${(c.v(a) - c.v(b)).toFixed(5)} V`, `last result ${data << 8 >> 8}`]; };
       B.spiDev(c, SD, { cs: "CS", sck: "SCLK", mosi: "DIN", miso: "DOUT", modes: [1], fmax: 1.92e6, api: { session: B.cmdSpi((b, io) => { if (b === 0x01) { conv(); rdy = false; io.out((data >> 16) & 0xff, (data >> 8) & 0xff, data & 0xff); }
           else if (b === 0x03) cont = true; else if (b === 0x0f) cont = false; else if ((b & 0xf0) === 0x10) { const r = b & 15; io.need(1, ([n]) => { for (let k = 0; k <= (n & 15); k++) io.out(regs[r + k] || 0); }); }
           else if ((b & 0xf0) === 0x50) { const r = b & 15; io.need(1, ([n]) => io.need((n & 15) + 1, (d) => d.forEach((v, k) => { if (r + k > 0) regs[r + k] = v; }))); } else if (b === 0xfe) { regs.splice(0, 4, 0x30, 0x01, 0x20, 0xf0); cont = false; } }, 0,
@@ -298,6 +298,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
       const drdy = c.dout("DRDY", "CMOS", S); const sample = () => { const g = 1 << (regs[1] & 7), vref = (regs[0] & 0x80) ? vldo() : Math.max(0.1, c.v("REFP") - c.v("REFN")); const v = c.v("VIN1P") - c.v("VIN1N"); const raw = clamp(Math.round(v * g / (0.5 * vref) * 8388608), -8388608, 8388607) & 0xffffff; regs[0x12] = raw >> 16; regs[0x13] = (raw >> 8) & 0xff; regs[0x14] = raw & 0xff; ready = true; };
       B.i2cRegs(c, S, { addr: 0x2a, regs, sda: "SDIO", scl: "SCLK", fam: P.FAM.CMOS, fmax: 400e3, rd: (p) => (p === 0 ? (regs[0] & ~0x28) | (c.sim.t >= pur && (regs[0] & 2) ? 0x08 : 0) | (ready ? 0x20 : 0) : p === 0x14 ? (ready = false, regs[0x14]) : regs[p]),
         wr: (p, v) => { if (p === 0) { if (v & 1) regs.fill(0, 0, 0x1f); if ((v & 2) && !(regs[0] & 2)) pur = c.sim.t + 200e-6; } if (p === 2 && (v & 4)) v &= ~4; regs[p] = v; } });
+      c.rt.readout = () => [`V_IN = ${((c.v("VIN1P") - c.v("VIN1N")) * 1000).toFixed(3)} mV`, (regs[0] & 0x16) === 0x16 ? `last result ${((regs[0x12] << 16) | (regs[0x13] << 8) | regs[0x14]) << 8 >> 8}` : "not started (PU_CTRL 0x00)"];
       const rate = () => [10, 20, 40, 80, 80, 80, 80, 320][(regs[2] >> 4) & 7];
       c.logic((x, t) => { S.read(x); if ((regs[0] & 0x16) === 0x16 && t >= next) { sample(); next = t + 1 / rate(); } return drdy.set(ready ? 1 : 0); }); c.event((t) => (next > t ? next : t + 0.01)); } });
   /* --- LS7366R 32-bit quadrature counter */
