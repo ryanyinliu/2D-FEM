@@ -1076,7 +1076,7 @@ var FS = (typeof FS !== "undefined") ? FS : {};
     async function handoutPage(l, back) {
       const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
       const b = page("Handout", { label: "Back", fn: back }, `<button class="fun-pill go" id="hoGo">${native ? "Share to print" : "Print"}</button>`);
-      b.innerHTML = `<div class="ho"><p class="fl-dim">${native ? "Share the handout to Chrome, Drive or a printer app, then print or save it as a PDF." : "Print it, or choose “Save as PDF” in the print dialog."} The answer key starts on a new page.</p><div class="ho-sheet"><iframe id="hoFrame" title="Handout preview"></iframe></div></div>`;
+      b.innerHTML = `<div class="ho"><p class="fl-dim">${native ? (window.Capacitor.getPlatform && window.Capacitor.getPlatform() === "ios" ? "Share the handout, then choose Print, or save it to Files." : "Share the handout to Chrome, Drive or a printer app, then print or save it as a PDF.") : "Print it, or choose “Save as PDF” in the print dialog."} The answer key starts on a new page.</p><div class="ho-sheet"><iframe id="hoFrame" title="Handout preview"></iframe></div></div>`;
       const html = await FS.handoutHTML(l), fr = $("hoFrame"); if (!fr) return;
       fr.srcdoc = html; fr.onload = () => { try { fr.style.height = fr.contentDocument.documentElement.scrollHeight + 20 + "px"; } catch (e) { /* preview height */ } };
       const name = (l.title || "lesson").replace(/[^\w\- ]+/g, "").trim().replace(/ +/g, "_").slice(0, 40) + "_handout.html";
